@@ -1,5 +1,10 @@
 package dev.riffcraft.platform;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.item.CreativeModeTab;
+
 import java.nio.file.Path;
 import java.util.ServiceLoader;
 
@@ -14,6 +19,12 @@ public interface Platform {
     Path configDir();
 
     boolean isModLoaded(String id);
+
+    /** 打开一个用 {@link RegistryHelper#menuWithPos} 注册的界面：额外数据为（方块位置, 槽位提示）。 */
+    void openMenuWithPos(ServerPlayer player, MenuProvider provider, BlockPos pos, int slotsHint);
+
+    /** 本加载器推荐的创造模式物品栏 builder。 */
+    CreativeModeTab.Builder creativeTabBuilder();
 
     static Platform get() {
         return Holder.INSTANCE;

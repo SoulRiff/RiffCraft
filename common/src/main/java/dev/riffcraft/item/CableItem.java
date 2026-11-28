@@ -45,7 +45,7 @@ public class CableItem extends Item {
      * 用 onItemUseFirst 而不是 useOn：效果器、箱头、效果器板自己的右键（踩开关、开界面）会先吃掉点击，
      * NeoForge 在任何方块交互之前调用 onItemUseFirst，这样拿着线右键插口才能插上。
      */
-    @Override
+    // 不加 @Override：common 按原版编译，原版 Item 没有这个方法；NeoForge 的 IItemExtension 同名同签名，运行时照样覆盖它
     public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext ctx) {
         Level level = ctx.getLevel();
         BlockPos clicked = ctx.getClickedPos();

@@ -4,6 +4,10 @@ import dev.riffcraft.RiffCraft;
 import dev.riffcraft.platform.Network;
 import dev.riffcraft.platform.Platform;
 import dev.riffcraft.platform.RegistryHelper;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.item.CreativeModeTab;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -26,6 +30,16 @@ public final class NeoForgePlatform implements Platform {
     @Override public Path configDir() { return FMLPaths.CONFIGDIR.get(); }
 
     @Override public boolean isModLoaded(String id) { return ModList.get().isLoaded(id); }
+
+    @Override
+    public void openMenuWithPos(ServerPlayer player, MenuProvider provider, BlockPos pos, int slotsHint) {
+        player.openMenu(provider, buf -> {
+            buf.writeBlockPos(pos);
+            buf.writeVarInt(slotsHint);
+        });
+    }
+
+    @Override public CreativeModeTab.Builder creativeTabBuilder() { return CreativeModeTab.builder(); }
 
     /** 把已登记的所有 DeferredRegister 挂到模组总线。 */
     void bind(IEventBus modBus) { registry.bind(modBus); }

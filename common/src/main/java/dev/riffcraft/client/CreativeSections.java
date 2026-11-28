@@ -31,6 +31,8 @@ public final class CreativeSections {
     private static final int COLUMNS = 9, VISIBLE_ROWS = 5;
 
     private static Field selectedTab, scrollOffs;
+    /** 原版 AbstractContainerScreen 的 leftPos/topPos 是 protected（NeoForge 另加了 getGuiLeft/Top，common 里用不到），这里反射读取。 */
+    private static Field leftPos, topPos;
     private static List<Integer> lastSizes = List.of();
 
     static {
@@ -41,6 +43,22 @@ public final class CreativeSections {
             scrollOffs.setAccessible(true);
         } catch (ReflectiveOperationException e) {
             RiffCraft.LOG.warn("Creative tab sections disabled: {}", e.toString());
+        }
+        try {
+            leftPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("leftPos");
+            leftPos.setAccessible(true);
+            topPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("topPos");
+            topPos.setAccessible(true);
+        } catch (ReflectiveOperationException e) {
+            leftPos = topPos = null;
+        }
+    }
+
+    private static int guiPos(Field f, CreativeModeInventoryScreen screen, int fallback) {
+        try {
+            return f == null ? fallback : f.getInt(screen);
+        } catch (IllegalAccessException e) {
+            return fallback;
         }
     }
 
@@ -96,8 +114,8 @@ public final class CreativeSections {
             scroll = 0f;
         }
         int firstRow = Math.max(0, (int) (scroll * (totalRows - VISIBLE_ROWS) + 0.5f));
-                var font = screen.getMinecraft().font;
-        int left = screen.getGuiLeft(), top = screen.getGuiTop();
+                var font = net.minecraft.client.Minecraft.getInstance().font;
+        int left = guiPos(leftPos, screen, (screen.width - 195) / 2), top = guiPos(topPos, screen, (screen.height - 136) / 2);
         for (int[] h : SectionLayout.headerRows(lastSizes, COLUMNS)) {
             int r = h[0] - firstRow;
             if (r < 0 || r >= VISIBLE_ROWS) continue;

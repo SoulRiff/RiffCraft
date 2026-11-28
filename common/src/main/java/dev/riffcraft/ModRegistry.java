@@ -210,7 +210,7 @@ public final class ModRegistry {
             R.menuWithPos("pedalboard", PedalboardMenu::new);
 
     // ---------- 创造模式物品栏 ----------
-    public static final Reg<CreativeModeTab> TAB = R.tab("main", () -> CreativeModeTab.builder()
+    public static final Reg<CreativeModeTab> TAB = R.tab("main", () -> dev.riffcraft.platform.Platform.get().creativeTabBuilder()
             .title(Component.translatable("itemGroup.riffcraft"))
             .icon(() -> {
                 var g = dev.riffcraft.item.CatalogItems.GUITARS.get("guitar_modern_t_eco_matte_black_gold");
