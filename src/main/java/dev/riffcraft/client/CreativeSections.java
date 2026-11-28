@@ -8,15 +8,13 @@ import dev.riffcraft.block.PedalboardBlock;
 import dev.riffcraft.catalog.SectionLayout;
 import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.item.PedalItem;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ScreenEvent;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -26,7 +24,6 @@ import java.util.List;
  * 创造模式 RiffCraft 标签页分段：电吉他 / 木吉他 / 效果器 / 效果器板 / 音箱 / 连接线与配件，
  * 每段上方一整行标题。做法：在物品列表里插入整行空位，再在空行上画标题。
  */
-@EventBusSubscriber(modid = RiffCraft.MODID, value = Dist.CLIENT)
 public final class CreativeSections {
     private CreativeSections() {}
 
@@ -66,9 +63,8 @@ public final class CreativeSections {
     }
 
     /** 每帧绘制前：如果物品列表还没分段（切换标签页后会被重置），就重排。 */
-    @SubscribeEvent
-    public static void beforeRender(ScreenEvent.Render.Pre e) {
-        if (!(e.getScreen() instanceof CreativeModeInventoryScreen screen) || !ourTab()) return;
+    public static void beforeRender(Screen current) {
+        if (!(current instanceof CreativeModeInventoryScreen screen) || !ourTab()) return;
         var items = screen.getMenu().items;
         if (items.isEmpty() || items.get(0).isEmpty()) return;   // 已经分过段（第一格是标题空位）
         List<List<ItemStack>> groups = new ArrayList<>();
@@ -88,9 +84,8 @@ public final class CreativeSections {
     }
 
     /** 绘制后：在可见的标题行上画分类名。 */
-    @SubscribeEvent
-    public static void afterRender(ScreenEvent.Render.Post e) {
-        if (!(e.getScreen() instanceof CreativeModeInventoryScreen screen) || !ourTab() || lastSizes.isEmpty()) return;
+    public static void afterRender(Screen current, GuiGraphics g) {
+        if (!(current instanceof CreativeModeInventoryScreen screen) || !ourTab() || lastSizes.isEmpty()) return;
         var items = screen.getMenu().items;
         if (items.isEmpty() || !items.get(0).isEmpty()) return;
         int totalRows = (items.size() + COLUMNS - 1) / COLUMNS;
@@ -101,8 +96,7 @@ public final class CreativeSections {
             scroll = 0f;
         }
         int firstRow = Math.max(0, (int) (scroll * (totalRows - VISIBLE_ROWS) + 0.5f));
-        var g = e.getGuiGraphics();
-        var font = screen.getMinecraft().font;
+                var font = screen.getMinecraft().font;
         int left = screen.getGuiLeft(), top = screen.getGuiTop();
         for (int[] h : SectionLayout.headerRows(lastSizes, COLUMNS)) {
             int r = h[0] - firstRow;

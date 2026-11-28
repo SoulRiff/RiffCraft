@@ -12,8 +12,8 @@ import java.util.function.Supplier;
 public final class RiffCraftApi {
     private RiffCraftApi() {}
 
-    /** API 版本：接口有不兼容变化时加 1。 */
-    public static final int API_VERSION = 1;
+    /** API 版本：接口有不兼容变化时加 1。v2：服务器事件改走 {@link dev.riffcraft.api.event.RiffEvents}（不再用 NeoForge 事件总线）。 */
+    public static final int API_VERSION = 2;
 
     private static final List<ChainStage> STAGES = new ArrayList<>();
     private static volatile AudioTap[] taps = new AudioTap[0];

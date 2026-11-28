@@ -120,4 +120,18 @@ class AddonApiTest {
         assertNotNull(brit.create(SR));
         assertEquals(List.of(), RiffCraftApi.chainStages());
     }
+
+    @Test
+    void addonListensViaRiffEventsOnAnyLoader() {
+        var halve = (java.util.function.Consumer<dev.riffcraft.api.event.GuitarStringWearEvent>) e -> e.setAmount(e.getAmount() / 2);
+        dev.riffcraft.api.event.RiffEvents.STRING_WEAR.register(halve);
+        try {
+            var ev = new dev.riffcraft.api.event.GuitarStringWearEvent(null, net.minecraft.world.item.ItemStack.EMPTY, 4);
+            dev.riffcraft.api.event.RiffEvents.STRING_WEAR.post(ev);
+            assertEquals(2, ev.getAmount());
+        } finally {
+            dev.riffcraft.api.event.RiffEvents.STRING_WEAR.unregister(halve);
+        }
+        assertEquals(2, RiffCraftApi.API_VERSION);
+    }
 }

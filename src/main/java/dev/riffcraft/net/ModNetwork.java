@@ -126,7 +126,7 @@ public final class ModNetwork {
         if (!PLAY_STATE_LIMIT.computeIfAbsent(p, k -> new RateLimiter(25, 1000)).allow(System.currentTimeMillis())) return;
         byte level = (byte) Math.max(0, Math.min(15, msg.level()));
         StringWear.update(p, msg.playing(), level);          // 服务器按演奏状态磨损琴弦
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
+        dev.riffcraft.api.event.RiffEvents.PLAY_STATE.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
         Platform.get().network().sendToTracking(p, new PlayStateUpdate(p.getId(), msg.playing(), level));
     }
 

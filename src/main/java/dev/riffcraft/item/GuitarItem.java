@@ -133,7 +133,7 @@ public class GuitarItem extends Item {
             tooltip.add(Component.translatable(getDescriptionId() + ".desc").withStyle(ChatFormatting.GOLD));
             tooltip.add(Component.translatable("tooltip.riffcraft.legacy").withStyle(ChatFormatting.DARK_GRAY));
         } else {
-            boolean shift = net.neoforged.fml.loading.FMLEnvironment.dist.isClient() && ShiftKey.down();
+            boolean shift = dev.riffcraft.platform.Platform.get().isClient() && ShiftKey.down();
             for (var line : dev.riffcraft.catalog.SpecLines.lines(entry.modelId(), entry.specFields(), shift)) {
                 tooltip.add(Component.translatable(line.key()).withStyle(switch (line.style()) {
                     case GOLD -> ChatFormatting.GOLD;
