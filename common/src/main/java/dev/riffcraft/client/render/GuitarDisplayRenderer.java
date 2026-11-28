@@ -48,8 +48,9 @@ public class GuitarDisplayRenderer implements BlockEntityRenderer<GuitarDisplayB
         pose.popPose();
     }
 
-    // 不加 @Override：NeoForge 的 IBlockEntityRendererExtension 同名同签名，运行时照样覆盖
-    public AABB getRenderBoundingBox(GuitarDisplayBlockEntity be) {
+    // 不加 @Override：common 按原版编译，原版没有这个方法。NeoForge 的 IBlockEntityRendererExtension<T>.getRenderBoundingBox(T)
+    // 擦除后是 (BlockEntity)AABB，这里必须直接写擦除后的签名才能在运行时覆盖它（按原版编译时 javac 不会生成桥方法）。
+    public AABB getRenderBoundingBox(net.minecraft.world.level.block.entity.BlockEntity be) {
         return new AABB(be.getBlockPos()).inflate(1, 2, 1);
     }
 }
