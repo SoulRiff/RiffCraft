@@ -85,8 +85,11 @@ public final class RiffConfig {
         if (loaded) return;
         synchronized (this) {
             if (loaded) return;
-            loaded = true;
-            load();
+            try {
+                load();
+            } finally {
+                loaded = true;   // 读完才对外可见；其他线程在锁上等到这里
+            }
         }
     }
 
