@@ -5,7 +5,7 @@ Contributions are welcome — start with [docs/EXTENDING.md](docs/EXTENDING.md).
 
 ## 环境
 - JDK 21、Python 3 + Pillow。
-- `./gradlew runClient` 启动开发版游戏；`./gradlew build` 打包（Windows 上用 `gradlew.bat`）。
+- `./gradlew :neoforge:runClient` 启动开发版游戏（NeoForge）；`./gradlew build` 打包（Windows 上用 `gradlew.bat`）。
 
 ## 规则
 1. **致敬名**：品牌、型号、配色不使用真实商标；不复制原厂 logo 图形。
@@ -17,7 +17,7 @@ Contributions are welcome — start with [docs/EXTENDING.md](docs/EXTENDING.md).
 
 ## 提交前
 ```bash
-./gradlew test
+./gradlew :common:test
 cd tools && python3 -m unittest models.test_outlines models.test_raster models.test_models models.test_pbr \
   models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants
 ./gradlew build

@@ -1,60 +1,48 @@
 plugins {
-    id 'java-library'
-    id 'idea'
-    id 'net.neoforged.moddev' version '2.0.78'
+    id 'dev.architectury.loom' version "${architectury_loom_version}" apply false
+    id 'architectury-plugin' version "${architectury_plugin_version}"
+    id 'com.github.johnrengelman.shadow' version "${shadow_version}" apply false
 }
 
-version = mod_version
-group = mod_group_id
-
-base { archivesName = mod_id }
-
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-
-neoForge {
-    version = project.neo_version
-
-    parchment {
-        mappingsVersion = project.parchment_mappings_version
-        minecraftVersion = project.parchment_minecraft_version
-    }
-
-    runs {
-        client {
-            client()
-        }
-        server {
-            server()
-            programArgument '--nogui'
-        }
-        configureEach {
-            logLevel = org.slf4j.event.Level.INFO
-        }
-    }
-
-    mods {
-        "${mod_id}" {
-            sourceSet(sourceSets.main)
-        }
-    }
-
-    // 让单元测试能引用 Minecraft 类（如 ResourceLocation），不启动游戏
-    unitTest {
-        enable()
-        testedMod = mods."${mod_id}"
-    }
+architectury {
+    minecraft = project.minecraft_version
 }
 
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
+allprojects {
+    group = mod_group_id
+    version = mod_version
 }
 
-dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
-}
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'dev.architectury.loom'
+    apply plugin: 'architectury-plugin'
 
-tasks.named('test') {
-    useJUnitPlatform()
+    // 产物：riffcraft-<模块>-1.21.1-<版本>.jar
+    base { archivesName = "${mod_id}-${project.name}-${minecraft_version}" }
+
+    repositories {
+        maven { name = 'ParchmentMC'; url = 'https://maven.parchmentmc.org' }
+    }
+
+    loom {
+        silentMojangMappingsLicense()
+    }
+
+    dependencies {
+        minecraft "net.minecraft:minecraft:${minecraft_version}"
+        mappings loom.layered {
+            officialMojangMappings()
+            parchment("org.parchmentmc.data:parchment-${parchment_minecraft_version}:${parchment_mappings_version}@zip")
+        }
+    }
+
+    java {
+        toolchain.languageVersion = JavaLanguageVersion.of(21)
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 21
+    }
 }

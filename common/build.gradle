@@ -1,0 +1,21 @@
+// 加载器无关的公共代码与全部资源；只依赖原版 Minecraft（不得引用 NeoForge / Fabric API）
+architectury {
+    injectInjectables = false   // 不用 @ExpectPlatform（平台差异走 ServiceLoader），别往 jar 里注入 architectury_inject_* 类
+    common rootProject.enabled_platforms.split(',')
+}
+
+loom {
+    accessWidenerPath = file('src/main/resources/riffcraft.accesswidener')
+}
+
+dependencies {
+    testImplementation "org.junit.jupiter:junit-jupiter:${junit_version}"
+    testImplementation 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    // 与拆模块前一致：工作目录是仓库根（DemoRenderTest 写到 <根>/audio-demos/）
+    workingDir = rootProject.projectDir
+}

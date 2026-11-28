@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "riffcraft",
+  "version": "${version}",
+  "name": "RiffCraft",
+  "description": "Plug your audio interface into Minecraft: guitars, amp stacks, pedals and pedalboards.",
+  "authors": ["Kai (SoulRiff)"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.riffcraft.platform.fabric.RiffCraftFabric"],
+    "client": ["dev.riffcraft.platform.fabric.client.RiffCraftFabricClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "fabric-api": "*",
+    "minecraft": "~1.21.1",
+    "java": ">=21"
+  }
+}
