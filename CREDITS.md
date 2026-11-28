@@ -3,6 +3,10 @@
 模组里所有品牌、型号都是致敬名，不使用原厂商标或 logo 图形。部分轮廓按公开授权的图片测量，来源如下。
 All brand and model names are tribute names; no manufacturer trademarks or logo artwork are used. Some outlines were measured from openly licensed images:
 
+## 许可证说明 / Licence note
+本项目代码与其余资源按 [MIT](LICENSE) 发布；**例外**：下表中从 CC BY-SA 素材测得的琴头轮廓数据（`tools/models/outlines.py` 中注明来源的条目）按原许可证 CC BY-SA 发布。
+The project is MIT-licensed, **except** the headstock outline data derived from the CC BY-SA sources below, which stays CC BY-SA.
+
 ## 琴头轮廓 / Headstock outlines
 从下列图片测得的轮廓数据（`tools/models/outlines.py` 中的 `_HEADSTOCKS`）按原许可证 **CC BY-SA** 发布。
 Outline data derived from these files is shared under the same licence (CC BY-SA).
