@@ -1,0 +1,27 @@
+{
+ "type": "minecraft:block",
+ "pools": [
+  {
+   "rolls": 1,
+   "entries": [
+    {
+     "type": "minecraft:item",
+     "name": "riffcraft:guitar_stand"
+    }
+   ],
+   "conditions": [
+    {
+     "condition": "minecraft:survives_explosion"
+    },
+    {
+     "condition": "minecraft:block_state_property",
+     "block": "riffcraft:guitar_stand",
+     "properties": {
+      "half": "lower"
+     }
+    }
+   ]
+  }
+ ],
+ "random_sequence": "riffcraft:blocks/guitar_stand"
+}

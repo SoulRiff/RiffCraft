@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_eclipse_black"
+   },
+   {
+    "item": "riffcraft:guitar_eclipse_candy_apple_red"
+   },
+   {
+    "item": "riffcraft:guitar_eclipse_goldtop"
+   }
+  ],
+  {
+   "item": "minecraft:red_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_eclipse_candy_apple_red",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_eclipse"
+}

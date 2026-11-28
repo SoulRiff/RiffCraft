@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_lespole_std_cherry_burst"
+   },
+   {
+    "item": "riffcraft:guitar_lespole_std_honey_burst"
+   },
+   {
+    "item": "riffcraft:guitar_lespole_std_tobacco_burst"
+   },
+   {
+    "item": "riffcraft:guitar_lespole_std_goldtop"
+   }
+  ],
+  {
+   "item": "minecraft:light_gray_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_lespole_std_goldtop",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_lespole_std"
+}

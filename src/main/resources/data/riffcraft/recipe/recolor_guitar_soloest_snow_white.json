@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_soloest_black"
+   },
+   {
+    "item": "riffcraft:guitar_soloest_snow_white"
+   },
+   {
+    "item": "riffcraft:guitar_soloest_glacier_blue"
+   }
+  ],
+  {
+   "item": "minecraft:white_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_soloest_snow_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_soloest"
+}

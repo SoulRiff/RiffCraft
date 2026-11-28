@@ -1,0 +1,246 @@
+package dev.riffcraft.client;
+
+import dev.riffcraft.ClientConfig;
+import dev.riffcraft.audio.AudioEngine;
+import dev.riffcraft.audio.ChainConfig;
+import dev.riffcraft.audio.io.DeviceNames;
+import dev.riffcraft.block.AmpHeadBlockEntity;
+import dev.riffcraft.block.PedalboardBlockEntity;
+import dev.riffcraft.item.GuitarItem;
+import dev.riffcraft.signal.SignalGraph;
+import dev.riffcraft.block.PedalBlockEntity;
+import java.util.ArrayList;
+import java.util.List;
+import dev.riffcraft.item.PedalItem;
+import dev.riffcraft.item.PedalSettings;
+import dev.riffcraft.api.PedalDefinition;
+import dev.riffcraft.item.PickItem;
+import dev.riffcraft.client.play.PlayRules;
+import dev.riffcraft.client.play.ToggleGuard;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
+
+/** 管理本地玩家的弹奏状态，每 tick 把世界里的效果器板/箱头状态整理成信号链快照。 */
+public final class ClientAudio {
+    public static final AudioEngine ENGINE = new AudioEngine();
+    private static boolean playing;
+    private static ChainConfig lastConfig = ChainConfig.DRY;
+    private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> playDimension;
+    private static float smoothedLevel;
+
+    private ClientAudio() {}
+
+    public static boolean isPlaying() { return playing; }
+
+    /** 引擎给出的状态/警告：以 gui.riffcraft. 开头的是翻译键，其他原样显示。 */
+    public static Component text(String s) {
+        if (!s.startsWith("gui.riffcraft.")) return Component.literal(s);
+        String[] parts = s.split("\\|");
+        Object[] args = new Object[parts.length - 1];
+        for (int i = 1; i < parts.length; i++) {
+            args[i - 1] = "default".equals(parts[i]) ? Component.translatable("gui.riffcraft.default_device") : parts[i];
+        }
+        return Component.translatable(parts[0], args);
+    }
+
+    public static final ToggleGuard GUARD = new ToggleGuard();
+
+    public static void toggle() {
+        Player p = Minecraft.getInstance().player;
+        if (p == null) return;
+        if (!GUARD.accept(p.tickCount)) return;   // 按住右键的重复触发
+        if (playing) {
+            stop();
+            p.displayClientMessage(Component.translatable("message.riffcraft.stop"), true);
+            return;
+        }
+        PlayRules.Verdict v = verdict(p);
+        if (v != PlayRules.Verdict.OK) {
+            p.displayClientMessage(Component.translatable(switch (v) {
+                case NEED_PICK_IN_MAIN_HAND -> "message.riffcraft.need_pick";
+                case GUITAR_MUST_BE_OFFHAND -> "message.riffcraft.guitar_offhand";
+                case NEED_STRINGS -> "message.riffcraft.need_strings";
+                default -> "message.riffcraft.no_guitar";
+            }), true);
+            return;
+        }
+        boolean warm = ENGINE.devicesKept();
+        startEngine();
+        playing = true;
+        if (!warm) p.displayClientMessage(Component.translatable("message.riffcraft.opening"), true);   // 设备要现开：先告诉玩家在做什么
+        GUARD.startSession();
+        playDimension = p.level().dimension();
+        announced = false;   // 等引擎真正打开设备后，再提示实际用的是哪个输入
+    }
+
+    private static boolean announced;
+
+    private static PlayRules.Verdict verdict(Player p) {
+        return PlayRules.check(p.getMainHandItem().getItem() instanceof PickItem,
+                p.getMainHandItem().getItem() instanceof GuitarItem,
+                p.getOffhandItem().getItem() instanceof GuitarItem,
+                GuitarItem.strung(p.getOffhandItem()));
+    }
+
+    /** 本地玩家当前输入电平（0～1，供拨弦动画用；平滑过，静音时回落）。 */
+    public static float localLevel() {
+        return playing ? smoothedLevel : 0f;
+    }
+
+    public static void startEngine() {
+        ENGINE.start(ClientConfig.INPUT_DEVICE.get(), ClientConfig.OUTPUT_DEVICE.get(), ClientConfig.BACKEND.get(), ClientConfig.INPUT_CHANNEL.get(), ClientConfig.BUFFER_FRAMES.get(),
+                ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get(), ClientConfig.GATE_THRESHOLD_DB.get());
+    }
+
+    /** 进世界 / 关掉 K 菜单时调用：在后台把设备打开并暂存，右键开始演奏时不用再开设备（不会卡画面）。 */
+    public static void prewarm() {
+        if (playing || ENGINE.isRunning()) return;
+        ENGINE.prewarm(ClientConfig.INPUT_DEVICE.get(), ClientConfig.OUTPUT_DEVICE.get(), ClientConfig.BACKEND.get(), ClientConfig.INPUT_CHANNEL.get(), ClientConfig.BUFFER_FRAMES.get(),
+                ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get(), ClientConfig.GATE_THRESHOLD_DB.get());
+    }
+
+    /** 退出世界：停止并关闭暂存的设备。 */
+    public static void shutdown() {
+        stop();
+        ENGINE.shutdown();
+    }
+
+    /** 当前信号链里是否有开着的延迟/混响（它们本身就会带来"回声感"）。 */
+    public static boolean timeBasedEffectsActive() {
+        ChainConfig c = lastConfig;
+        for (int i = 0; i < c.pedalTypes().length; i++) {
+            PedalDefinition t = c.pedalTypes()[i];
+            if (t != null && t.timeBased() && c.pedalOn()[i]) return true;
+        }
+        return false;
+    }
+
+    public static void stop() {
+        playing = false;
+        smoothedLevel = 0f;
+        lastConfig = ChainConfig.DRY;
+        ENGINE.setConfig(ChainConfig.DRY);   // 之后"测试输入"用干净信号，不会沿用上次的延迟/混响
+        ENGINE.stop();
+    }
+
+    private static int errorShownTicks;
+
+    public static void tick() {
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (!playing) return;
+        if (player == null || mc.level == null) { stop(); return; }
+        // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调
+        if (mc.isPaused() || (mc.screen != null && !mc.screen.getClass().getName().startsWith("dev.riffcraft."))) {
+            stop();
+            player.displayClientMessage(Component.translatable("message.riffcraft.stop"), true);
+            return;
+        }
+
+        PlayRules.Verdict v = verdict(player);
+        if (PlayRules.mustStop(playing, v, player.isDeadOrDying(), player.level().dimension() != playDimension)) {
+            stop();
+            player.displayClientMessage(Component.translatable("message.riffcraft.stop"), true);
+            return;
+        }
+        ItemStack guitar = player.getOffhandItem();
+        // 电平：快速上升、缓慢回落，让拨弦动画不抖
+        float peak = Math.min(1f, ENGINE.inputPeak());
+        smoothedLevel = peak > smoothedLevel ? peak : smoothedLevel * 0.8f;
+
+        if (!ENGINE.isRunning()) {
+            if (errorShownTicks++ % 100 == 0) {
+                player.displayClientMessage(Component.translatable("message.riffcraft.audio_error", text(ENGINE.status()))
+                        .withStyle(ChatFormatting.RED), false);
+            }
+            stop();
+            return;
+        }
+        errorShownTicks = 0;
+        if (!announced && "OK".equals(ENGINE.status())) {
+            announced = true;
+            String in = ENGINE.actualInput();
+            Component dev = in.isEmpty() ? Component.translatable("gui.riffcraft.default_device") : Component.literal(DeviceNames.display(in));
+            String w = ENGINE.warning();
+            player.displayClientMessage(w.startsWith("gui.riffcraft.input_fallback") ? text(w).copy().withStyle(ChatFormatting.YELLOW)
+                    : Component.translatable("message.riffcraft.start", dev), true);
+        }
+        lastConfig = build(mc, player, guitar).withPickups(
+                dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar));
+        ENGINE.setConfig(lastConfig);
+    }
+
+    private static int signalHintTicks;
+
+    /** 手上那把琴的琴桥拾音器类型：目录型号按目录；旧版吉他按电/木。 */
+    static dev.riffcraft.audio.dsp.PickupVoice pickupOf(ItemStack guitar) {
+        if (!(guitar.getItem() instanceof GuitarItem g)) return null;
+        if (g.entry() != null) return dev.riffcraft.audio.dsp.PickupVoice.byId(g.entry().pickup());
+        return g.isAcoustic() ? dev.riffcraft.audio.dsp.PickupVoice.PIEZO : dev.riffcraft.audio.dsp.PickupVoice.SINGLE;
+    }
+
+    /** 按实际接线（SignalGraph）生成信号链；断线时按原因提示：电吉他静音、木吉他出干声。 */
+    private static ChainConfig build(Minecraft mc, Player player, ItemStack guitar) {
+        float master = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
+        SignalGraph.Result r = SignalScan.scan(player, guitar);
+        if (r instanceof SignalGraph.Broken b) {
+            if (signalHintTicks++ % 40 == 0) {
+                player.displayClientMessage(SignalScan.describe(player.level(), b).copy().withStyle(ChatFormatting.YELLOW), true);
+            }
+            boolean acoustic = guitar.getItem() instanceof GuitarItem g && g.isAcoustic();
+            float g = acoustic ? master : 0f;   // 木吉他没接线也能听到原声；电吉他没接音箱就没声音
+            return new ChainConfig(new PedalDefinition[0], new boolean[0], new float[0][], false, new float[6], 0, g, g);
+        }
+        signalHintTicks = 0;
+        SignalGraph.Ok ok = (SignalGraph.Ok) r;
+
+        // 按路径展开效果器：地上的效果器一台，效果器板按槽位顺序
+        List<ItemStack> pedals = new ArrayList<>();
+        for (SignalGraph.Node n : ok.path()) {
+            var be = mc.level.getBlockEntity(BlockPos.of(n.id()));
+            if (be instanceof dev.riffcraft.api.PedalHost host) pedals.addAll(host.chainPedals());   // 地上的效果器、效果器板、附属模组的设备
+        }
+        int n = pedals.size();
+        PedalDefinition[] types = new PedalDefinition[n];
+        boolean[] on = new boolean[n];
+        float[][] params = new float[n][];
+        for (int i = 0; i < n; i++) {
+            ItemStack s = pedals.get(i);
+            if (s.getItem() instanceof PedalItem pi) {
+                PedalSettings ps = PedalItem.settings(s);
+                types[i] = pi.type();
+                on[i] = ps.on();
+                float[] k = new float[pi.type().knobCount()];
+                for (int j = 0; j < k.length; j++) k[j] = ps.knob(j, pi.type().defaultValue(j));
+                params[i] = k;
+            }
+        }
+
+        BlockPos ampPos = BlockPos.of(ok.amp().id());
+        if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity amp)) {
+            return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+        }
+        int cabs = amp.effectiveCabinets();
+        // 声音从音箱位置发出：按距离衰减，按左右方向声像
+        Vec3 src = Vec3.atCenterOf(ampPos).subtract(0, cabs * 0.5, 0);
+        Vec3 d = src.subtract(player.getEyePosition());
+        double dist = d.length();
+        float att = (float) (1.0 / (1.0 + Math.max(0, dist - 1.5) * 0.25));
+        double yaw = Math.toRadians(player.getYRot());
+        double rx = -Math.cos(yaw), rz = -Math.sin(yaw);
+        float pan = dist < 1e-3 ? 0f : (float) ((d.x * rx + d.z * rz) / dist);
+        float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att * master;
+        float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att * master;
+        return new ChainConfig(types, on, params, true, amp.params(), cabs, gl, gr, amp.model());
+    }
+
+    private static boolean inRange(Player p, BlockPos pos, double r) {
+        return p.distanceToSqr(Vec3.atCenterOf(pos)) <= r * r;
+    }
+}

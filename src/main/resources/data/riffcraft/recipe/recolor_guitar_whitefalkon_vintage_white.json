@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_whitefalkon_white"
+   },
+   {
+    "item": "riffcraft:guitar_whitefalkon_black"
+   },
+   {
+    "item": "riffcraft:guitar_whitefalkon_vintage_white"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_whitefalkon_vintage_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_whitefalkon"
+}

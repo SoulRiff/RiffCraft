@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_telecastor_butterscotch"
+   },
+   {
+    "item": "riffcraft:guitar_telecastor_black"
+   },
+   {
+    "item": "riffcraft:guitar_telecastor_sunburst3"
+   },
+   {
+    "item": "riffcraft:guitar_telecastor_candy_apple_red"
+   }
+  ],
+  {
+   "item": "minecraft:black_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_telecastor_black",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_telecastor"
+}

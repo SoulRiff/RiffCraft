@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "enum": "net/minecraft/client/model/HumanoidModel$ArmPose",
+      "name": "RIFFCRAFT_FRET",
+      "constructor": "(ZLnet/neoforged/neoforge/client/IArmPoseTransformer;)V",
+      "parameters": {"class": "dev/riffcraft/client/render/GuitarArmPoses", "field": "FRET_PARAMS"}
+    },
+    {
+      "enum": "net/minecraft/client/model/HumanoidModel$ArmPose",
+      "name": "RIFFCRAFT_STRUM",
+      "constructor": "(ZLnet/neoforged/neoforge/client/IArmPoseTransformer;)V",
+      "parameters": {"class": "dev/riffcraft/client/render/GuitarArmPoses", "field": "STRUM_PARAMS"}
+    }
+  ]
+}

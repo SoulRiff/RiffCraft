@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_gj200_vintage_burst"
+   },
+   {
+    "item": "riffcraft:guitar_gj200_natural"
+   },
+   {
+    "item": "riffcraft:guitar_gj200_ebony"
+   },
+   {
+    "item": "riffcraft:guitar_gj200_wine_red"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_gj200_natural",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_gj200"
+}

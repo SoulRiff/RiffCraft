@@ -1,0 +1,5 @@
+texture riffcraft:item/gear/gen/ccb8aeb3dd45
+crop 0 0 64 104
+switch 0 56 64 104
+led 28 4 36 8
+screen 12 8 52 28

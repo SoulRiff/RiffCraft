@@ -1,0 +1,82 @@
+package dev.riffcraft.audio;
+
+import dev.riffcraft.api.AmpModel;
+import dev.riffcraft.api.AmpProcessor;
+import dev.riffcraft.api.AudioTap;
+import dev.riffcraft.api.ChainStage;
+import dev.riffcraft.api.PedalDefinition;
+import dev.riffcraft.api.RiffCraftApi;
+import dev.riffcraft.audio.dsp.Effect;
+import dev.riffcraft.audio.dsp.PickupVoicer;
+
+import java.util.List;
+
+/**
+ * 一条信号链的实时处理（音频引擎每块调用一次；纯 Java，可单元测试）：
+ * 拾音器换声 → [PRE_PEDALS] → 效果器 1..N → [POST_PEDALS] → 音箱 → [POST_AMP]。
+ * 效果器与音箱处理器按类型缓存，类型变了才重建；插入点在构造时（引擎启动时）创建。
+ */
+public final class ChainRunner {
+    public static final int MAX_PEDALS = 16;
+
+    private final float sampleRate;
+    private final Effect[] pedalFx = new Effect[MAX_PEDALS];
+    private final PedalDefinition[] pedalDef = new PedalDefinition[MAX_PEDALS];
+    private final PickupVoicer pickup;
+    private final Effect[] pre, post, postAmp;
+    private AmpProcessor amp;
+    private AmpModel ampModel;
+
+    public ChainRunner(float sampleRate, List<ChainStage> stages) {
+        this.sampleRate = sampleRate;
+        this.pickup = new PickupVoicer(sampleRate);
+        pre = create(stages, ChainStage.Position.PRE_PEDALS);
+        post = create(stages, ChainStage.Position.POST_PEDALS);
+        postAmp = create(stages, ChainStage.Position.POST_AMP);
+    }
+
+    private Effect[] create(List<ChainStage> stages, ChainStage.Position pos) {
+        return stages.stream().filter(s -> s.position() == pos).map(s -> s.createEffect(sampleRate)).toArray(Effect[]::new);
+    }
+
+    public void process(ChainConfig c, float[] buf, int n) {
+        // 最前面：把真实吉他的拾音器特征换成手上型号的（没设置或相同则直通）
+        pickup.set(c.pickupReal(), c.pickupTarget());
+        pickup.process(buf, n);
+        for (Effect e : pre) e.process(buf, n);
+        int count = Math.min(c.pedalTypes().length, MAX_PEDALS);
+        for (int i = 0; i < MAX_PEDALS; i++) {
+            PedalDefinition t = i < count ? c.pedalTypes()[i] : null;
+            if (t != pedalDef[i]) {
+                pedalDef[i] = t;
+                pedalFx[i] = t == null ? null : t.createEffect(sampleRate);
+            }
+            if (t != null && c.pedalOn()[i]) {
+                pedalFx[i].setParams(c.pedalParams()[i]);
+                pedalFx[i].process(buf, n);
+            }
+        }
+        for (Effect e : post) e.process(buf, n);
+        if (c.hasAmp() && c.ampModel() != null) {
+            if (c.ampModel() != ampModel) {
+                ampModel = c.ampModel();
+                amp = ampModel.create(sampleRate);
+            }
+            amp.setCabinets(c.cabinets());
+            amp.setParams(c.ampParams());
+            amp.process(buf, n);
+        }
+        for (Effect e : postAmp) e.process(buf, n);
+    }
+
+    /** 把处理好的一块交给所有输出监听（附属模组的 bug 不能让音频线程停下）。 */
+    public static void tap(float[] buf, int n, float gainL, float gainR, float sampleRate) {
+        for (AudioTap t : RiffCraftApi.outputTaps()) {
+            try {
+                t.onBlock(buf, n, gainL, gainR, sampleRate);
+            } catch (Throwable ignored) {
+                // 吞掉：录音/转发出错不影响演奏
+            }
+        }
+    }
+}

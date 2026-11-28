@@ -1,0 +1,8 @@
+texture riffcraft:item/gear/gen/cde38817d874
+crop 0 0 128 52
+knob 44 20 4 0 volume 121214 f4f4f0 f4f4f0
+knob 56 20 4 3 treble 121214 f4f4f0 f4f4f0
+knob 68 20 4 2 middle 121214 f4f4f0 f4f4f0
+knob 80 20 4 1 bass 121214 f4f4f0 f4f4f0
+knob 92 20 4 4 reverb 121214 f4f4f0 f4f4f0
+knob 104 20 4 5 master 121214 f4f4f0 f4f4f0

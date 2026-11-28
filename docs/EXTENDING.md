@@ -1,0 +1,356 @@
+# RiffCraft 扩展接口文档 / Extension Guide
+
+> 面向想给 RiffCraft 加内容的开发者：新吉他、新效果器、新音箱、新的信号链设备（Loop、鼓机……）、界面面板，以及和其他模组（如机械动力 Create）联动。
+> For contributors who want to add guitars, pedals, amps, new signal-chain devices (looper, drum machine…), panels, or integrate with other mods such as Create.
+
+**两种扩展方式**：
+- **附属模组**（推荐）：依赖 RiffCraft，只用公开 API（`dev.riffcraft.api` 包 + `dev.riffcraft.audio.dsp.Effect`），不改本仓库。见第 0 节。
+- **改本仓库 / 提 PR**：给模组本体加内容（第 2–9 节）。
+**Two ways:** addon mods using the public API in `dev.riffcraft.api` (section 0), or PRs to this repository (sections 2–9). License: MIT.
+
+目录 / Contents
+0. 附属模组 API 速查（Addon API quick reference）
+1. 项目结构速览
+2. 加一把吉他（型号 / 配色）
+3. 加一个效果器
+4. 加一台音箱（新音色 / 新箱头 / 二合一）
+5. 信号链：插口、连线、信号图（做新设备的入口）
+6. 音频引擎：实时线程、信号链快照、在哪里插入新处理
+7. 面板界面（实物面板布局）
+8. 物品数据组件与网络包
+9. 美术与资源生成规则（必须遵守）
+10. 想做的功能：Loop / 乐队、鼓机、机械动力联动
+11. 附属模组 API 规划
+12. 测试与提交
+
+---
+
+## 0. 附属模组 API 速查
+
+API 版本：`RiffCraftApi.API_VERSION = 1`（有不兼容变化时加 1）。测试 `src/test/java/dev/riffcraft/api/AddonApiTest.java` 就是一个"模拟附属模组"，可以当示例看。
+
+| 想做什么 | 用什么 | 要点 |
+|---|---|---|
+| 新效果器 | `PedalDefinition` + `new PedalItem(def, props)` | 放板上/地上/手持/踩钉/存档都自动支持；面板读 `assets/<你的命名空间>/panels/<物品路径>.txt` |
+| 新音箱 | `AmpModel`（`create()` 返回 `AmpProcessor`）+ `new AmpHeadBlock(props, model)` 或 `new ComboAmpBlock(props, model)` + `RiffCraftApi.addAmpBlock(方块)` | 6 个参数；`knobOrder/knobNames` 决定面板；内置 `AmpVoicing` 也实现了它 |
+| 在信号链里插处理（Loop、录音、全局 EQ…） | `ChainStage` + `RiffCraftApi.registerChainStage` | 位置：`PRE_PEDALS` / `POST_PEDALS` / `POST_AMP`；引擎启动时在音频线程创建 |
+| 拿到处理后的声音（游戏内录音、乐队传输） | `AudioTap` + `RiffCraftApi.addOutputTap/removeOutputTap` | 每块一次（单声道 + 左右增益 + 采样率），随时可加减；异常会被吞掉 |
+| 自己的方块串进信号链 | 方块实现 `dev.riffcraft.block.JackHost`（节点 `PEDAL`），方块实体实现 `PedalHost` | `chainPedals()` 按信号顺序返回效果器物品 |
+| 新吉他 | `new GuitarItem(props, new GuitarEntry(...))` + 4 个模型变体（见 §2.4） | 演奏姿势、上弦/背带模型切换、背带染色、没上弦标记、耐久条对**所有** `GuitarItem` 自动生效；模型可用本仓库生成器生成到你的命名空间（§2.5） |
+| 新拨片 | `new PickItem(props, 厚度mm)` | 拨弦姿势自动生效；厚度影响拨弦动作 |
+| 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（NeoForge.EVENT_BUS，服务器） | 可取消、可改磨损量 |
+| 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（服务器） | 开始/停止、电平 0–15，已限速 |
+| 读/写物品状态 | 数据组件（§8）：`ModRegistry.STRINGS`、`STRAP`、`PEDAL_SETTINGS`、`GUITAR_SPEC`… | 用 `StringsItem.restring(stack)` 上满弦 |
+
+示例（附属模组里的效果器）：
+```java
+public static final PedalDefinition FLANGER = new PedalDefinition() {
+    public String itemId() { return "myaddon:pedal_flanger"; }
+    public int knobCount() { return 3; }
+    public String knobKey(int i) { return new String[]{"knob.myaddon.rate", "knob.myaddon.depth", "knob.myaddon.feedback"}[i]; }
+    public float defaultValue(int i) { return 0.5f; }
+    public Effect createEffect(float sampleRate) { return new MyFlanger(sampleRate); }   // 实时：不分配、不加锁
+};
+public static final DeferredItem<PedalItem> FLANGER_ITEM =
+        ITEMS.register("pedal_flanger", () -> new PedalItem(FLANGER, new Item.Properties().stacksTo(1)));
+```
+示例（输出监听，做游戏内录音）：
+```java
+RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));   // 音频线程：只拷贝
+```
+
+**线程规则**：`Effect`、`AmpProcessor`、`ChainStage` 产生的处理器、`AudioTap` 都在音频线程里调用——不分配、不加锁、不做 I/O；和主线程交换数据用 volatile 或无锁环形缓冲。
+**客户端/服务器**：声音只在本地客户端生成；`ChainStage`/`AudioTap` 只在客户端有意义，注册放在客户端设置里。
+
+---
+
+## 1. 项目结构速览
+
+```
+src/main/java/dev/riffcraft/
+  RiffCraft.java / ModRegistry.java      模组入口；所有方块、物品、方块实体、数据组件、菜单、创造标签页的注册
+  ClientConfig.java                       客户端设置（声卡、缓冲、拾音器类型…）
+  audio/  AudioEngine, ChainConfig        音频线程与"信号链快照"
+  audio/dsp/                              所有 DSP（Effect 接口、AmpSim、各效果器、调音、拾音器换声…）——纯 Java，可单元测试
+  audio/io/                               声卡后端：CoreAudio（macOS）、OpenAL（Windows/Linux 默认）、Java Sound（兜底）
+  block/                                  箱头、箱体、二合一、效果器板、地上的效果器、接收器、展示方块
+  catalog/                                GeneratedCatalog（由生成器写，勿手改）、GuitarEntry、SpecLines
+  client/                                 演奏状态机 ClientAudio、事件注册 ClientEvents、信号扫描 SignalScan
+  client/render/                          手臂姿势、背带、线缆、展示架、调音 HUD 等渲染
+  client/screen/                          面板界面（PanelView/PanelKnob）、K 菜单、效果器板界面
+  entity/                                 CableEntity（连线实体）
+  item/                                   吉他、效果器、拨片、背带、琴弦、线材等物品
+  net/                                    网络包（ModNetwork）与服务端规则（踩钉、限速、琴弦磨损）
+  signal/                                 插口、线材、信号图（纯逻辑）
+  ui/                                     面板布局解析与旋钮手感（纯逻辑）
+src/main/resources/assets/riffcraft/      模型、贴图（含 LabPBR _n/_s）、语言、面板布局 panels/*.txt —— 大多由 tools/ 生成
+src/main/resources/data/riffcraft/        配方、掉落表 —— 由 tools/gen_data.py 生成
+tools/                                    Python 生成器（模型/贴图/语言/目录/配方）与测试
+docs/                                     设计文档、本文档、架构与移植说明
+```
+
+**原则**：凡是"纯逻辑"（DSP、规则、布局解析）都放在不依赖 Minecraft 的类里，用 JUnit 测；资源一律由生成器产出，不手改生成物。
+
+---
+
+## 2. 加一把吉他
+
+吉他全部来自**目录文件** `tools/catalog/guitars.json`，生成器一次产出：物品注册（`GeneratedCatalog.java`）、模型（含 4 个状态变体）、贴图与 LabPBR、语言、配方。
+
+### 2.1 目录条目字段
+
+```jsonc
+{
+  "id": "stratoblaster",                       // 型号 id（物品 id = guitar_<id>_<配色 id>）
+  "brand": {"zh_cn": "Fendrix", "en_us": "Fendrix"},   // 致敬名，不能用真实商标
+  "model": {"zh_cn": "Stratoblaster", "en_us": "Stratoblaster"},
+  "kind": "electric",                          // electric | acoustic
+  "body": "s_type",                            // 琴身模板，见 tools/models/outlines.py 的 BODY_META / _BODIES
+  "tagline": {"zh_cn": "…", "en_us": "…"},     // 悬停第二行金色一句话
+  "specs": {                                    // Shift 展开的参数；部分字段会被生成器解析：
+    "pickups":   {"en_us": "Pickups: 3 × single-coil (SSS)", "zh_cn": "…"},   // → 拾音器排布与音色类型
+    "fretboard": {"en_us": "Fretboard: rosewood, 21 frets", "zh_cn": "…"},   // → 指板木材、品数、品记样式
+    "hardware":  {"en_us": "Hardware: chrome", "zh_cn": "…"},                 // → 五金颜色
+    "body": …, "neck": …, "bridge": …, "controls": …
+  },
+  "colors": [
+    {"id": "sunburst3", "zh_cn": "三色日落", "en_us": "3-Tone Sunburst",
+     "rgb": [220, 140, 60], "second": [40, 20, 10], "guard": [238, 238, 228]}   // second：日落边缘色；guard：护板色
+  ]
+}
+```
+
+生成器从文字里解析的关键词（写错就会走默认值）：
+
+| 字段 | 解析规则 | 代码 |
+|---|---|---|
+| pickups | `(SSS)`/`(HH)`/`(HSS)`…；`humbucker`/`single`/`active`/`wide-range`/`wide single`/`toaster`/`piezo` | `gen_catalog.pickup_voice`、`models/guitar.pickup_layout` |
+| fretboard | `rosewood`/`maple`/`roasted maple`/`ebony`；`NN frets`；`trapezoid`/`block`/`bird`/`sharkfin`/`crown`/`vine`/`shell` | `guitar.fretboard_wood`、`pixel.fret_count`、`guitar.inlays` |
+| hardware | `gold`/`black`/`nickel`（默认 chrome） | `guitar.hardware` |
+
+### 2.2 新琴身 / 新琴头形状
+
+- 琴身：在 `tools/models/outlines.py` 的 `_BODIES` 加轮廓（毫米，y=0 琴尾、x=0 中线、+x 高音侧），在 `BODY_META` 加厚度、琴桥位置、弦长、琴头名、拾音器/旋钮/开关位置。
+- 琴头：在 `_HEADSTOCKS` 加轮廓（y=0 上弦枕，左右各 21 mm 的上弦枕端点标 `"c"`），单排弦钮的琴头加进 `models/guitar.py` 的 `INLINE_HEADS`；型号专用琴头写进 `_HEADSTOCK_BY_MODEL`。
+- **形状必须来自真实照片或公开授权的矢量轮廓**，并在条目上方注释来源、作者、许可证，同时写进 `CREDITS.md`。工具：
+  - `tools/trace/headstock_svg.py`：把 Commons 的单路径 SVG 转成毫米轮廓（按 42 mm 上弦枕校准）。
+  - `tools/trace/trace_frontal.py`：正面照逐行描边。
+  - `tools/trace/rectify_gilmore.py`：斜拍照片的透视校正示例（弦柱等距 + 上弦枕宽度）。
+- 详细检查清单：`docs/superpowers/notes/guitar-model-lessons.md`。
+
+### 2.3 生成与验证
+
+```bash
+cd tools
+python3 gen_catalog.py      # GeneratedCatalog.java + 语言
+python3 gen_guitars.py      # 77 把 × 4 个模型变体 + 贴图 + _n/_s
+python3 gen_data.py         # 配方（每个型号需要一个唯一"标志物"，见 GUITAR_SIGNATURE）
+python3 -m unittest models.test_models test_gen_catalog test_gen_data test_guitar_variants
+```
+
+### 2.4 吉他物品的状态与模型变体
+
+每把吉他有 4 个物品模型：`guitar_x`（没上弦、没背带，带 overrides）、`_strung`、`_strap`、`_strung_strap`。
+状态来自物品数据组件（见第 8 节），由 `ClientEvents` 注册的物品属性 `riffcraft:strung`、`riffcraft:strap` 切换；背带颜色由物品颜色处理器按 `tintindex 0` 染色。
+**任何显示吉他的地方都用 `ItemRenderer.renderStatic(stack, …)`**，状态就会自动一致（手上、物品栏、展示方块都是这样做的）。
+
+### 2.5 附属模组用生成器做模型
+
+生成器可以把结果写进你的命名空间，不碰本模组资源（`test_guitar_variants.test_addon_namespace_generation` 验证）：
+```bash
+cd tools
+RIFF_MOD_ID=myaddon RIFF_RESOURCES=/path/to/myaddon/src/main/resources RIFF_CATALOG=/path/to/my_guitars.json RIFF_JAVA_OUT= \
+  python3 -c "import gen_catalog, gen_guitars; gen_catalog.write_all(); gen_guitars.generate()"
+```
+- 输出：`assets/myaddon/models/item/guitar_*`（4 个变体，切换条件仍是 `riffcraft:strung` / `riffcraft:strap`）、贴图与 `_n/_s`、语言。
+- `RIFF_JAVA_OUT=` 为空：不写 `GeneratedCatalog.java`，你在自己的代码里 `new GuitarEntry(...)` 注册物品（字段见 `catalog/GuitarEntry.java`）。
+- 新琴身/琴头轮廓目前要加在本仓库的 `outlines.py`（欢迎 PR）。
+- 同样支持 `gen_gear.py`（`RIFF_MOD_ID`、`RIFF_RESOURCES`）和 `gen_data.py`。
+
+---
+
+## 3. 加一个效果器
+
+### 3.1 DSP：实现 `Effect`
+
+```java
+package dev.riffcraft.audio.dsp;
+public interface Effect {
+    void setParams(float[] params);   // 旋钮值，0..1，每个音频块调用一次（可能每块都调）
+    void process(float[] buf, int n); // 单声道，原地处理 n 个样本（48 kHz，块长 64–1024）
+    default void reset() {}
+}
+```
+
+**实时约束（必须遵守）**：`process` 和 `setParams` 在音频线程里运行——**不分配内存、不加锁、不做 I/O**。缓冲在构造函数里预分配；滤波系数变化时才重算（`Biquad.set` 自带"没变就不算"）。
+可用工具：`Biquad`（LP/HP/PEAK/LOWSHELF/HIGHSHELF，双精度）、`Reverb`、`PitchDetector`、`Notes`。
+为 DSP 写 JUnit 测试（参考 `src/test/java/dev/riffcraft/audio/dsp/Batch*DspTest.java`：有界、mix=0 直通、参数方向正确）。
+
+### 3.2 注册：`PedalType`
+
+```java
+// item/PedalType.java
+MY_FLANGER("pedal_brand_fl", new String[]{"rate", "depth", "feedback"}, new float[]{0.4f, 0.6f, 0.3f}, MyFlanger::new),
+```
+- 第 1 个参数是物品 id（`ModRegistry` 会按枚举自动注册物品）；旋钮名用语言键 `knob.riffcraft.<名>`。
+- 最多 3 个旋钮（面板与模型按 3 个位置设计）；0 个旋钮也可以（如调音表）。
+- **不要改已有枚举的顺序**（加在末尾或调音表前即可）。
+
+### 3.3 模型、面板、配方、语言
+
+1. `tools/gen_gear.py` 的 `PEDALS` 加一项：`color`、`brand`、`model`（致敬名）、`sub`（功能名）、`style`（`round` 圆形开关 / `pad` 大踩板 / `treadle` 铰链踏板）、`ink`、`cap`。生成器会写出模型、开灯/关灯两个状态、面板布局 `panels/<id>.txt`。
+2. `tools/gen_data.py` 的 `PEDAL_SIGNATURE` 给它一个唯一的标志物（配方：石头按钮 / 铁锭 + 标志物 + 铁锭 / 铁锭 + 红石 + 铁锭）。
+3. 语言：`item.riffcraft.<id>`、新旋钮名 `knob.riffcraft.<名>`（中英各一份）。
+4. 试听：在 `src/test/java/dev/riffcraft/audio/DemoRenderTest.java` 加一个 Demo，运行
+   `RIFF_DEMO=1 ./gradlew test --tests '*DemoRenderTest' --rerun`，在 `audio-demos/` 里听。
+
+---
+
+## 4. 加一台音箱
+
+音箱的声音由 `AmpSim` + `AmpVoicing`（音色类型）决定；方块由 `AmpHeadBlock`（箱头）/`ComboAmpBlock`（二合一）承载，共用 `AmpHeadBlockEntity`（6 个参数：增益、低音、中音、高音、临场感/混响/削减、总音量）。
+
+1. **音色**：`AmpVoicing` 加一个值；在 `AmpSim.setVoicing` 设箱体滤波（共鸣、凹陷、临场、两级低通），在 `setParams` 设音色控制与第 5 个旋钮的含义，在 `process` 设前级增益、第二级、功放饱和。失真部分已经 4 倍过采样（`AmpAliasTest` 保证混叠 < −45 dB）。
+2. **面板**：`ComboRules.order/names` 给出旋钮显示顺序与名字（`PanelRulesTest` 检查覆盖 6 个参数）。
+3. **方块**：`ModRegistry` 里 `new AmpHeadBlock(gear(), AmpVoicing.X)` 或 `new ComboAmpBlock(gear(), AmpVoicing.X)`，并把方块加进 `AMP_HEAD_BE` 的有效方块列表、创造标签页（附属模组：调用 `RiffCraftApi.addAmpBlock(方块)` 即可，不用改本仓库）。
+4. **模型与面板布局**：在 `gen_gear.py` 仿照 `amp_head_rockvault()` / `combo_ac()` 写模型，调用 `write_panel(...)` 输出面板（旋钮位置 = 模型上旋钮的位置，`GenGearPanelTest` 会核对）。
+5. 箱体：直接 `new CabinetBlock(gear())`，外形与插口保持和已有箱体一致即可叠放/连线。
+
+---
+
+## 5. 信号链：插口、连线、信号图
+
+做任何**新的信号链设备**（Loop 踏板、鼓机、混音台、DI 盒、录音机……）都从这里接入。
+
+### 5.1 `JackHost`（方块实现）
+
+```java
+public interface JackHost {
+    @Nullable Jack pickJack(BlockState state, BlockPos pos, Vec3 hit, CableType type); // 玩家点到的插口
+    boolean hasJack(BlockState state, Jack jack);                                      // 这个方块有哪些插口
+    Vec3 jackPosition(BlockState state, BlockPos pos, Jack jack);                       // 线头画在哪（世界坐标）
+    default BlockPos masterPos(BlockState state, BlockPos pos) { return pos; }         // 多格方块的主块
+    SignalGraph.NodeKind nodeKind();                                                    // 在信号图里是什么
+}
+```
+- `Jack`：`IN`、`OUT`、`SPEAKER_IN`、`SPEAKER_OUT`。`CableType`：乐器线 3 m/6 m、跳线、音箱线（最大长度、是否音箱线）。
+- 插口位置用 `JackHost.local(state, pos, lx, ly, lz)`（朝北模型的局部坐标；**模型 x 大 = 观众左**）。
+
+### 5.2 信号图
+
+`SignalGraph.resolve(guitar, edges, pairedReceiver, receiverInRange)` 从吉他出发沿连线走到音箱，返回 `Ok(path, amp)` 或 `Broken(reason, at)`（断线提示）。
+节点类型 `NodeKind { GUITAR, RECEIVER, PEDAL, BOARD, AMP }`。新设备通常是：
+- **串在链上的效果类设备**（如 Loop 踏板）：作为 `PEDAL` 节点即可，客户端 `ClientAudio.build` 会把路径上的效果器展开进 `ChainConfig`。
+- **声源类设备**（如鼓机）：不在吉他到音箱的路径上，需要新增节点类型和"多声源混音"（见第 10 节）。
+
+纯逻辑测试：`src/test/java/dev/riffcraft/signal/SignalGraphTest.java`。
+
+---
+
+## 6. 音频引擎
+
+```
+声卡输入 → [输入降噪 NoiseGate] → [拾音器换声 PickupVoicer] → 效果器 1..N → [AmpSim：4× 过采样前级/音色/功放 → 临场 → 箱体] → 混响(部分音色) → 立体声输出（按距离/方向的声像）
+```
+
+- **线程**：`AudioEngine` 自己的音频线程；主线程每 tick 生成一份不可变的 `ChainConfig` 快照（`ClientAudio.tick` → `ENGINE.setConfig`），音频线程每块读一次。**主线程和音频线程只通过这份快照与 volatile 字段通信**。
+- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampVoicing, pickupReal, pickupTarget)`。
+- 效果器实例由引擎按槽位缓存（类型变了才重建）。
+- 后端：`AudioBackend`（`open/readBlock/writeBlock/latency/pause/resume`）。macOS 默认 CoreAudio（JNA，低延迟），其他系统默认 OpenAL（LWJGL 自带），Java Sound 兜底。
+- 声音只在**本地客户端**生成和播放；其他玩家看到的是网络同步的"演奏状态 + 电平"（拨弦动画），听不到你的声音（见第 10 节"多人乐队"）。
+
+---
+
+## 7. 面板界面
+
+- 生成器为每台设备写 `assets/riffcraft/panels/<设备id>.txt`（纯文本，单位：贴图像素，每单位 8 像素）：
+  ```
+  texture riffcraft:item/gear/gen/<哈希>
+  crop 0 0 120 56
+  knob <u> <v> <半径> <参数下标> <名字键|-> <帽色> <指针色> <刻度色>
+  switch <u0> <v0> <u1> <v1>        # 效果器：点这里 = 开/关
+  led <u0> <v0> <u1> <v1>
+  screen <u0> <v0> <u1> <v1>        # 调音表显示窗
+  ```
+- Java：`ui/PanelLayout.parse`（纯逻辑、可测）、`client/screen/PanelView`（绘制）、`PanelKnob`（拖动/滚轮/双击；手感在 `ui/KnobMath`）。
+- 新设备只要生成器写出布局，界面就能直接用实物面板；没有布局时自动退回原版滑条。
+
+---
+
+## 8. 物品数据组件与网络包
+
+| 数据组件 | 类型 | 用途 |
+|---|---|---|
+| `riffcraft:pedal_settings` | `PedalSettings(on, knobs)` | 效果器开关与旋钮 |
+| `riffcraft:guitar_spec` | `GuitarSpec(model, color)` | 预留给制琴系统（优先于目录） |
+| `riffcraft:guitar_id` | UUID | 线插在"哪一把"吉他上 |
+| `riffcraft:wireless_pair` | BlockPos | 配对的无线接收器 |
+| `riffcraft:strap` | DyeColor | 背带颜色（没有 = 没背带） |
+| `riffcraft:strings` | int 0..3600 | 琴弦剩余寿命（演奏秒数，没有 = 没上弦） |
+| `riffcraft:cable_start` | CableEnd | 拿着线材时第一端 |
+
+| 网络包 | 方向 | 内容 |
+|---|---|---|
+| `AmpParam` | C→S | 箱头旋钮 |
+| `PedalParam` / `PedalBlockParam` / `BoardPedalParam` | C→S | 手持 / 地上 / 板上效果器旋钮与开关 |
+| `PlayState` | C→S | 演奏状态 + 电平（每人每秒最多 25 个；服务器据此磨损琴弦） |
+| `PlayStateUpdate` | S→C | 转发给附近玩家（拨弦动画） |
+| `Stomp` | C→S | 空格踩钉（需拿着吉他、非旁观者、32 格内） |
+
+---
+
+## 9. 美术与资源规则（PR 必须遵守）
+
+1. **致敬名**：品牌、型号、配色都不能用真实商标；不复制原厂 logo 图形，只印致敬名文字（`CREDITS.md`、`docs/superpowers/specs/2026-11-27-riffcraft-v2-design.md` §3）。
+2. **形状来自真实照片/公开授权矢量图**，注明来源与许可证。
+3. **半像素 2:1**：琴身几何 0.5 单位一格、贴图每单位 2 像素，细化 4×4 加淡质感；琴头 0.25 单位一格（每单位 4 像素）；品丝、品记、文字等部件画在细节层。
+4. 每张贴图都有 LabPBR `_n`/`_s`（生成器自动）；发光部件模型元素加 `"neoforge_data": {"block_light": 15, "sky_light": 15}`。
+5. **方块模型在 0..16 内**（Sodium/光影不画方块外的几何）；更高的东西做成两格方块。
+6. 不手改生成物；改生成器，再跑测试。
+
+---
+
+## 10. 想做的功能：怎么接
+
+### 10.1 Loop 踏板 / 游戏内乐队
+- **单人 Loop**：在 `audio/dsp` 写 `Looper implements Effect`（预分配环形缓冲，如 60 s × 48 kHz ≈ 11 MB float；录/放/叠录状态由参数或新增网络包控制），注册成 `PedalType`；踩钉（空格）已能切换开关，录制/叠录可扩展 `Stomp` 包或做长按逻辑。
+- **多人乐队**：现在每个人的声音只在自己电脑上。要让别人听到，需要：①把处理后的音频编码（Opus 等）经网络发给附近玩家；②服务器转发、客户端按位置混音；③延迟补偿（乐队同步可按小节对齐 Loop）。建议参考/联动语音模组（如 Simple Voice Chat 的 API）而不是自己写传输。
+- **小节同步**：做一个"节拍器/主时钟"方块，用服务器 tick 广播 BPM 与小节起点，Loop 和鼓机按它对齐。
+
+### 10.2 鼓机
+- 声源设备：新增 `NodeKind.SOURCE`（或单独的混音节点），引擎在输出前混入鼓机的样本（样本放资源包 `assets/riffcraft/sounds/drums/*.ogg`，在引擎线程预解码成 float 数组）。
+- 步进音序器界面可复用面板系统（`PanelLayout` + 自定义按钮格子）。
+
+### 10.3 机械动力（Create）联动
+- 做成**可选依赖**：配方 JSON 用 NeoForge 条件 `"neoforge:conditions": [{"type": "neoforge:mod_loaded", "modid": "create"}]`，Create 不在时自动忽略。
+- **吉他制作自动化**：用 Create 的序列组装（sequenced assembly）做"琴身 → 装琴颈 → 装拾音器 → 上弦"的流程；琴身/琴颈等中间件物品需要先在本模组里加（制琴系统计划，`GuitarSpec` 组件已预留）。
+- **上弦/换弦自动化**：机械手（Deployer）拿琴弦对着吉他使用 → 调用 `StringsItem.restring`（Deployer 会触发物品 `use`/交互，必要时提供一个可被 Deployer 触发的方块，如"琴弦工作台"）。
+- **动力驱动的效果器**（创意）：旋转速度 → 颤音/旋转扬声器（Leslie）速度。
+
+### 10.4 制琴系统（作者计划）
+`GuitarSpec(modelId, colorId)` 组件已经预留：以后手工造琴时写入组件，`GuitarItem.spec(stack)` 优先读组件；模型选择也应改成按组件选（目前按物品 id）。
+
+---
+
+## 11. 附属模组 API：已有与后续
+
+已有（API 版本 1）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
+
+后续可考虑（需要时再做，欢迎 PR）：
+1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
+2. 新的信号图节点类型（声源：鼓机、采样器）与多声源混音。
+3. 把纯逻辑（`audio.dsp`、`signal`、`ui`、`api`）拆成独立的 `riffcraft-api` 构件发布到 Maven。
+4. 服务器端的"音频转发"接口（多人乐队），可能直接对接语音模组。
+
+---
+
+## 12. 测试与提交
+
+```bash
+./gradlew test        # Java（JUnit 5；测试类路径没有 Minecraft 类，所以逻辑要放在纯类里）
+cd tools && python3 -m unittest models.test_outlines models.test_raster models.test_models models.test_pbr \
+  models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants
+./gradlew build       # build/libs/riffcraft-<版本>.jar
+```
+（需要 JDK 21；Windows 上用 `gradlew.bat`。）
+提交前：所有测试通过；新增内容有测试；新素材写进 `CREDITS.md`；见 `CONTRIBUTING.md`。

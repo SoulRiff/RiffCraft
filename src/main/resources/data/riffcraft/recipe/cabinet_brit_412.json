@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "WXW",
+  "NNN",
+  "PPP"
+ ],
+ "key": {
+  "W": {
+   "item": "minecraft:black_wool"
+  },
+  "X": {
+   "item": "minecraft:gold_nugget"
+  },
+  "N": {
+   "item": "minecraft:note_block"
+  },
+  "P": {
+   "item": "minecraft:oak_planks"
+  }
+ },
+ "result": {
+  "id": "riffcraft:cabinet_brit_412",
+  "count": 1
+ },
+ "group": "riffcraft_amp"
+}

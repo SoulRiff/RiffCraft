@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_md28_natural"
+   },
+   {
+    "item": "riffcraft:guitar_md28_sunburst"
+   },
+   {
+    "item": "riffcraft:guitar_md28_ambertone"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_md28_natural",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_md28"
+}

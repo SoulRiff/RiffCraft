@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "X S",
+  " N ",
+  "WPW"
+ ],
+ "key": {
+  "X": {
+   "item": "minecraft:kelp"
+  },
+  "S": {
+   "item": "minecraft:string"
+  },
+  "N": {
+   "item": "minecraft:stick"
+  },
+  "W": {
+   "item": "minecraft:birch_planks"
+  },
+  "P": {
+   "item": "minecraft:redstone"
+  }
+ },
+ "result": {
+  "id": "riffcraft:guitar_pacifico_sonic_blue",
+  "count": 1
+ },
+ "group": "riffcraft_guitar"
+}

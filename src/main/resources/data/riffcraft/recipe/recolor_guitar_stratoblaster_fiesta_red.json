@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_stratoblaster_sunburst3"
+   },
+   {
+    "item": "riffcraft:guitar_stratoblaster_olympic_white"
+   },
+   {
+    "item": "riffcraft:guitar_stratoblaster_fiesta_red"
+   },
+   {
+    "item": "riffcraft:guitar_stratoblaster_black"
+   },
+   {
+    "item": "riffcraft:guitar_stratoblaster_surf_green"
+   }
+  ],
+  {
+   "item": "minecraft:red_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_stratoblaster_fiesta_red",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_stratoblaster"
+}

@@ -1,0 +1,16 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  {
+   "item": "riffcraft:instrument_cable_3m"
+  },
+  {
+   "item": "riffcraft:instrument_cable_3m"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:instrument_cable_6m",
+  "count": 1
+ }
+}

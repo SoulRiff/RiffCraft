@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_t814ce_natural"
+   },
+   {
+    "item": "riffcraft:guitar_t814ce_kona_edgeburst"
+   },
+   {
+    "item": "riffcraft:guitar_t814ce_shaded_edgeburst"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_t814ce_natural",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_t814ce"
+}

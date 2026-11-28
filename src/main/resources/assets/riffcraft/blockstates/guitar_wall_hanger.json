@@ -1,0 +1,20 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/guitar_wall_hanger",
+   "y": 0
+  },
+  "facing=east": {
+   "model": "riffcraft:block/guitar_wall_hanger",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/guitar_wall_hanger",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/guitar_wall_hanger",
+   "y": 270
+  }
+ }
+}

@@ -1,0 +1,255 @@
+package dev.riffcraft.audio.io;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.lwjgl.openal.*;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.concurrent.locks.LockSupport;
+
+import static org.lwjgl.openal.AL10.*;
+import static org.lwjgl.openal.ALC10.*;
+import static org.lwjgl.openal.ALC11.*;
+
+/**
+ * 基于 Minecraft 自带 OpenAL Soft 的低延迟后端：采集设备 + 独立播放设备。
+ * 播放用线程局部上下文（ALC_EXT_thread_local_context），不改动 Minecraft 自己的当前上下文。
+ * 所有方法必须在同一个音频线程里调用。
+ */
+public final class OpenAlBackend implements AudioBackend {
+    private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
+    private static final int SR = 48000;
+    private static final int NUM_BUFFERS = 6;
+    private static final long READ_TIMEOUT_NS = 200_000_000L;
+
+    private final OutputQueuePolicy policy = OutputQueuePolicy.DEFAULT;
+
+    private long capDev, playDev, ctx;
+    private ALCapabilities alCaps;
+    private String openedInput = "";
+    private int source;
+    private final ArrayDeque<Integer> freeBuffers = new ArrayDeque<>();
+    private int blockFrames, inChannels;
+    private ShortBuffer capBuf, outBuf;
+    private short[] capArr, outArr;
+    private boolean deviceClock, disconnectExt;
+    private long blocks;
+    private String warning = "";
+
+    public static List<String> listInputDevices() {
+        return ALUtil.getStringList(0, ALC_CAPTURE_DEVICE_SPECIFIER);
+    }
+
+    public static List<String> listOutputDevices() {
+        boolean all = alcIsExtensionPresent(0, "ALC_ENUMERATE_ALL_EXT");
+        return ALUtil.getStringList(0, all ? EnumerateAllExt.ALC_ALL_DEVICES_SPECIFIER : ALC_DEVICE_SPECIFIER);
+    }
+
+    @Override
+    public void open(String inputDevice, String outputDevice, int blockFrames) {
+        this.blockFrames = blockFrames;
+        openCapture(inputDevice);
+        openPlayback(outputDevice);
+    }
+
+    private void openCapture(String name) {
+        List<String> devices;
+        try { devices = listInputDevices(); } catch (Throwable t) { devices = List.of(); }
+        LOG.info("OpenAL capture devices: {}", devices);
+        // 设定里的名字可能来自别的后端/别的电脑（例如 "JAM BUDDY II"），按 DeviceNames 的规则对上 OpenAL 的名字
+        String resolved = DeviceNames.resolve(name, devices);
+        if (resolved == null) {
+            warning = "gui.riffcraft.input_fallback|" + name + "|" + "default";
+            LOG.warn("OpenAL capture device '{}' not in device list, using default", name);
+            resolved = "";
+        } else if (!resolved.equals(name)) {
+            LOG.info("Input '{}' matched OpenAL capture device '{}'", name, resolved);
+        }
+        if (!tryCapture(resolved) && !resolved.isEmpty()) {
+            warning = "gui.riffcraft.input_fallback|" + name + "|" + "default";
+            LOG.warn("OpenAL capture device '{}' failed in every format, falling back to default", resolved);
+            tryCapture("");
+        }
+        if (capDev == 0) throw new IllegalStateException("OpenAL could not open any capture device (Windows: Settings > Privacy > Microphone must allow desktop apps)");
+        capArr = new short[blockFrames * inChannels];
+        capBuf = MemoryUtil.memAllocShort(blockFrames * inChannels);
+        alcCaptureStart(capDev);
+    }
+
+    /** 按 CaptureFormats 的顺序逐个格式尝试；成功时设好 capDev/inChannels。 */
+    private boolean tryCapture(String name) {
+        String n = name.isEmpty() ? null : name;
+        int cap = blockFrames * 8;
+        for (CaptureFormats.Format f : CaptureFormats.ATTEMPTS) {
+            long d = alcCaptureOpenDevice(n, SR, f.alFormat(), cap);
+            int err = alcGetError(0L);   // 失败时错误记在"空设备"上，读一下顺便清掉
+            if (d != 0) {
+                capDev = d;
+                inChannels = f.channels();
+                openedInput = name;
+                LOG.info("OpenAL capture opened '{}' as {} ({} ch, {} Hz)", n == null ? "default" : n, f.label(), f.channels(), SR);
+                return true;
+            }
+            LOG.info("OpenAL capture '{}' {} failed (ALC error 0x{})", n == null ? "default" : n, f.label(), Integer.toHexString(err));
+        }
+        return false;
+    }
+
+    private void openPlayback(String name) {
+        playDev = name.isEmpty() ? 0 : alcOpenDevice(name);
+        if (playDev == 0) {
+            if (!name.isEmpty()) {
+                warning = "gui.riffcraft.output_fallback|" + name + "|" + "default";
+                LOG.warn("OpenAL output device '{}' failed, falling back to default", name);
+            }
+            playDev = alcOpenDevice((CharSequence) null);
+        }
+        if (playDev == 0) throw new IllegalStateException("OpenAL output open failed");
+        ALCCapabilities alcCaps = ALC.createCapabilities(playDev);
+        if (!alcCaps.ALC_EXT_thread_local_context) throw new IllegalStateException("ALC_EXT_thread_local_context not supported");
+        deviceClock = alcCaps.ALC_SOFT_device_clock;
+        disconnectExt = alcCaps.ALC_EXT_disconnect;
+
+        // 小周期：OpenAL Soft 的混音周期 = 采样率 / 刷新率
+        ctx = alcCreateContext(playDev, new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, Math.max(1, SR / blockFrames), 0});
+        if (ctx == 0) throw new IllegalStateException("OpenAL context creation failed");
+        EXTThreadLocalContext.alcSetThreadContext(ctx);
+        alCaps = AL.createCapabilities(alcCaps);  // 线程上下文已设置 → 只设为本线程的能力
+        AL.setCurrentThread(alCaps);
+
+        source = alGenSources();
+        alSourcef(source, AL_GAIN, 1f);
+        alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+        int[] ids = new int[NUM_BUFFERS];
+        alGenBuffers(ids);
+        for (int id : ids) freeBuffers.add(id);
+        outArr = new short[blockFrames * 2];
+        outBuf = MemoryUtil.memAllocShort(blockFrames * 2);
+        checkAl("open");
+    }
+
+    @Override
+    public boolean readBlock(int channel, float gain, float[] out) {
+        long deadline = System.nanoTime() + READ_TIMEOUT_NS;
+        while (alcGetInteger(capDev, ALC_CAPTURE_SAMPLES) < blockFrames) {
+            if (System.nanoTime() > deadline) {
+                warning = "gui.riffcraft.device_disconnected";
+                return false;
+            }
+            LockSupport.parkNanos(200_000);
+        }
+        capBuf.clear();
+        alcCaptureSamples(capDev, capBuf, blockFrames);
+        capBuf.get(0, capArr);
+        PcmCodec.extractChannel(capArr, inChannels, Math.min(channel, inChannels - 1), gain, out, blockFrames);
+
+        if (disconnectExt && (++blocks % 100) == 0) {
+            if (alcGetInteger(capDev, EXTDisconnect.ALC_CONNECTED) == 0) { warning = "gui.riffcraft.device_disconnected"; return false; }
+            if (alcGetInteger(playDev, EXTDisconnect.ALC_CONNECTED) == 0) { warning = "gui.riffcraft.device_disconnected"; return false; }
+        }
+        return true;
+    }
+
+    @Override
+    public void writeBlock(float[] mono, float gainL, float gainR) {
+        int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
+        for (int i = 0; i < processed; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+        int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+        if (policy.shouldDrop(queued) || freeBuffers.isEmpty()) return;  // 积压：丢掉这一块，延迟不累积
+
+        PcmCodec.toStereo16(mono, gainL, gainR, outArr, blockFrames);
+        outBuf.clear();
+        outBuf.put(0, outArr);
+        int buf = freeBuffers.poll();
+        alBufferData(buf, AL_FORMAT_STEREO16, outBuf, SR);
+        alSourceQueueBuffers(source, buf);
+        queued++;
+
+        boolean playing = alGetSourcei(source, AL_SOURCE_STATE) == AL_PLAYING;
+        if (policy.needsRestart(playing, queued)) alSourcePlay(source);  // 首次启动或断流后恢复
+    }
+
+    @Override
+    public LatencyEstimate latency() {
+        if (capDev == 0 || playDev == 0) return LatencyEstimate.UNKNOWN;
+        double in = LatencyEstimate.framesToMs(alcGetInteger(capDev, ALC_CAPTURE_SAMPLES), SR);
+        double block = LatencyEstimate.framesToMs(blockFrames, SR);
+        double queue = alGetSourcei(source, AL_BUFFERS_QUEUED) * block;
+        double device = deviceClock
+                ? SOFTDeviceClock.alcGetInteger64vSOFT(playDev, SOFTDeviceClock.ALC_DEVICE_LATENCY_SOFT) / 1e6
+                : 2 * block;
+        return new LatencyEstimate(in, block, queue, device);
+    }
+
+    @Override
+    public boolean pause() {
+        if (capDev == 0 || ctx == 0) return false;
+        alcCaptureStop(capDev);
+        alSourceStop(source);
+        int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);   // 停止后全部变成"已处理"，可以取回
+        for (int i = 0; i < queued; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+        EXTThreadLocalContext.alcSetThreadContext(0);
+        AL.setCurrentThread(null);
+        return true;
+    }
+
+    @Override
+    public void resume() {
+        EXTThreadLocalContext.alcSetThreadContext(ctx);   // 线程局部上下文：新音频线程要重新设一次
+        AL.setCurrentThread(alCaps);
+        if (disconnectExt && (alcGetInteger(capDev, EXTDisconnect.ALC_CONNECTED) == 0
+                || alcGetInteger(playDev, EXTDisconnect.ALC_CONNECTED) == 0)) {
+            throw new IllegalStateException("kept OpenAL device was disconnected");
+        }
+        // 丢掉暂停前残留在采集缓冲里的旧数据，否则一开始就多出几十毫秒延迟
+        int left = alcGetInteger(capDev, ALC_CAPTURE_SAMPLES);
+        while (left > 0) {
+            int k = Math.min(left, blockFrames);
+            capBuf.clear();
+            alcCaptureSamples(capDev, capBuf, k);
+            left -= k;
+        }
+        alcCaptureStart(capDev);
+        blocks = 0;
+        checkAl("resume");
+    }
+
+    @Override public String openedInput() { return openedInput; }
+    @Override public String name() { return "OpenAL"; }
+    @Override public String warning() { return warning; }
+
+    private static void checkAl(String where) {
+        int err = alGetError();
+        if (err != AL_NO_ERROR) throw new IllegalStateException("OpenAL error 0x" + Integer.toHexString(err) + " at " + where);
+    }
+
+    @Override
+    public void close() {
+        if (ctx != 0) {
+            // 暂停后可能在另一个线程关闭：先把上下文设到当前线程
+            EXTThreadLocalContext.alcSetThreadContext(ctx);
+            if (alCaps != null) AL.setCurrentThread(alCaps);
+            if (source != 0) {
+                alSourceStop(source);
+                int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+                for (int i = 0; i < queued; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+                alDeleteSources(source);
+                source = 0;
+            }
+            for (int b : freeBuffers) alDeleteBuffers(b);
+            freeBuffers.clear();
+            EXTThreadLocalContext.alcSetThreadContext(0);
+            AL.setCurrentThread(null);
+            alcDestroyContext(ctx);
+            ctx = 0;
+        }
+        if (playDev != 0) { alcCloseDevice(playDev); playDev = 0; }
+        if (capDev != 0) { alcCaptureStop(capDev); alcCaptureCloseDevice(capDev); capDev = 0; }
+        if (capBuf != null) { MemoryUtil.memFree(capBuf); capBuf = null; }
+        if (outBuf != null) { MemoryUtil.memFree(outBuf); outBuf = null; }
+    }
+}

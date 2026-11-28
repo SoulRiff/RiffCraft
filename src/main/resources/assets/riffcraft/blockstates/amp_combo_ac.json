@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/amp_combo_ac"
+  },
+  "facing=east": {
+   "model": "riffcraft:block/amp_combo_ac",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/amp_combo_ac",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/amp_combo_ac",
+   "y": 270
+  }
+ }
+}

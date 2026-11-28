@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  {
+   "item": "minecraft:yellow_dye"
+  },
+  {
+   "item": "minecraft:flint"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:pick_073",
+  "count": 4
+ },
+ "group": "riffcraft_pick"
+}

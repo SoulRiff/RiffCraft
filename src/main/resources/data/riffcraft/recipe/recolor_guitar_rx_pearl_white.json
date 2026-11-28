@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_rx_black"
+   },
+   {
+    "item": "riffcraft:guitar_rx_jewel_blue"
+   },
+   {
+    "item": "riffcraft:guitar_rx_pearl_white"
+   }
+  ],
+  {
+   "item": "minecraft:white_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_rx_pearl_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_rx"
+}

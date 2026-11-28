@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_es353_vintage_burst"
+   },
+   {
+    "item": "riffcraft:guitar_es353_cherry"
+   },
+   {
+    "item": "riffcraft:guitar_es353_natural"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_es353_natural",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_es353"
+}

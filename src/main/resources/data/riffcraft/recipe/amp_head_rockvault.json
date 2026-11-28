@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "WWW",
+  "GXG",
+  "PRP"
+ ],
+ "key": {
+  "W": {
+   "item": "minecraft:orange_wool"
+  },
+  "G": {
+   "item": "minecraft:glass_pane"
+  },
+  "X": {
+   "item": "minecraft:orange_dye"
+  },
+  "R": {
+   "item": "minecraft:redstone"
+  },
+  "P": {
+   "item": "minecraft:oak_planks"
+  }
+ },
+ "result": {
+  "id": "riffcraft:amp_head_rockvault",
+  "count": 1
+ },
+ "group": "riffcraft_amp"
+}

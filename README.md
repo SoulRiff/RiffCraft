@@ -1,0 +1,47 @@
+# RiffCraft
+
+**把你的电吉他接进 Minecraft。** 用声卡（音频接口）实时弹奏，经过效果器、箱头和箱体，在游戏世界里听到处理后的吉他声。
+**Plug your real electric guitar into Minecraft** — play live through your audio interface, pedals, amps and cabinets, and hear it in the world.
+
+NeoForge 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.en.md)
+
+## 能做什么 / Features
+
+- **77 把吉他**（23 个型号 × 出厂配色）：电吉他与木吉他，全部是致敬名，轮廓按真实照片/公开矢量图测量；悬停看参数、按 Shift 看详细规格。
+- **演奏**：左手吉他、右手拨片右键开始；第一/第三人称抱琴姿势、拨弦动画；空格踩钉开关效果器；**K** 打开声卡设置（设备、通道、缓冲、电平表、延迟估算、"我的吉他拾音器"）。
+- **12 个效果器**：过载、两种失真、法兹、压缩、合唱、相位、自动哇音、延迟、混响、降噪、调音表（静音 + 屏幕音名/指针）。
+- **5 台音箱**：英式（JCM800 式）、美式干净二合一（Twin 式）、A 类二合一（AC30 式）、高增益（Rectifier 式）、厚重英式（Rockerverb 式），配 4×12 箱体；4 倍过采样的电子管模拟。
+- **按型号的拾音器音色**：告诉游戏你真琴的拾音器类型，弹不同型号时声音换成那把琴的拾音器性格。
+- **真实连线**：乐器线、跳线、音箱线是会下垂的线缆实体；三种效果器板；无线接收器；断线时提示断在哪。
+- **琴弦与背带**：琴需要上弦才能弹，弹久了会磨损要换；16 色背带，装上后在琴上可见。
+- **展示**：三脚架、墙挂、玻璃展示柜。
+- **实物面板界面**：箱头、效果器的界面就是设备本身的面板，旋钮可拖动。
+- **光影**：所有贴图带 LabPBR 法线/高光图；兼容光影包与原版风 PBR 材质包。
+- 拨片 6 种厚度、生存模式配方与掉落。
+- **开放 API**：附属模组可以加效果器、音箱、吉他，在信号链里插入处理（Loop、录音），监听输出与演奏事件——见 [docs/EXTENDING.md](docs/EXTENDING.md) §0。
+
+## 构建与运行 / Build
+
+```bash
+./gradlew runClient      # 开发版游戏
+./gradlew build          # build/libs/riffcraft-0.1.0.jar → 放进 .minecraft/mods
+```
+macOS 第一次读取声卡会请求麦克风权限（系统设置 → 隐私与安全性 → 麦克风）。
+光影：NeoForge 版 Sodium + Iris + 任意 LabPBR 光影包。
+
+资源（模型、贴图、语言、配方）由 `tools/` 下的 Python 生成器产出（Python 3 + Pillow）：见 [docs/EXTENDING.md](docs/EXTENDING.md)。
+
+## 文档 / Docs
+
+| 文档 | 内容 |
+|---|---|
+| [docs/EXTENDING.md](docs/EXTENDING.md) | 扩展接口：加吉他、效果器、音箱、新设备；Loop / 鼓机 / 机械动力联动怎么接 |
+| [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | 技术架构、音频引擎、移植到其他版本/加载器的清单、踩过的坑 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献的规则与测试命令 |
+| [CREDITS.md](CREDITS.md) | 素材来源与许可证 |
+| `docs/superpowers/` | 各期设计文档与实施计划 |
+
+## 许可证 / License
+
+[MIT](LICENSE)。例外：琴头轮廓数据中来自 CC BY-SA 素材的部分按 CC BY-SA 发布，见 [CREDITS.md](CREDITS.md)。
+MIT, except headstock outline data derived from CC BY-SA sources (see CREDITS.md), which stays CC BY-SA.

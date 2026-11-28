@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_jemm_white"
+   },
+   {
+    "item": "riffcraft:guitar_jemm_purple"
+   },
+   {
+    "item": "riffcraft:guitar_jemm_jade"
+   }
+  ],
+  {
+   "item": "minecraft:cyan_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_jemm_jade",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_jemm"
+}

@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_lespole_custom_ebony"
+   },
+   {
+    "item": "riffcraft:guitar_lespole_custom_alpine_white"
+   },
+   {
+    "item": "riffcraft:guitar_lespole_custom_wine_red"
+   }
+  ],
+  {
+   "item": "minecraft:white_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_lespole_custom_alpine_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_lespole_custom"
+}

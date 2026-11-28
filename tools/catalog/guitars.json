@@ -1,0 +1,2258 @@
+[
+ {
+  "id": "stratoblaster",
+  "brand": {
+   "zh_cn": "Fendrix",
+   "en_us": "Fendrix"
+  },
+  "model": {
+   "zh_cn": "Stratoblaster",
+   "en_us": "Stratoblaster"
+  },
+  "kind": "electric",
+  "body": "s_type",
+  "tagline": {
+   "zh_cn": "三个单线圈、五挡切换、带摇把——清脆明亮的经典之声",
+   "en_us": "Three single-coils, five-way switch and a trem — the bright classic"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：赤杨木，人体工学切角",
+    "en_us": "Body: alder, contoured"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木，现代 C 型",
+    "en_us": "Neck: maple, modern C"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，21 品",
+    "en_us": "Fretboard: rosewood, 21 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：3 × 单线圈（SSS）",
+    "en_us": "Pickups: 3 × single-coil (SSS)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：6 点同步摇把",
+    "en_us": "Bridge: 6-point synchronized tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 2 音色，五挡切换",
+    "en_us": "Controls: 1 volume, 2 tone, 5-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "sunburst3",
+    "zh_cn": "三色日落",
+    "en_us": "3-Tone Sunburst",
+    "rgb": [
+     220,
+     160,
+     60
+    ],
+    "second": [
+     30,
+     15,
+     10
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "olympic_white",
+    "zh_cn": "奥林匹克白",
+    "en_us": "Olympic White",
+    "rgb": [
+     235,
+     232,
+     215
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "fiesta_red",
+    "zh_cn": "嘉年华红",
+    "en_us": "Fiesta Red",
+    "rgb": [
+     215,
+     70,
+     60
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "surf_green",
+    "zh_cn": "冲浪绿",
+    "en_us": "Surf Green",
+    "rgb": [
+     150,
+     205,
+     180
+    ],
+    "guard": [
+     210,
+     220,
+     200
+    ]
+   }
+  ]
+ },
+ {
+  "id": "telecastor",
+  "brand": {
+   "zh_cn": "Fendrix",
+   "en_us": "Fendrix"
+  },
+  "model": {
+   "zh_cn": "Telecastor",
+   "en_us": "Telecastor"
+  },
+  "kind": "electric",
+  "body": "t_type",
+  "tagline": {
+   "zh_cn": "平板琴身、两个单线圈——乡村与摇滚都离不开的清脆咬弦",
+   "en_us": "Slab body and two single-coils — the twang behind country and rock"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：白蜡木，平板琴身",
+    "en_us": "Body: ash, slab"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木，U 型",
+    "en_us": "Neck: maple, U shape"
+   },
+   "fretboard": {
+    "zh_cn": "指板：枫木，21 品",
+    "en_us": "Fretboard: maple, 21 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 单线圈（SS）",
+    "en_us": "Pickups: 2 × single-coil (SS)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：三鞍座穿琴身琴桥",
+    "en_us": "Bridge: 3-saddle string-through"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，三挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 3-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "butterscotch",
+    "zh_cn": "奶油金",
+    "en_us": "Butterscotch Blonde",
+    "rgb": [
+     225,
+     185,
+     105
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "sunburst3",
+    "zh_cn": "三色日落",
+    "en_us": "3-Tone Sunburst",
+    "rgb": [
+     220,
+     160,
+     60
+    ],
+    "second": [
+     30,
+     15,
+     10
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "candy_apple_red",
+    "zh_cn": "糖果苹果红",
+    "en_us": "Candy Apple Red",
+    "rgb": [
+     175,
+     20,
+     30
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jazzmeister",
+  "brand": {
+   "zh_cn": "Fendrix",
+   "en_us": "Fendrix"
+  },
+  "model": {
+   "zh_cn": "Jazzmeister",
+   "en_us": "Jazzmeister"
+  },
+  "kind": "electric",
+  "body": "offset_jm",
+  "tagline": {
+   "zh_cn": "偏置琴身、宽大单线圈——另类摇滚的温暖与闪烁",
+   "en_us": "Offset body and wide single-coils — warm shimmer for alt rock"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：赤杨木，偏置琴身",
+    "en_us": "Body: alder, offset"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木，C 型",
+    "en_us": "Neck: maple, C shape"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，21 品",
+    "en_us": "Fretboard: rosewood, 21 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 宽型单线圈",
+    "en_us": "Pickups: 2 × wide single-coil"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：浮动摇把 + 摇杆",
+    "en_us": "Bridge: floating tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：主/副电路切换，滚轮音量音色",
+    "en_us": "Controls: lead/rhythm circuits, roller knobs"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "surf_green",
+    "zh_cn": "冲浪绿",
+    "en_us": "Surf Green",
+    "rgb": [
+     150,
+     205,
+     180
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "sunburst3",
+    "zh_cn": "三色日落",
+    "en_us": "3-Tone Sunburst",
+    "rgb": [
+     220,
+     160,
+     60
+    ],
+    "second": [
+     30,
+     15,
+     10
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "candy_apple_red",
+    "zh_cn": "糖果苹果红",
+    "en_us": "Candy Apple Red",
+    "rgb": [
+     175,
+     20,
+     30
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "olympic_white",
+    "zh_cn": "奥林匹克白",
+    "en_us": "Olympic White",
+    "rgb": [
+     235,
+     232,
+     215
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jagwire",
+  "brand": {
+   "zh_cn": "Fendrix",
+   "en_us": "Fendrix"
+  },
+  "model": {
+   "zh_cn": "Jagwire",
+   "en_us": "Jagwire"
+  },
+  "kind": "electric",
+  "body": "offset_jg",
+  "tagline": {
+   "zh_cn": "短弦长偏置琴，满是开关——冲浪与车库的利器",
+   "en_us": "Short-scale offset covered in switches — surf and garage weapon"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：赤杨木，偏置琴身",
+    "en_us": "Body: alder, offset"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木，24 英寸短弦长",
+    "en_us": "Neck: maple, 24\" short scale"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品",
+    "en_us": "Fretboard: rosewood, 22 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 带金属爪单线圈",
+    "en_us": "Pickups: 2 × claw-shielded single-coil"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：浮动摇把",
+    "en_us": "Bridge: floating tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：拾音器开关 + 音色滤波开关",
+    "en_us": "Controls: pickup switches + strangle switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "lake_placid_blue",
+    "zh_cn": "湖水蓝",
+    "en_us": "Lake Placid Blue",
+    "rgb": [
+     70,
+     110,
+     175
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "sunburst3",
+    "zh_cn": "三色日落",
+    "en_us": "3-Tone Sunburst",
+    "rgb": [
+     220,
+     160,
+     60
+    ],
+    "second": [
+     30,
+     15,
+     10
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "surf_green",
+    "zh_cn": "冲浪绿",
+    "en_us": "Surf Green",
+    "rgb": [
+     150,
+     205,
+     180
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lespole_std",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "Les Pole Standard",
+   "en_us": "Les Pole Standard"
+  },
+  "kind": "electric",
+  "body": "lp",
+  "tagline": {
+   "zh_cn": "厚重的桃花心木配枫木面板、两个双线圈——经典摇滚的延音",
+   "en_us": "Mahogany with a maple top and two humbuckers — classic rock sustain"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木",
+    "en_us": "Body: mahogany"
+   },
+   "top": {
+    "zh_cn": "面板：火焰枫木拱形面板",
+    "en_us": "Top: carved flame maple"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木，50 年代圆棒",
+    "en_us": "Neck: mahogany, '50s rounded"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品，梯形镶嵌",
+    "en_us": "Fretboard: rosewood, 22 frets, trapezoid inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 2 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 2 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镍色",
+    "en_us": "Hardware: nickel"
+   }
+  },
+  "colors": [
+   {
+    "id": "cherry_burst",
+    "zh_cn": "樱桃日落",
+    "en_us": "Heritage Cherry Sunburst",
+    "rgb": [
+     200,
+     110,
+     60
+    ],
+    "second": [
+     150,
+     20,
+     25
+    ]
+   },
+   {
+    "id": "honey_burst",
+    "zh_cn": "蜂蜜日落",
+    "en_us": "Honeyburst",
+    "rgb": [
+     225,
+     165,
+     80
+    ],
+    "second": [
+     150,
+     80,
+     30
+    ]
+   },
+   {
+    "id": "tobacco_burst",
+    "zh_cn": "烟草日落",
+    "en_us": "Tobacco Burst",
+    "rgb": [
+     190,
+     120,
+     60
+    ],
+    "second": [
+     50,
+     25,
+     15
+    ]
+   },
+   {
+    "id": "goldtop",
+    "zh_cn": "金顶",
+    "en_us": "Goldtop",
+    "rgb": [
+     200,
+     165,
+     80
+    ]
+   }
+  ]
+ },
+ {
+  "id": "lespole_custom",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "Les Pole Custom",
+   "en_us": "Les Pole Custom"
+  },
+  "kind": "electric",
+  "body": "lp",
+  "tagline": {
+   "zh_cn": "多层包边、乌木指板、镀金五金——被称为\"黑美人\"的豪华款",
+   "en_us": "Multi-ply binding, ebony board, gold hardware — the luxury \"black beauty\""
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木，多层包边",
+    "en_us": "Body: mahogany, multi-ply binding"
+   },
+   "top": {
+    "zh_cn": "面板：枫木拱形面板",
+    "en_us": "Top: carved maple"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，22 品，方块珍珠镶嵌",
+    "en_us": "Fretboard: ebony, 22 frets, block inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 2 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 2 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀金",
+    "en_us": "Hardware: gold"
+   }
+  },
+  "colors": [
+   {
+    "id": "ebony",
+    "zh_cn": "乌木黑",
+    "en_us": "Ebony",
+    "rgb": [
+     18,
+     18,
+     20
+    ]
+   },
+   {
+    "id": "alpine_white",
+    "zh_cn": "阿尔卑斯白",
+    "en_us": "Alpine White",
+    "rgb": [
+     240,
+     238,
+     228
+    ]
+   },
+   {
+    "id": "wine_red",
+    "zh_cn": "酒红",
+    "en_us": "Wine Red",
+    "rgb": [
+     100,
+     20,
+     30
+    ]
+   }
+  ]
+ },
+ {
+  "id": "sj",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "SJ",
+   "en_us": "SJ"
+  },
+  "kind": "electric",
+  "body": "sg",
+  "tagline": {
+   "zh_cn": "薄而轻的双尖角琴身——高把位随便按的硬摇滚之选",
+   "en_us": "Thin, light, twin horns — hard rock with easy upper-fret access"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木，薄琴身双切",
+    "en_us": "Body: mahogany, thin double-cut"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品，梯形镶嵌",
+    "en_us": "Fretboard: rosewood, 22 frets, trapezoid inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 2 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 2 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "heritage_cherry",
+    "zh_cn": "传承樱桃红",
+    "en_us": "Heritage Cherry",
+    "rgb": [
+     140,
+     25,
+     25
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "ebony",
+    "zh_cn": "乌木黑",
+    "en_us": "Ebony",
+    "rgb": [
+     18,
+     18,
+     20
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "polar_white",
+    "zh_cn": "极地白",
+    "en_us": "Polar White",
+    "rgb": [
+     240,
+     238,
+     232
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   }
+  ]
+ },
+ {
+  "id": "es353",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "ES-353",
+   "en_us": "ES-353"
+  },
+  "kind": "electric",
+  "body": "es_semi",
+  "tagline": {
+   "zh_cn": "中间实木块的半空心琴——爵士、布鲁斯到摇滚都温暖饱满",
+   "en_us": "Semi-hollow with a center block — warm and full from jazz to rock"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：枫木层板半空心，中心实木块",
+    "en_us": "Body: laminated maple semi-hollow, center block"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品，圆点镶嵌",
+    "en_us": "Fretboard: rosewood, 22 frets, dot inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 2 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 2 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镍色",
+    "en_us": "Hardware: nickel"
+   }
+  },
+  "colors": [
+   {
+    "id": "vintage_burst",
+    "zh_cn": "复古日落",
+    "en_us": "Vintage Sunburst",
+    "rgb": [
+     215,
+     150,
+     60
+    ],
+    "second": [
+     40,
+     20,
+     10
+    ]
+   },
+   {
+    "id": "cherry",
+    "zh_cn": "樱桃红",
+    "en_us": "Cherry",
+    "rgb": [
+     150,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Natural",
+    "rgb": [
+     225,
+     195,
+     140
+    ]
+   }
+  ]
+ },
+ {
+  "id": "exploder",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "Exploder",
+   "en_us": "Exploder"
+  },
+  "kind": "electric",
+  "body": "explorer",
+  "tagline": {
+   "zh_cn": "棱角分明的未来派琴身——重金属舞台上最显眼的那一把",
+   "en_us": "Angular futurist body — the loudest silhouette on a metal stage"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木，异形琴身",
+    "en_us": "Body: mahogany, angular"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品",
+    "en_us": "Fretboard: rosewood, 22 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 1 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 1 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Natural",
+    "rgb": [
+     210,
+     165,
+     110
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "ebony",
+    "zh_cn": "乌木黑",
+    "en_us": "Ebony",
+    "rgb": [
+     18,
+     18,
+     20
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "polar_white",
+    "zh_cn": "极地白",
+    "en_us": "Polar White",
+    "rgb": [
+     240,
+     238,
+     232
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   }
+  ]
+ },
+ {
+  "id": "flyingvee",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "Flying Vee",
+   "en_us": "Flying Vee"
+  },
+  "kind": "electric",
+  "body": "flying_v",
+  "tagline": {
+   "zh_cn": "V 字形琴身——布鲁斯和金属乐手都爱的造型",
+   "en_us": "The V shape loved by blues and metal players alike"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木，V 形",
+    "en_us": "Body: mahogany, V shape"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品",
+    "en_us": "Fretboard: rosewood, 22 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 1 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 1 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "cherry",
+    "zh_cn": "樱桃红",
+    "en_us": "Cherry",
+    "rgb": [
+     150,
+     25,
+     25
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "ebony",
+    "zh_cn": "乌木黑",
+    "en_us": "Ebony",
+    "rgb": [
+     18,
+     18,
+     20
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "polar_white",
+    "zh_cn": "极地白",
+    "en_us": "Polar White",
+    "rgb": [
+     240,
+     238,
+     232
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   }
+  ]
+ },
+ {
+  "id": "rx",
+  "brand": {
+   "zh_cn": "Ibanex",
+   "en_us": "Ibanex"
+  },
+  "model": {
+   "zh_cn": "RX",
+   "en_us": "RX"
+  },
+  "kind": "electric",
+  "body": "superstrat",
+  "tagline": {
+   "zh_cn": "极薄琴颈、双摇琴桥——为速弹而生的超级 S 型",
+   "en_us": "Ultra-thin neck and double-locking trem — a superstrat built for speed"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：椴木，超级 S 型",
+    "en_us": "Body: basswood, superstrat"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木/胡桃木五拼，极薄",
+    "en_us": "Neck: 5-piece maple/walnut, ultra-thin"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，24 品",
+    "en_us": "Fretboard: rosewood, 24 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：双线圈 + 单线圈 + 双线圈（HSH）",
+    "en_us": "Pickups: humbucker + single + humbucker (HSH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：双摇锁弦琴桥",
+    "en_us": "Bridge: double-locking tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，五挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 5-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：黑色",
+    "en_us": "Hardware: black"
+   }
+  },
+  "colors": [
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ]
+   },
+   {
+    "id": "jewel_blue",
+    "zh_cn": "宝石蓝",
+    "en_us": "Jewel Blue",
+    "rgb": [
+     30,
+     70,
+     170
+    ]
+   },
+   {
+    "id": "pearl_white",
+    "zh_cn": "珍珠白",
+    "en_us": "Pearl White",
+    "rgb": [
+     240,
+     238,
+     232
+    ]
+   }
+  ]
+ },
+ {
+  "id": "jemm",
+  "brand": {
+   "zh_cn": "Ibanex",
+   "en_us": "Ibanex"
+  },
+  "model": {
+   "zh_cn": "JEMM",
+   "en_us": "JEMM"
+  },
+  "kind": "electric",
+  "body": "superstrat",
+  "tagline": {
+   "zh_cn": "琴身上开着提手、指板上爬满藤蔓——炫技大师的签名风格",
+   "en_us": "A handle cut in the body and vines up the board — a virtuoso's signature look"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：椴木，带\"猴子提手\"开孔",
+    "en_us": "Body: basswood, monkey-grip handle"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木/胡桃木五拼",
+    "en_us": "Neck: 5-piece maple/walnut"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，24 品，藤蔓镶嵌",
+    "en_us": "Fretboard: rosewood, 24 frets, vine inlay"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：双线圈 + 单线圈 + 双线圈（HSH）",
+    "en_us": "Pickups: humbucker + single + humbucker (HSH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：双摇锁弦琴桥",
+    "en_us": "Bridge: double-locking tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，五挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 5-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "white",
+    "zh_cn": "白",
+    "en_us": "White",
+    "rgb": [
+     240,
+     238,
+     232
+    ]
+   },
+   {
+    "id": "purple",
+    "zh_cn": "紫",
+    "en_us": "Purple",
+    "rgb": [
+     110,
+     40,
+     150
+    ]
+   },
+   {
+    "id": "jade",
+    "zh_cn": "翡翠绿",
+    "en_us": "Jade Green",
+    "rgb": [
+     60,
+     170,
+     110
+    ]
+   }
+  ]
+ },
+ {
+  "id": "custom24",
+  "brand": {
+   "zh_cn": "PRZ",
+   "en_us": "PRZ"
+  },
+  "model": {
+   "zh_cn": "Kustom 24",
+   "en_us": "Kustom 24"
+  },
+  "kind": "electric",
+  "body": "pr24",
+  "tagline": {
+   "zh_cn": "鸟形镶嵌、24 品、可切单的双线圈——一把琴兼顾所有风格",
+   "en_us": "Bird inlays, 24 frets, coil-split humbuckers — one guitar for every style"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木",
+    "en_us": "Body: mahogany"
+   },
+   "top": {
+    "zh_cn": "面板：火焰枫木拱形面板",
+    "en_us": "Top: carved flame maple"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木，宽薄型",
+    "en_us": "Neck: mahogany, wide-thin"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，24 品，鸟形镶嵌",
+    "en_us": "Fretboard: rosewood, 24 frets, bird inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（可切单）",
+    "en_us": "Pickups: 2 × humbucker (coil-split)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：同步摇把",
+    "en_us": "Bridge: tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，五挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 5-way blade"
+   },
+   "hardware": {
+    "zh_cn": "五金：镍色",
+    "en_us": "Hardware: nickel"
+   }
+  },
+  "colors": [
+   {
+    "id": "emerald",
+    "zh_cn": "翡翠绿",
+    "en_us": "Emerald Green",
+    "rgb": [
+     20,
+     130,
+     90
+    ],
+    "second": [
+     10,
+     60,
+     40
+    ]
+   },
+   {
+    "id": "lilac",
+    "zh_cn": "紫丁香",
+    "en_us": "Purple Iris",
+    "rgb": [
+     120,
+     70,
+     170
+    ],
+    "second": [
+     50,
+     20,
+     80
+    ]
+   },
+   {
+    "id": "fire_red",
+    "zh_cn": "火焰红",
+    "en_us": "Fire Red Burst",
+    "rgb": [
+     220,
+     60,
+     30
+    ],
+    "second": [
+     110,
+     15,
+     10
+    ]
+   },
+   {
+    "id": "charcoal_burst",
+    "zh_cn": "木炭日落",
+    "en_us": "Charcoal Burst",
+    "rgb": [
+     90,
+     90,
+     95
+    ],
+    "second": [
+     20,
+     20,
+     22
+    ]
+   }
+  ]
+ },
+ {
+  "id": "eclipse",
+  "brand": {
+   "zh_cn": "ESB",
+   "en_us": "ESB"
+  },
+  "model": {
+   "zh_cn": "Eclipse",
+   "en_us": "Eclipse"
+  },
+  "kind": "electric",
+  "body": "ecl",
+  "tagline": {
+   "zh_cn": "单切桃花心木配有源拾音器——现代金属的厚重与清晰",
+   "en_us": "Single-cut mahogany with active pickups — modern metal heft and clarity"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：桃花心木，单切",
+    "en_us": "Body: mahogany, single-cut"
+   },
+   "top": {
+    "zh_cn": "面板：枫木面板",
+    "en_us": "Top: maple"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木，薄 U 型",
+    "en_us": "Neck: mahogany, thin U"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，24 品",
+    "en_us": "Fretboard: ebony, 24 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 有源双线圈（HH）",
+    "en_us": "Pickups: 2 × active humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：调音桥 + 尾件",
+    "en_us": "Bridge: adjustable bridge + stop tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 1 音色，三挡切换",
+    "en_us": "Controls: 2 volume, 1 tone, 3-way toggle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ]
+   },
+   {
+    "id": "candy_apple_red",
+    "zh_cn": "糖果苹果红",
+    "en_us": "Candy Apple Red",
+    "rgb": [
+     175,
+     20,
+     30
+    ]
+   },
+   {
+    "id": "goldtop",
+    "zh_cn": "金顶",
+    "en_us": "Gold Top",
+    "rgb": [
+     200,
+     165,
+     80
+    ]
+   }
+  ]
+ },
+ {
+  "id": "soloest",
+  "brand": {
+   "zh_cn": "Jaxon",
+   "en_us": "Jaxon"
+  },
+  "model": {
+   "zh_cn": "Soloest",
+   "en_us": "Soloest"
+  },
+  "kind": "electric",
+  "body": "soloist",
+  "tagline": {
+   "zh_cn": "尖头琴头、贯穿琴颈——八十年代速弹金属的标志",
+   "en_us": "Pointy headstock, neck-through — the badge of '80s shred metal"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：赤杨木，贯穿式琴颈",
+    "en_us": "Body: alder, neck-through"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木贯穿",
+    "en_us": "Neck: maple, through-body"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，24 品，鲨鱼鳍镶嵌",
+    "en_us": "Fretboard: ebony, 24 frets, sharkfin inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 双线圈（HH）",
+    "en_us": "Pickups: 2 × humbucker (HH)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：双摇锁弦琴桥",
+    "en_us": "Bridge: double-locking tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，三挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 3-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：黑色",
+    "en_us": "Hardware: black"
+   }
+  },
+  "colors": [
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Gloss Black",
+    "rgb": [
+     18,
+     18,
+     20
+    ]
+   },
+   {
+    "id": "snow_white",
+    "zh_cn": "雪白",
+    "en_us": "Snow White",
+    "rgb": [
+     242,
+     242,
+     238
+    ]
+   },
+   {
+    "id": "glacier_blue",
+    "zh_cn": "冰川蓝",
+    "en_us": "Glacier Blue",
+    "rgb": [
+     150,
+     200,
+     230
+    ]
+   }
+  ]
+ },
+ {
+  "id": "whitefalkon",
+  "brand": {
+   "zh_cn": "Gretch",
+   "en_us": "Gretch"
+  },
+  "model": {
+   "zh_cn": "White Falkon",
+   "en_us": "White Falkon"
+  },
+  "kind": "electric",
+  "body": "falcon",
+  "tagline": {
+   "zh_cn": "金色镶边的空心大琴——五十年代摇摆与摇滚的华丽之声",
+   "en_us": "Gold-trimmed hollowbody — the glamorous sound of '50s swing and rock"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：枫木层板全空心，17 英寸",
+    "en_us": "Body: laminated maple full hollow, 17\""
+   },
+   "top": {
+    "zh_cn": "面板：云杉层板拱形面板",
+    "en_us": "Top: arched laminated spruce"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木",
+    "en_us": "Neck: maple"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，22 品，驼峰形镶嵌",
+    "en_us": "Fretboard: ebony, 22 frets, hump-block inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 宽音域双线圈",
+    "en_us": "Pickups: 2 × wide-range humbucker"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：摇把尾件 + 浮动琴桥",
+    "en_us": "Bridge: vibrato tailpiece + floating bridge"
+   },
+   "controls": {
+    "zh_cn": "控制：主音量 + 2 音量 + 音色开关",
+    "en_us": "Controls: master volume, 2 volume, tone switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀金",
+    "en_us": "Hardware: gold"
+   }
+  },
+  "colors": [
+   {
+    "id": "white",
+    "zh_cn": "白",
+    "en_us": "White",
+    "rgb": [
+     242,
+     240,
+     232
+    ]
+   },
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     18,
+     18,
+     20
+    ]
+   },
+   {
+    "id": "vintage_white",
+    "zh_cn": "复古白",
+    "en_us": "Vintage White",
+    "rgb": [
+     232,
+     222,
+     192
+    ]
+   }
+  ]
+ },
+ {
+  "id": "rick33",
+  "brand": {
+   "zh_cn": "Rickenbaker",
+   "en_us": "Rickenbaker"
+  },
+  "model": {
+   "zh_cn": "33",
+   "en_us": "33"
+  },
+  "kind": "electric",
+  "body": "rick",
+  "tagline": {
+   "zh_cn": "弯月形琴角、高音拾音器——英伦入侵时代的叮当声",
+   "en_us": "Crescent horns and toaster pickups — the jangle of the British Invasion"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：枫木半空心，弯月切角",
+    "en_us": "Body: maple semi-hollow, crescent cutaway"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木",
+    "en_us": "Neck: maple"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，24 品，三角形镶嵌",
+    "en_us": "Fretboard: rosewood, 24 frets, triangle inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 高输出单线圈（\"烤面包机\"）",
+    "en_us": "Pickups: 2 × \"toaster\" single-coil"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：R 形尾件",
+    "en_us": "Bridge: R-style tailpiece"
+   },
+   "controls": {
+    "zh_cn": "控制：2 音量 2 音色 + 混合旋钮",
+    "en_us": "Controls: 2 volume, 2 tone, blend"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "fireglo",
+    "zh_cn": "火光日落",
+    "en_us": "Fire Burst",
+    "rgb": [
+     200,
+     40,
+     25
+    ],
+    "second": [
+     60,
+     10,
+     5
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "jetglo",
+    "zh_cn": "喷射黑",
+    "en_us": "Jet Black",
+    "rgb": [
+     18,
+     18,
+     20
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "mapleglo",
+    "zh_cn": "枫木原色",
+    "en_us": "Maple Natural",
+    "rgb": [
+     230,
+     200,
+     150
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   }
+  ]
+ },
+ {
+  "id": "pacifico",
+  "brand": {
+   "zh_cn": "Yamahaa",
+   "en_us": "Yamahaa"
+  },
+  "model": {
+   "zh_cn": "Pacifico",
+   "en_us": "Pacifico"
+  },
+  "kind": "electric",
+  "body": "pacifica",
+  "tagline": {
+   "zh_cn": "一单一双的全能平价琴——很多人的第一把电吉他",
+   "en_us": "HSS all-rounder at a friendly price — many players' first electric"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：赤杨木",
+    "en_us": "Body: alder"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木",
+    "en_us": "Neck: maple"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，22 品",
+    "en_us": "Fretboard: rosewood, 22 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：双线圈 + 2 × 单线圈（HSS）",
+    "en_us": "Pickups: humbucker + 2 × single (HSS)"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：复古摇把",
+    "en_us": "Bridge: vintage tremolo"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，五挡切换（可切单）",
+    "en_us": "Controls: 1 volume, 1 tone, 5-way with coil-split"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀铬",
+    "en_us": "Hardware: chrome"
+   }
+  },
+  "colors": [
+   {
+    "id": "sonic_blue",
+    "zh_cn": "音速蓝",
+    "en_us": "Sonic Blue",
+    "rgb": [
+     130,
+     180,
+     210
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "black",
+    "zh_cn": "黑",
+    "en_us": "Black",
+    "rgb": [
+     22,
+     22,
+     24
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Natural Satin",
+    "rgb": [
+     215,
+     175,
+     120
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   }
+  ]
+ },
+ {
+  "id": "stage_t",
+  "brand": {
+   "zh_cn": "Mjolnyr",
+   "en_us": "Mjolnyr"
+  },
+  "model": {
+   "zh_cn": "8-Bit Stage-T",
+   "en_us": "8-Bit Stage-T"
+  },
+  "kind": "electric",
+  "body": "stage_t",
+  "tagline": {
+   "zh_cn": "把 80、90 年代游戏机的像素画做成了一把 T 型琴",
+   "en_us": "A T-style guitar drawn in the pixel art of '80s and '90s game consoles"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：光敏树脂，像素阶梯轮廓",
+    "en_us": "Body: photopolymer resin, stepped pixel outline"
+   },
+   "neck": {
+    "zh_cn": "琴颈：加拿大枫木，C 型",
+    "en_us": "Neck: Canadian maple, C shape"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，方块品位标记",
+    "en_us": "Fretboard: rosewood, block markers"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：2 × 单线圈",
+    "en_us": "Pickups: 2 × single-coil"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：复古式黄铜补偿琴桥",
+    "en_us": "Bridge: vintage brass compensated"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，三挡切换",
+    "en_us": "Controls: 1 volume, 1 tone, 3-way switch"
+   },
+   "hardware": {
+    "zh_cn": "五金：黑色",
+    "en_us": "Hardware: black"
+   }
+  },
+  "colors": [
+   {
+    "id": "orange",
+    "zh_cn": "橙",
+    "en_us": "Orange",
+    "rgb": [
+     240,
+     120,
+     30
+    ],
+    "second": [
+     245,
+     235,
+     215
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "black_white",
+    "zh_cn": "黑白",
+    "en_us": "Black & White",
+    "rgb": [
+     30,
+     30,
+     32
+    ],
+    "second": [
+     200,
+     200,
+     200
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "ender_purple",
+    "zh_cn": "末影紫",
+    "en_us": "Ender Purple",
+    "rgb": [
+     120,
+     80,
+     200
+    ],
+    "second": [
+     240,
+     238,
+     250
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   },
+   {
+    "id": "bubble_pink",
+    "zh_cn": "泡泡粉",
+    "en_us": "Bubble Pink",
+    "rgb": [
+     240,
+     170,
+     190
+    ],
+    "second": [
+     250,
+     240,
+     240
+    ],
+    "guard": [
+     238,
+     236,
+     228
+    ]
+   },
+   {
+    "id": "retro_red_white",
+    "zh_cn": "复古红白",
+    "en_us": "Retro Red & White",
+    "rgb": [
+     180,
+     30,
+     40
+    ],
+    "second": [
+     245,
+     235,
+     215
+    ],
+    "guard": [
+     25,
+     25,
+     25
+    ]
+   }
+  ]
+ },
+ {
+  "id": "modern_t_eco",
+  "brand": {
+   "zh_cn": "Gilmoore",
+   "en_us": "Gilmoore"
+  },
+  "model": {
+   "zh_cn": "Modern-T Eco",
+   "en_us": "Modern-T Eco"
+  },
+  "kind": "electric",
+  "body": "t_type",
+  "tagline": {
+   "zh_cn": "哑光黑配全金色五金、烤枫木琴颈——低调又耐看的现代 T 型",
+   "en_us": "Matte black, all-gold hardware, roasted maple — an understated modern T"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：哑光黑漆，侧面露出原木色包边",
+    "en_us": "Body: matte black, natural-wood edge binding"
+   },
+   "neck": {
+    "zh_cn": "琴颈：烤枫木",
+    "en_us": "Neck: roasted maple"
+   },
+   "fretboard": {
+    "zh_cn": "指板：烤枫木，白色圆点品位",
+    "en_us": "Fretboard: roasted maple, white dots"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：琴颈单线圈 + 琴桥双线圈（HS），金色",
+    "en_us": "Pickups: neck single + bridge humbucker (HS), gold"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：金色固定琴桥",
+    "en_us": "Bridge: gold hardtail"
+   },
+   "controls": {
+    "zh_cn": "控制：1 音量 1 音色，三挡切换，金色控制板",
+    "en_us": "Controls: 1 volume, 1 tone, 3-way, gold control plate"
+   },
+   "hardware": {
+    "zh_cn": "五金：全金色，6 弦单排弦钮",
+    "en_us": "Hardware: all gold, 6-in-line tuners"
+   }
+  },
+  "colors": [
+   {
+    "id": "matte_black_gold",
+    "zh_cn": "哑光黑金",
+    "en_us": "Matte Black & Gold",
+    "rgb": [
+     24,
+     24,
+     26
+    ],
+    "second": [
+     150,
+     110,
+     70
+    ],
+    "guard": [
+     20,
+     20,
+     22
+    ]
+   }
+  ]
+ },
+ {
+  "id": "md28",
+  "brand": {
+   "zh_cn": "Marlowe",
+   "en_us": "Marlowe"
+  },
+  "model": {
+   "zh_cn": "MD-28",
+   "en_us": "MD-28"
+  },
+  "kind": "acoustic",
+  "body": "d_type",
+  "tagline": {
+   "zh_cn": "D 型大桶身、玫瑰木背侧——低音深厚的民谣标杆",
+   "en_us": "Dreadnought with rosewood back and sides — the deep-bass folk benchmark"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：D 型大桶身，玫瑰木背侧，人字纹镶边",
+    "en_us": "Body: dreadnought, rosewood back & sides, herringbone purfling"
+   },
+   "top": {
+    "zh_cn": "面板：实木云杉",
+    "en_us": "Top: solid spruce"
+   },
+   "neck": {
+    "zh_cn": "琴颈：桃花心木",
+    "en_us": "Neck: mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，20 品",
+    "en_us": "Fretboard: ebony, 20 frets"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：压电拾音器",
+    "en_us": "Pickups: under-saddle piezo"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：乌木琴桥，骨质下弦枕",
+    "en_us": "Bridge: ebony, bone saddle"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀镍",
+    "en_us": "Hardware: nickel"
+   }
+  },
+  "colors": [
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Natural",
+    "rgb": [
+     226,
+     192,
+     132
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "sunburst",
+    "zh_cn": "日落",
+    "en_us": "Sunburst",
+    "rgb": [
+     220,
+     160,
+     70
+    ],
+    "second": [
+     40,
+     20,
+     10
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "ambertone",
+    "zh_cn": "琥珀色",
+    "en_us": "Ambertone",
+    "rgb": [
+     212,
+     146,
+     62
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   }
+  ]
+ },
+ {
+  "id": "gj200",
+  "brand": {
+   "zh_cn": "Gibsen",
+   "en_us": "Gibsen"
+  },
+  "model": {
+   "zh_cn": "GJ-200 Jumbo",
+   "en_us": "GJ-200 Jumbo"
+  },
+  "kind": "acoustic",
+  "body": "jumbo",
+  "tagline": {
+   "zh_cn": "超大号琴身、雕花护板、八字胡琴桥——\"民谣吉他之王\"",
+   "en_us": "Super-jumbo body, engraved guard, moustache bridge — the \"king of the flat-tops\""
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：超大号 Jumbo，火焰枫木背侧",
+    "en_us": "Body: super jumbo, flamed maple back & sides"
+   },
+   "top": {
+    "zh_cn": "面板：实木云杉",
+    "en_us": "Top: solid spruce"
+   },
+   "neck": {
+    "zh_cn": "琴颈：枫木",
+    "en_us": "Neck: maple"
+   },
+   "fretboard": {
+    "zh_cn": "指板：玫瑰木，20 品，皇冠镶嵌",
+    "en_us": "Fretboard: rosewood, 20 frets, crown inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：压电拾音器",
+    "en_us": "Pickups: under-saddle piezo"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：八字胡琴桥",
+    "en_us": "Bridge: moustache bridge"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀金",
+    "en_us": "Hardware: gold"
+   }
+  },
+  "colors": [
+   {
+    "id": "vintage_burst",
+    "zh_cn": "复古日落",
+    "en_us": "Vintage Sunburst",
+    "rgb": [
+     232,
+     186,
+     96
+    ],
+    "second": [
+     40,
+     18,
+     8
+    ]
+   },
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Antique Natural",
+    "rgb": [
+     230,
+     200,
+     140
+    ]
+   },
+   {
+    "id": "ebony",
+    "zh_cn": "乌木黑",
+    "en_us": "Ebony",
+    "rgb": [
+     20,
+     18,
+     18
+    ]
+   },
+   {
+    "id": "wine_red",
+    "zh_cn": "酒红",
+    "en_us": "Wine Red",
+    "rgb": [
+     110,
+     22,
+     30
+    ]
+   }
+  ]
+ },
+ {
+  "id": "t814ce",
+  "brand": {
+   "zh_cn": "Talon",
+   "en_us": "Talon"
+  },
+  "model": {
+   "zh_cn": "T-814ce",
+   "en_us": "T-814ce"
+  },
+  "kind": "acoustic",
+  "body": "ga_cut",
+  "tagline": {
+   "zh_cn": "大音乐厅缺角琴身、内置前级——录音和舞台都好用的电箱琴",
+   "en_us": "Grand auditorium cutaway with onboard preamp — at home on stage and in the studio"
+  },
+  "specs": {
+   "body": {
+    "zh_cn": "琴身：大音乐厅缺角，玫瑰木背侧",
+    "en_us": "Body: grand auditorium cutaway, rosewood back & sides"
+   },
+   "top": {
+    "zh_cn": "面板：实木云杉",
+    "en_us": "Top: solid Sitka spruce"
+   },
+   "neck": {
+    "zh_cn": "琴颈：热带桃花心木",
+    "en_us": "Neck: tropical mahogany"
+   },
+   "fretboard": {
+    "zh_cn": "指板：乌木，20 品，贝母镶嵌",
+    "en_us": "Fretboard: ebony, 20 frets, shell inlays"
+   },
+   "pickups": {
+    "zh_cn": "拾音器：磁感应拾音系统 + 前级",
+    "en_us": "Pickups: magnetic pickup system with preamp"
+   },
+   "bridge": {
+    "zh_cn": "琴桥：乌木琴桥",
+    "en_us": "Bridge: ebony"
+   },
+   "controls": {
+    "zh_cn": "控制：侧板前级：音量、高音、低音",
+    "en_us": "Controls: side-mounted volume, treble, bass"
+   },
+   "hardware": {
+    "zh_cn": "五金：镀金",
+    "en_us": "Hardware: gold"
+   }
+  },
+  "colors": [
+   {
+    "id": "natural",
+    "zh_cn": "原木",
+    "en_us": "Natural",
+    "rgb": [
+     234,
+     206,
+     150
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "kona_edgeburst",
+    "zh_cn": "科纳边缘渐变",
+    "en_us": "Kona Edgeburst",
+    "rgb": [
+     214,
+     160,
+     90
+    ],
+    "second": [
+     70,
+     36,
+     14
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   },
+   {
+    "id": "shaded_edgeburst",
+    "zh_cn": "深色边缘渐变",
+    "en_us": "Shaded Edgeburst",
+    "rgb": [
+     226,
+     186,
+     120
+    ],
+    "second": [
+     40,
+     22,
+     10
+    ],
+    "guard": [
+     90,
+     40,
+     20
+    ]
+   }
+  ]
+ }
+]

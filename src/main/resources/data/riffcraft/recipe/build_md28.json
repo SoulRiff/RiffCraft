@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "X S",
+  " N ",
+  "WPW"
+ ],
+ "key": {
+  "X": {
+   "item": "minecraft:honeycomb"
+  },
+  "S": {
+   "item": "minecraft:string"
+  },
+  "N": {
+   "item": "minecraft:stick"
+  },
+  "W": {
+   "item": "minecraft:dark_oak_planks"
+  },
+  "P": {
+   "item": "minecraft:note_block"
+  }
+ },
+ "result": {
+  "id": "riffcraft:guitar_md28_natural",
+  "count": 1
+ },
+ "group": "riffcraft_guitar"
+}

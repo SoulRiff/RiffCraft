@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "X S",
+  " N ",
+  "WPW"
+ ],
+ "key": {
+  "X": {
+   "item": "minecraft:quartz"
+  },
+  "S": {
+   "item": "minecraft:string"
+  },
+  "N": {
+   "item": "minecraft:stick"
+  },
+  "W": {
+   "item": "minecraft:bamboo_planks"
+  },
+  "P": {
+   "item": "minecraft:redstone"
+  }
+ },
+ "result": {
+  "id": "riffcraft:guitar_rx_black",
+  "count": 1
+ },
+ "group": "riffcraft_guitar"
+}

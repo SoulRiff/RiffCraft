@@ -1,0 +1,128 @@
+# RiffCraft 技术总结与移植指南 / Architecture & Porting Notes
+
+> 目的：把这次制作里的技术细节集中记下来，以后把模组移植到**其他 Minecraft 版本**或**其他加载器（Fabric / Forge / Quilt）**时，照这份文档就能知道哪些可以原样搬、哪些要重写。
+> 当前目标：**NeoForge 21.1.77 / Minecraft 1.21.1 / Java 21**，mod 版本 0.1.0。
+
+---
+
+## 1. 分层：哪些和 Minecraft 无关
+
+| 层 | 包 / 目录 | 依赖 Minecraft? | 移植时 |
+|---|---|---|---|
+| DSP | `audio/dsp` | 否（纯 Java） | 原样复制 |
+| 声卡 I/O | `audio/io`、`audio/io/coreaudio` | 只依赖 LWJGL OpenAL、JNA、Java Sound（MC 自带 LWJGL 与 JNA） | 原样复制；确认目标版本仍自带 LWJGL OpenAL 与 JNA |
+| 音频引擎 | `audio/AudioEngine`（设备、线程）、`audio/ChainRunner`（信号链实时处理，可测）、`ChainConfig` | 否（通过 API 接口引用效果器/音箱） | 原样复制 |
+| 公开 API | `api/*`（`PedalDefinition`、`AmpModel`、`ChainStage`、`AudioTap`、`RiffCraftApi`）；`api/PedalHost`、`api/event/*` 依赖 MC/NeoForge | 大部分否 | 事件类按目标加载器的事件系统改写 |
+| 规则/布局（纯逻辑） | `signal/*`、`ui/*`、`block/*Rules`、`item/*Rules`、`PickGauges`、`StrapSwap`、`client/play/*Rules` 等 | 否 | 原样复制（都有 JUnit 测试） |
+| 目录数据 | `catalog/*`（`GeneratedCatalog` 由生成器写） | 否 | 原样复制 |
+| 资源生成器 | `tools/*.py` | 输出 MC 模型 JSON 格式 | 见第 5 节（模型 JSON 格式随版本变） |
+| 游戏接入 | `ModRegistry`、`block/*Block*`、`item/*Item`、`net/*`、`client/*` | 是 | 按第 4 节逐项改 |
+
+**经验**：一开始就把"能测的逻辑"从 MC 类里拆出来（JUnit 的测试类路径里没有 MC 类，不拆根本没法测）。移植时这部分最省事。
+
+---
+
+## 2. 音频：低延迟实时链路
+
+- **采样率 48 kHz、单声道处理、块长 64–1024（默认 128）**，立体声只在输出时按声像增益展开。
+- **线程模型**：一个音频线程循环 `readBlock → 处理 → writeBlock`。主线程每 tick 发一份不可变 `ChainConfig` 快照；DSP 对象只在音频线程里创建/使用。
+  音频线程里**不分配、不加锁、不 I/O**；需要给渲染线程的数据（调音读数、电平）走 `volatile`。
+- **后端**：
+  - macOS：`CoreAudioBackend`（JNA 直接调 AudioUnit/HAL），延迟最低。
+  - Windows/Linux：`OpenAlBackend`（LWJGL 的 OpenAL Soft：采集扩展 + 流式播放）。
+    坑：OpenAL Soft 打开/关闭设备时持有全局锁，MC 渲染线程每 tick 查设备会被卡住（Windows 上约 1 秒）→ 演奏停止时**暂停而不关闭**设备（`pause/resume`），进世界时预热（`prewarm`）。
+  - `JavaSoundBackend` 兜底。
+  - 输出队列策略 `OutputQueuePolicy`（积压时丢块/重启）、`JitterGate`、`RingTrim` 控制延迟漂移。
+- **DSP 要点**：
+  - `Biquad`（RBJ cookbook，双精度状态，"参数没变不重算"）。
+  - `AmpSim`：输入高通 → **4 倍过采样**（8 阶巴特沃斯插值/抽取）内做亮音电容、两级不对称削波、音色控制、功放饱和 → 临场 → 箱体 EQ（共鸣、凹陷、临场峰、两级低通）。5 种音色 `AmpVoicing`（BRIT/CLEAN_US/CHIME/HIGH_GAIN/THICK）只是参数不同。
+    不做过采样时混叠只有 −24 dB（"数码毛刺"），做了之后 −86 dB；CPU ≈ 单核 3.5%。
+  - `PickupVoicer`：用"去掉真实拾音器谐振峰 → 加上目标谐振峰 → 低频/电平差"把玩家真琴换成游戏里型号的拾音器性格。
+  - 调音：简化 YIN（`PitchDetector`），4096 样本一检测，结果 `TunerReadout`（volatile）。
+- **试听工具**：`DemoRenderTest`（`RIFF_DEMO=1`）用改进 Karplus-Strong + 拾音器谐振生成合成 DI，输出各音箱/效果器的 WAV 和统计（响度、频谱重心、波峰因数）；也可读 `audio-demos/my_di.wav` 用真琴录音。调音色先在这里听、看数据，再进游戏。
+
+---
+
+## 3. 游戏玩法实现要点
+
+- **演奏**：副手吉他 + 主手拨片右键开始（`PlayRules`），移动锁定、空格踩钉（同键多绑定，只在演奏时生效）。
+- **姿势**：`HumanoidModel.ArmPose` 枚举扩展（NeoForge `enumextensions.json`：`RIFFCRAFT_FRET`、`RIFFCRAFT_STRUM`）+ `IClientItemExtensions`（第三人称手臂姿势、第一人称"抱琴"变换）；身体层 `GuitarBodyLayer` 把琴画在身上，背带 `StrapRenderer` 用原版羊毛贴图画成多段带子。
+- **信号链**：连线是实体 `CableEntity`（两端：方块+插口，或玩家 UUID+吉他 id）；客户端每 tick `SignalScan` 收集附近连线建图，`SignalGraph.resolve` 走路径；断线时提示原因。
+- **琴弦**：物品组件 `strings`（剩余演奏秒数），服务器 `StringWear` 按 `PlayState`（真在出声）每秒 −1；没弦不能弹（`NEED_STRINGS`）。
+- **展示方块**：方块实体存一把吉他（`has_guitar` 总是写进同步标签，避免空标签不同步）；两格高方块拆上半格时把下半格当正常挖掉来掉落。
+- **界面**：实物面板 = 设备模型的同一张贴图放大 + 生成器导出的旋钮位置（`panels/*.txt`）。
+- **生存**：掉落表与配方由 `tools/gen_data.py` 生成；效果器板、地上的效果器、展示方块里的吉他由代码掉落（不能再加掉落表，否则掉两份）。
+
+---
+
+## 4. 加载器/版本相关的接触点（移植清单）
+
+| 功能 | NeoForge 1.21.1 用法 | Fabric 对应 | 备注 |
+|---|---|---|---|
+| 注册 | `DeferredRegister`（方块、物品、方块实体、菜单、数据组件、实体、创造标签页） | `Registry.register` + 初始化入口 | 物品 id 不变即可兼容存档 |
+| 数据组件 | `DataComponentType.builder().persistent(codec).networkSynchronized(streamCodec)` | 同（原版 API） | 1.20.5 以前没有组件，要改回 NBT |
+| 网络包 | `RegisterPayloadHandlersEvent`、`CustomPacketPayload` + `StreamCodec` | `PayloadTypeRegistry` + `ServerPlayNetworking/ClientPlayNetworking` | 包结构可原样复用 |
+| 菜单（效果器板） | `IMenuTypeExtension.create`（额外数据：方块位置 + 槽位数） | `ExtendedScreenHandlerType` | |
+| 客户端设置 | `ModConfigSpec`（`ClientConfig`） | 自己写 JSON 配置或用 Cloth Config | |
+| 手臂姿势 | `enumextensions.json` 扩展 `ArmPose` + `IClientItemExtensions.getArmPose/applyForgeHandTransform` | 无枚举扩展：mixin `PlayerRenderer#getArmPose` / `HumanoidModel#setupAnim`、`ItemInHandRenderer` | 改动最大的一块 |
+| 物品属性（模型切换） | `ItemProperties.register(item, id, fn)` | `ModelPredicateProviderRegistry` | 1.21.4+ 改成 `assets/<ns>/items/*.json` 的 `condition/select` |
+| 物品染色（背带） | `RegisterColorHandlersEvent.Item` | `ColorProviderRegistry.ITEM` | 1.21.4+ 改成物品定义里的 tint source |
+| 物品栏图标装饰（没上弦标记） | `RegisterItemDecorationsEvent` | mixin `GuiGraphics#renderItemDecorations` | |
+| HUD（调音） | `RegisterGuiLayersEvent.registerAboveAll` | `HudRenderCallback`（新版 `HudLayerRegistrationCallback`） | |
+| 渲染层（背上的琴） | `EntityRenderersEvent.AddLayers` | `LivingEntityFeatureRendererRegistrationCallback` | |
+| 方块实体渲染器 | `EntityRenderersEvent.RegisterRenderers` | `BlockEntityRendererFactories.register` | |
+| 模型里的发光 | 元素上 `"neoforge_data": {"block_light": 15, "sky_light": 15}` | 无：改用单独的发光渲染（如 BER 里用全亮度画）或 Fabric Rendering API 材质 | 不开光影时 LED/宝石灯靠它发光 |
+| 渲染类型 | 模型 JSON `"render_type": "minecraft:cutout"` / `"translucent"` | Fabric：`BlockRenderLayerMap` | |
+| 玩家 tick（琴弦磨损） | `PlayerTickEvent.Post` | `ServerTickEvents` 遍历玩家 | |
+| 创造标签页分段 | `ScreenEvent.Render.Pre/Post`（改物品列表 + 画标题） | mixin `CreativeModeInventoryScreen` | |
+| 资源路径 | `data/<ns>/recipe/`、`data/<ns>/loot_table/`（1.21 单数目录） | 同 | 1.20.x 是复数 `recipes/`、`loot_tables/` |
+| 配方 JSON | 1.21.1：`{"item": "minecraft:x"}`，结果 `{"id": …, "count": …}` | 同 | 1.21.2+ 原料可直接写字符串；生成器里改一处 |
+
+**升级到 1.21.4 以后要特别注意**：物品模型选择从 `overrides` 改成 `assets/<ns>/items/<id>.json`（物品定义），我们的"4 个吉他变体 + 背带染色"要改写成 `condition`（组件存在）+ `tints`。生成器 `gen_guitars.py` 只需改输出格式，模型本身（elements）不变。
+**26.x 及以后**：GUI 与世界渲染管线又有大改（提交式渲染、GUI 提取），`client/screen` 与 `client/render` 需要按新 API 重写；纯逻辑与资源不受影响。
+
+---
+
+## 5. 资源生成管线（tools/）
+
+```
+catalog/guitars.json ─┬─ gen_catalog.py → GeneratedCatalog.java、语言、物品模型入口
+                      ├─ gen_guitars.py → models/pixel.py（半像素建模） → 77 把 × 4 变体 + 贴图 + _n/_s
+                      └─ gen_data.py   → 配方、掉落表
+gen_gear.py   → 效果器、箱头/箱体/二合一、效果器板、线材、接收器 + 面板布局 panels/*.txt
+gen_display.py、gen_straps.py、gen_accessories.py、gen_pbr_assets.py → 展示方块、背带、拨片、琴弦、LabPBR
+trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL 预览
+```
+- 依赖：Python 3 + Pillow（没有 numpy 也能跑）。
+- 吉他建模：`models/outlines.py`（毫米轮廓与元数据）→ `models/raster.py`（多边形栅格化、合并矩形）→ `models/pixel.py`（格子上色、五金、琴头、品丝、琴弦/背带部件）→ `models/detail.py`（4×4 细化与材质细节）→ `models/pbr.py`（LabPBR 法线/高光图）。
+- 模型 JSON 是标准 MC 格式（每个元素一个盒子，uv 0..16），可导入 Blockbench；元素数每个模型 < 400。
+
+---
+
+## 6. 踩过的坑（移植/扩展时别再踩）
+
+1. **方块模型超出 0..16 的几何在 Sodium/光影下不画** → 高的东西做成两格方块（三脚架、展示柜）。
+2. 方块实体同步：空的 update tag 不会触发客户端更新 → 关键字段（`has_guitar`）总是写。
+3. Python `round` 是银行家舍入 → 半格吸附用 `floor(v*2+0.5)/2`，否则同样大小的旋钮会一大一小。
+4. 朝北模型的正面贴图 **u = 16 − x**（观众左 = 模型 x 大）；插口位置、面板旋钮都按这个换算（一个老 bug 就是插口画在了另一侧）。
+5. 模型盒子坐标会被吸附到格子：贴图上的刻度/弦柱位置也必须在同一格子上，否则错开（二合一旋钮曾偏 0.25 格）。
+6. 同名类覆盖：写新文件前先查有没有同名类（降噪效果器曾覆盖了引擎的输入降噪 `NoiseGate`，后来从 jar 字节码逐条恢复）。
+7. 音色"不对味"的头号原因是**混叠**和**测试素材本身太亮**（合成拨弦），先解决这两个再调 EQ。
+8. 换音箱响度差太大（干净音箱 −18 dB）→ 输出补偿，用试听统计核对。
+9. 照片测量：斜拍照片先做透视校正（等距弦柱拟合一维射影 + 上弦枕宽度定比例和角度）；颜色抠图时防止影子/背景连通进来（只取和琴头面连通的区域，允许跨过细弦）。
+10. 16 像素物品图标里看不到细节（琴弦） → 用图标装饰（小标记、耐久条）表达状态。
+
+---
+
+## 7. 关键文件索引
+
+| 想改什么 | 看这里 |
+|---|---|
+| 总体设计与分期 | `docs/superpowers/specs/2026-11-27-riffcraft-v2-design.md` |
+| 各期设计 | `docs/superpowers/specs/*.md`；实施计划 `docs/superpowers/plans/*.md` |
+| 吉他建模经验 | `docs/superpowers/notes/guitar-model-lessons.md` |
+| 扩展接口 | `docs/EXTENDING.md` |
+| 素材来源与许可证 | `CREDITS.md` |
+| 试玩清单 | `docs/test-checklist-2026-11-28.md` |
+
+开发过程台账（每期的决定与理由）在 `.superpowers/sdd/*/progress.md`（不进开源仓库，本地备份里有）。

@@ -1,0 +1,255 @@
+package dev.riffcraft.client.screen;
+
+import dev.riffcraft.ClientConfig;
+import dev.riffcraft.audio.AudioEngine;
+import dev.riffcraft.audio.io.LatencyEstimate;
+import dev.riffcraft.client.ClientAudio;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** 按 K 打开：防回声提醒、输入/输出设备、通道、缓冲、后端、增益、电平表、估算延迟。 */
+public class AudioSettingsScreen extends Screen {
+    private static final String[] BACKENDS = System.getProperty("os.name", "").toLowerCase().contains("mac")
+            ? new String[]{"auto", "coreaudio", "openal", "javasound"} : new String[]{"auto", "openal", "javasound"};
+    private static final int[] BUFFERS = {64, 128, 256, 512};
+    private static final int W = 300;
+
+    private final Screen parent;
+    private List<String> inputs = new ArrayList<>(), outputs = new ArrayList<>();
+    private int inputIndex, outputIndex;
+    private boolean testing;
+    private List<FormattedCharSequence> warnLines = List.of();
+    private int warnTop, meterY, infoY, devY, levelY, pickY;
+    private float peakHoldDb = -60f;
+    private long peakHoldAt;
+
+    public AudioSettingsScreen(Screen parent) {
+        super(Component.translatable("gui.riffcraft.audio_settings"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        reloadDevices();
+        int left = width / 2 - W / 2;
+        warnLines = font.split(Component.translatable("gui.riffcraft.warning_echo"), W - 12);
+        warnTop = 20;
+        meterY = warnTop + warnLines.size() * 10 + 12;
+        int y = meterY + 16;
+        devY = y;
+
+        addRenderableWidget(Button.builder(inputLabel(), b -> {
+            inputIndex = (inputIndex + 1) % inputs.size();
+            ClientConfig.INPUT_DEVICE.set(inputs.get(inputIndex));
+            b.setMessage(inputLabel());
+            restartIfRunning();
+        }).bounds(left, y, 148, 20).build());
+        addRenderableWidget(Button.builder(outputLabel(), b -> {
+            outputIndex = (outputIndex + 1) % outputs.size();
+            ClientConfig.OUTPUT_DEVICE.set(outputs.get(outputIndex));
+            b.setMessage(outputLabel());
+            restartIfRunning();
+        }).bounds(left + 152, y, 148, 20).build());
+        y += 24;
+
+        addRenderableWidget(Button.builder(channelLabel(), b -> {
+            ClientConfig.INPUT_CHANNEL.set(1 - ClientConfig.INPUT_CHANNEL.get());
+            b.setMessage(channelLabel());
+            restartIfRunning();
+        }).bounds(left, y, 96, 20).build());
+        addRenderableWidget(Button.builder(bufferLabel(), b -> {
+            ClientConfig.BUFFER_FRAMES.set(next(BUFFERS, ClientConfig.BUFFER_FRAMES.get()));
+            b.setMessage(bufferLabel());
+            restartIfRunning();
+        }).bounds(left + 100, y, 96, 20).build());
+        addRenderableWidget(Button.builder(backendLabel(), b -> {
+            String cur = ClientConfig.BACKEND.get();
+            int i = 0;
+            while (i < BACKENDS.length && !BACKENDS[i].equals(cur)) i++;
+            ClientConfig.BACKEND.set(BACKENDS[(i + 1) % BACKENDS.length]);
+            b.setMessage(backendLabel());
+            // 设备名在不同后端里不一样：切换后重新枚举
+            rebuildWidgets();
+            restartIfRunning();
+        }).bounds(left + 200, y, 100, 20).build());
+        y += 24;
+        levelY = y;
+
+        addRenderableWidget(new KnobSlider(left, y, 148, Component.translatable("gui.riffcraft.input_gain"),
+                (float) (ClientConfig.INPUT_GAIN.get() / 8.0), v -> {
+            ClientConfig.INPUT_GAIN.set(v * 8.0);
+            ClientAudio.ENGINE.setGains(ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get());
+        }));
+        addRenderableWidget(new KnobSlider(left + 152, y, 148, Component.translatable("gui.riffcraft.output_volume"),
+                (float) (ClientConfig.OUTPUT_VOLUME.get() / 2.0), v -> {
+            ClientConfig.OUTPUT_VOLUME.set(v * 2.0);
+            ClientAudio.ENGINE.setGains(ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get());
+        }));
+        y += 24;
+
+        pickY = y;
+        addRenderableWidget(Button.builder(pickupLabel(), b -> {
+            String[] o = ClientConfig.PICKUP_OPTIONS;
+            String cur = ClientConfig.REAL_PICKUP.get();
+            int i = java.util.Arrays.asList(o).indexOf(cur);
+            ClientConfig.REAL_PICKUP.set(o[(i + 1) % o.length]);
+            b.setMessage(pickupLabel());
+        }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.riffcraft.real_pickup.tip")))
+                .bounds(left, y, W, 20).build());
+        y += 24;
+
+        addRenderableWidget(Button.builder(testLabel(), b -> {
+            if (ClientAudio.isPlaying()) return;
+            testing = !testing;
+            if (testing) ClientAudio.startEngine(); else ClientAudio.ENGINE.stop();
+            b.setMessage(testLabel());
+        }).bounds(left, y, 148, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+                .bounds(left + 152, y, 148, 20).build());
+        infoY = y + 26;
+    }
+
+    private void reloadDevices() {
+        String backend = ClientConfig.BACKEND.get();
+        inputs = new ArrayList<>();
+        inputs.add("");
+        inputs.addAll(AudioEngine.listInputDevices(backend));
+        outputs = new ArrayList<>();
+        outputs.add("");
+        outputs.addAll(AudioEngine.listOutputDevices(backend));
+        String in = dev.riffcraft.audio.io.DeviceNames.resolve(ClientConfig.INPUT_DEVICE.get(), inputs.subList(1, inputs.size()));
+        inputIndex = Math.max(0, inputs.indexOf(in == null ? ClientConfig.INPUT_DEVICE.get() : in));
+        outputIndex = Math.max(0, outputs.indexOf(ClientConfig.OUTPUT_DEVICE.get()));
+    }
+
+    private static int next(int[] opts, int cur) {
+        for (int i = 0; i < opts.length; i++) if (opts[i] == cur) return opts[(i + 1) % opts.length];
+        return opts[1];
+    }
+
+    /** 引擎在运行就重启（startEngine 内部先 stop 再 start，保证只有一个音频线程）。 */
+    private void restartIfRunning() {
+        if (ClientAudio.ENGINE.isRunning()) ClientAudio.startEngine();
+    }
+
+    private Component deviceName(String d) {
+        return d.isEmpty() ? Component.translatable("gui.riffcraft.default_device") : Component.literal(dev.riffcraft.audio.io.DeviceNames.display(d));
+    }
+
+    private static final boolean MAC = System.getProperty("os.name", "").toLowerCase().contains("mac");
+
+    private Component inputLabel() { return Component.translatable("gui.riffcraft.device", deviceName(inputs.get(inputIndex))); }
+    private Component outputLabel() { return Component.translatable("gui.riffcraft.output_device", deviceName(outputs.get(outputIndex))); }
+    private Component channelLabel() { return Component.translatable("gui.riffcraft.channel", ClientConfig.INPUT_CHANNEL.get() + 1); }
+
+    private Component bufferLabel() {
+        int f = ClientConfig.BUFFER_FRAMES.get();
+        return Component.translatable("gui.riffcraft.buffer", f, String.format("%.1f", f / 48.0));
+    }
+
+    private Component backendLabel() {
+        return Component.translatable("gui.riffcraft.backend",
+                Component.translatable("gui.riffcraft.backend." + ClientConfig.BACKEND.get()));
+    }
+
+    private Component pickupLabel() {
+        return Component.translatable("gui.riffcraft.real_pickup",
+                Component.translatable("pickup.riffcraft." + ClientConfig.REAL_PICKUP.get()));
+    }
+
+    private Component testLabel() {
+        return Component.translatable(testing ? "gui.riffcraft.test_stop" : "gui.riffcraft.test_start");
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float pt) {
+        super.render(g, mouseX, mouseY, pt);
+        int cx = width / 2, left = cx - W / 2;
+        g.drawCenteredString(font, title, cx, 6, 0xFFFFFF);
+
+        // 防回声提醒框
+        int boxBottom = warnTop + warnLines.size() * 10 + 6;
+        g.fill(left, warnTop, left + W, boxBottom, 0x55FFC040);
+        g.renderOutline(left, warnTop, W, boxBottom - warnTop, 0xFFFFC040);
+        for (int i = 0; i < warnLines.size(); i++) {
+            g.drawString(font, warnLines.get(i), left + 6, warnTop + 4 + i * 10, 0xFFFFE080);
+        }
+
+        // 分组标题写在左边空白处（不占竖向空间）
+        int hx = left - 6;
+        heading(g, "gui.riffcraft.group_level", hx, meterY);
+        heading(g, "gui.riffcraft.group_device", hx, devY + 6);
+        heading(g, "gui.riffcraft.group_gain", hx, levelY + 6);
+        heading(g, "gui.riffcraft.group_guitar", hx, pickY + 6);
+
+        // 输入电平表：−60…0 dB，刻度、峰值保持（1.5 秒）、降噪门限（蓝线）
+        float peak = ClientAudio.ENGINE.isRunning() ? ClientAudio.ENGINE.inputPeak() : 0;
+        double db = 20 * Math.log10(Math.max(peak, 1e-5));
+        long now = System.currentTimeMillis();
+        if (db >= peakHoldDb || now - peakHoldAt > 1500) { peakHoldDb = (float) Math.max(-60, db); peakHoldAt = now; }
+        g.fill(left, meterY, left + W, meterY + 11, 0xFF202020);
+        int color = db > -3 ? 0xFFE04040 : db > -12 ? 0xFFE0C040 : 0xFF40C060;
+        g.fill(left + 1, meterY + 1, left + 1 + (int) ((W - 2) * frac(db)), meterY + 10, color);
+        for (int t : new int[]{-48, -36, -24, -12, -6, -3}) {
+            int tx = left + 1 + (int) ((W - 2) * frac(t));
+            g.fill(tx, meterY + 8, tx + 1, meterY + 11, 0xFF606060);
+        }
+        int hxp = left + 1 + (int) ((W - 2) * frac(peakHoldDb));
+        if (peakHoldDb > -59) g.fill(hxp - 1, meterY + 1, hxp + 1, meterY + 10, 0xFFFFFFFF);
+        int gx = left + 1 + (int) ((W - 2) * frac(ClientConfig.GATE_THRESHOLD_DB.get()));
+        g.fill(gx, meterY - 1, gx + 1, meterY + 12, 0xFF4090FF);
+        if (mouseX >= left && mouseX < left + W && mouseY >= meterY && mouseY < meterY + 11) {
+            g.renderTooltip(font, Component.translatable("gui.riffcraft.meter_tip", String.format("%.0f", peakHoldDb),
+                    String.format("%.0f", ClientConfig.GATE_THRESHOLD_DB.get())), mouseX, mouseY);
+        }
+
+        int y = infoY;
+        if (ClientAudio.ENGINE.isRunning()) {
+            LatencyEstimate l = ClientAudio.ENGINE.latency();
+            double ms = l.totalMs();
+            int lc = ms <= 25 ? 0x60E060 : ms <= 40 ? 0xE0C040 : 0xE05050;
+            g.drawCenteredString(font, Component.translatable("gui.riffcraft.latency",
+                    String.format("%.1f", ms), ClientAudio.ENGINE.backendName()), cx, y, lc);
+            y += 11;
+            String in = ClientAudio.ENGINE.actualInput(), out = ClientAudio.ENGINE.actualOutput();
+            g.drawCenteredString(font, Component.translatable("gui.riffcraft.in_use",
+                    deviceName(in), deviceName(out)), cx, y, 0xAAAAAA);
+            y += 11;
+        }
+        String warn = ClientAudio.ENGINE.warning();
+        String st = ClientAudio.ENGINE.status();
+        if (!warn.isEmpty()) { g.drawCenteredString(font, ClientAudio.text(warn), cx, y, 0xFF6060); y += 11; }
+        else if (!st.isEmpty() && !"OK".equals(st)) { g.drawCenteredString(font, ClientAudio.text(st), cx, y, 0xFF6060); y += 11; }
+        if (ClientAudio.timeBasedEffectsActive()) {
+            g.drawCenteredString(font, Component.translatable("gui.riffcraft.echo_from_fx"), cx, y, 0xFFA040);
+            y += 11;
+        }
+        g.drawCenteredString(font, Component.translatable(MAC ? "gui.riffcraft.mac_hint" : "gui.riffcraft.win_hint"), cx, y, 0x888888);
+    }
+
+    private static float frac(double db) {
+        return (float) Math.max(0, Math.min(1, (db + 60) / 60));
+    }
+
+    private void heading(GuiGraphics g, String key, int rightX, int y) {
+        Component c = Component.translatable(key);
+        g.drawString(font, c, rightX - font.width(c), y, 0xFFB0B0B0, false);
+    }
+
+    @Override
+    public void onClose() {
+        if (testing && !ClientAudio.isPlaying()) ClientAudio.ENGINE.stop();
+        ClientConfig.SPEC.save();
+        ClientAudio.prewarm();   // 设备可能改了：现在（关菜单时）就在后台换好，别等到右键演奏时再开
+        minecraft.setScreen(parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() { return false; }
+}

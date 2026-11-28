@@ -1,0 +1,171 @@
+{
+ "parent": "minecraft:block/block",
+ "textures": {
+  "wood": "minecraft:block/dark_oak_planks",
+  "metal": "minecraft:block/black_concrete",
+  "pad": "minecraft:block/black_wool",
+  "particle": "minecraft:block/dark_oak_planks"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    4,
+    14
+   ],
+   "to": [
+    11,
+    12,
+    16
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood"
+    },
+    "south": {
+     "texture": "#wood"
+    },
+    "east": {
+     "texture": "#wood"
+    },
+    "west": {
+     "texture": "#wood"
+    },
+    "up": {
+     "texture": "#wood"
+    },
+    "down": {
+     "texture": "#wood"
+    }
+   }
+  },
+  {
+   "from": [
+    7.5,
+    7,
+    12
+   ],
+   "to": [
+    8.5,
+    8,
+    14
+   ],
+   "faces": {
+    "north": {
+     "texture": "#metal"
+    },
+    "south": {
+     "texture": "#metal"
+    },
+    "east": {
+     "texture": "#metal"
+    },
+    "west": {
+     "texture": "#metal"
+    },
+    "up": {
+     "texture": "#metal"
+    },
+    "down": {
+     "texture": "#metal"
+    }
+   }
+  },
+  {
+   "from": [
+    5.5,
+    7,
+    11
+   ],
+   "to": [
+    10.5,
+    8,
+    12
+   ],
+   "faces": {
+    "north": {
+     "texture": "#metal"
+    },
+    "south": {
+     "texture": "#metal"
+    },
+    "east": {
+     "texture": "#metal"
+    },
+    "west": {
+     "texture": "#metal"
+    },
+    "up": {
+     "texture": "#metal"
+    },
+    "down": {
+     "texture": "#metal"
+    }
+   }
+  },
+  {
+   "from": [
+    5.5,
+    8,
+    11
+   ],
+   "to": [
+    6.5,
+    10,
+    12
+   ],
+   "faces": {
+    "north": {
+     "texture": "#pad"
+    },
+    "south": {
+     "texture": "#pad"
+    },
+    "east": {
+     "texture": "#pad"
+    },
+    "west": {
+     "texture": "#pad"
+    },
+    "up": {
+     "texture": "#pad"
+    },
+    "down": {
+     "texture": "#pad"
+    }
+   }
+  },
+  {
+   "from": [
+    9.5,
+    8,
+    11
+   ],
+   "to": [
+    10.5,
+    10,
+    12
+   ],
+   "faces": {
+    "north": {
+     "texture": "#pad"
+    },
+    "south": {
+     "texture": "#pad"
+    },
+    "east": {
+     "texture": "#pad"
+    },
+    "west": {
+     "texture": "#pad"
+    },
+    "up": {
+     "texture": "#pad"
+    },
+    "down": {
+     "texture": "#pad"
+    }
+   }
+  }
+ ]
+}

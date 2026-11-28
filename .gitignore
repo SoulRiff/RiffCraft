@@ -1,0 +1,17 @@
+.gradle/
+build/
+run/
+out/
+.idea/
+*.iml
+# 生成/本地文件（不进仓库）
+.DS_Store
+__pycache__/
+*.pyc
+audio-demos/
+.superpowers/
+# 参考图：第三方图片（来源与许可证见 CREDITS.md）、用户私人照片
+tools/ref_downloads/
+tools/ref_user/
+# 本机专用（本地 JDK 路径与代理设置）
+run-mac.sh

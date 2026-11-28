@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_exploder_natural"
+   },
+   {
+    "item": "riffcraft:guitar_exploder_ebony"
+   },
+   {
+    "item": "riffcraft:guitar_exploder_polar_white"
+   }
+  ],
+  {
+   "item": "minecraft:black_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_exploder_ebony",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_exploder"
+}

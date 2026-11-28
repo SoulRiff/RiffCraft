@@ -1,0 +1,23 @@
+package dev.riffcraft.client;
+
+import dev.riffcraft.client.screen.AmpScreen;
+import dev.riffcraft.client.screen.PedalScreen;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+
+/** 通用代码调用客户端功能的唯一入口（只在 level.isClientSide 时调用）。 */
+public final class ClientAccess {
+    private ClientAccess() {}
+
+    public static void togglePlaying() { ClientAudio.toggle(); }
+
+    public static void openAmpScreen(BlockPos pos) { Minecraft.getInstance().setScreen(new AmpScreen(pos)); }
+
+    public static void openPedalScreen(InteractionHand hand) { Minecraft.getInstance().setScreen(new PedalScreen(hand)); }
+
+    public static void openPedalBlockScreen(BlockPos pos) { Minecraft.getInstance().setScreen(new PedalScreen(pos)); }
+
+    /** 效果器板上某个槽位的效果器：调旋钮。 */
+    public static void openBoardPedalScreen(BlockPos board, int slot) { Minecraft.getInstance().setScreen(new PedalScreen(board, slot)); }
+}

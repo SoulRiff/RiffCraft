@@ -1,0 +1,23 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  {
+   "item": "minecraft:orange_wool"
+  },
+  {
+   "item": "minecraft:leather"
+  },
+  {
+   "item": "minecraft:string"
+  },
+  {
+   "item": "minecraft:string"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:strap_orange",
+  "count": 1
+ },
+ "group": "riffcraft_strap"
+}

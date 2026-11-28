@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_stage_t_orange"
+   },
+   {
+    "item": "riffcraft:guitar_stage_t_black_white"
+   },
+   {
+    "item": "riffcraft:guitar_stage_t_ender_purple"
+   },
+   {
+    "item": "riffcraft:guitar_stage_t_bubble_pink"
+   },
+   {
+    "item": "riffcraft:guitar_stage_t_retro_red_white"
+   }
+  ],
+  {
+   "item": "minecraft:red_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_stage_t_retro_red_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_stage_t"
+}

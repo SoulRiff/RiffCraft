@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="riffcraft"
+version="0.1.0"
+displayName="RiffCraft"
+enumExtensions="META-INF/enumextensions.json"
+authors="Kai (SoulRiff)"
+description='''
+把声卡接进 Minecraft：电吉他、箱头箱体多方块音箱、效果器与效果器板。
+Plug your audio interface into Minecraft: guitars, amp stacks, pedals and pedalboards.
+'''
+
+[[dependencies.riffcraft]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.riffcraft]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"

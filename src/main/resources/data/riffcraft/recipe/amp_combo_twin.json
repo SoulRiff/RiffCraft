@@ -1,0 +1,34 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "WXW",
+  "GRG",
+  "PNP"
+ ],
+ "key": {
+  "W": {
+   "item": "minecraft:black_wool"
+  },
+  "X": {
+   "item": "minecraft:quartz"
+  },
+  "G": {
+   "item": "minecraft:glass_pane"
+  },
+  "R": {
+   "item": "minecraft:redstone"
+  },
+  "N": {
+   "item": "minecraft:note_block"
+  },
+  "P": {
+   "item": "minecraft:oak_planks"
+  }
+ },
+ "result": {
+  "id": "riffcraft:amp_combo_twin",
+  "count": 1
+ },
+ "group": "riffcraft_amp"
+}

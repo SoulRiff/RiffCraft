@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/pedalboard_small"
+  },
+  "facing=east": {
+   "model": "riffcraft:block/pedalboard_small",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/pedalboard_small",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/pedalboard_small",
+   "y": 270
+  }
+ }
+}

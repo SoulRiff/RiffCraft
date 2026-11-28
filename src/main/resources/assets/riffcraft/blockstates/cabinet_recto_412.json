@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/cabinet_recto_412"
+  },
+  "facing=east": {
+   "model": "riffcraft:block/cabinet_recto_412",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/cabinet_recto_412",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/cabinet_recto_412",
+   "y": 270
+  }
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_jazzmeister_surf_green"
+   },
+   {
+    "item": "riffcraft:guitar_jazzmeister_sunburst3"
+   },
+   {
+    "item": "riffcraft:guitar_jazzmeister_candy_apple_red"
+   },
+   {
+    "item": "riffcraft:guitar_jazzmeister_olympic_white"
+   }
+  ],
+  {
+   "item": "minecraft:white_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_jazzmeister_olympic_white",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_jazzmeister"
+}

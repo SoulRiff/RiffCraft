@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_custom24_emerald"
+   },
+   {
+    "item": "riffcraft:guitar_custom24_lilac"
+   },
+   {
+    "item": "riffcraft:guitar_custom24_fire_red"
+   },
+   {
+    "item": "riffcraft:guitar_custom24_charcoal_burst"
+   }
+  ],
+  {
+   "item": "minecraft:cyan_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_custom24_emerald",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_custom24"
+}

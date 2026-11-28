@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_jagwire_lake_placid_blue"
+   },
+   {
+    "item": "riffcraft:guitar_jagwire_sunburst3"
+   },
+   {
+    "item": "riffcraft:guitar_jagwire_black"
+   },
+   {
+    "item": "riffcraft:guitar_jagwire_surf_green"
+   }
+  ],
+  {
+   "item": "minecraft:light_gray_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_jagwire_surf_green",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_jagwire"
+}

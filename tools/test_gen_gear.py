@@ -1,0 +1,399 @@
+import json
+import os
+import sys
+import unittest
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gen_gear  # noqa: E402
+from models import gear  # noqa: E402
+
+A = gear.ASSETS
+PEDALS = ["pedal_verdant_od", "pedal_ember_ds", "pedal_echolane_dl", "pedal_halo_rv"]
+OLD_KNOBS = [(10.4, 12.3), (8.0, 12.3), (5.6, 12.3)]
+
+
+def load(rel):
+    with open(os.path.join(A, "models", rel + ".json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def tex_path(ref):
+    ns, path = ref.split(":")
+    return os.path.join(A, "textures", path + ".png")
+
+
+class GenGearPedalTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_pedal_envelope(self):
+        for p in PEDALS:
+            for rel in (f"item/{p}", f"item/{p}_on"):
+                for e in load(rel)["elements"]:
+                    if e.get("name") in ("jack", "dc_jack"):
+                        continue
+                    self.assertTrue(3.6 <= e["from"][0] and e["to"][0] <= 12.4, (rel, e))
+                    self.assertTrue(1.5 <= e["from"][2] and e["to"][2] <= 14.9, (rel, e))
+                    self.assertTrue(0 <= e["from"][1] and e["to"][1] <= 5.6, (rel, e))
+
+    def test_knobs_at_old_positions(self):
+        for p in PEDALS:
+            knobs = [e for e in load(f"item/{p}")["elements"] if e.get("name") == "knob"]
+            self.assertEqual(len(knobs), 3, p)
+            centres = sorted(((e["from"][0] + e["to"][0]) / 2, (e["from"][2] + e["to"][2]) / 2) for e in knobs)
+            for (x, z), (ox, oz) in zip(centres, sorted(OLD_KNOBS)):
+                self.assertLess(abs(x - ox), 0.3, p)
+                self.assertLess(abs(z - oz), 0.3, p)
+
+    def test_knobs_equal_size(self):
+        for p in PEDALS:
+            sizes = {(e["to"][0] - e["from"][0], e["to"][2] - e["from"][2]) for e in load(f"item/{p}")["elements"] if e.get("name") == "knob"}
+            self.assertEqual(len(sizes), 1, (p, sizes))
+
+    def test_leds_glow_without_shaders(self):
+        def glow(e):
+            return e.get("neoforge_data", {}).get("block_light") == 15
+        for p in PEDALS:
+            self.assertTrue(any(glow(e) for e in load(f"item/{p}_on")["elements"] if e.get("name") == "led"), p)
+            self.assertFalse(any(glow(e) for e in load(f"item/{p}")["elements"] if e.get("name") == "led"), p)
+        self.assertTrue(any(glow(e) for e in load("block/amp_head_brit")["elements"] if e.get("name") == "jewel"))
+        self.assertTrue(any(glow(e) for e in load("block/wireless_receiver")["elements"] if e.get("name") == "led"))
+
+    def test_receiver_name_faces_front(self):
+        body = [e for e in load("block/wireless_receiver")["elements"] if e.get("name") == "body"][0]
+        self.assertEqual(body["faces"]["up"].get("rotation"), 180)
+
+    def test_no_trademark_model_names(self):
+        import inspect
+        self.assertNotIn("SUPER LEAD", inspect.getsource(gen_gear))
+
+    def test_old_generators_do_not_write_gear_models(self):
+        """旧生成器不再写 gen_gear 接管的模型，重跑不会把旧样子盖回来。"""
+        import inspect
+        import gen_assets
+        import gen_accessories
+        src = inspect.getsource(gen_assets.main) + inspect.getsource(gen_accessories.main)
+        for call in ("gen_pedal(", "gen_amp_head(", "gen_cabinet(", "gen_pedalboard(", "gen_cable(", "gen_receiver("):
+            self.assertNotIn(call, src, call)
+
+    def test_jacks_at_old_positions(self):
+        for p in PEDALS:
+            jacks = [e for e in load(f"item/{p}")["elements"] if e.get("name") == "jack"]
+            xs = sorted(e["from"][0] for e in jacks)
+            self.assertEqual(len(jacks), 2, p)
+            self.assertLessEqual(xs[0], 4.0)
+            self.assertGreaterEqual(xs[1], 12.0)
+            for e in jacks:
+                self.assertTrue(9.5 <= e["from"][2] and e["to"][2] <= 11.5, p)
+
+    def test_on_off_differ_only_in_led(self):
+        for p in PEDALS:
+            off, on = load(f"item/{p}"), load(f"item/{p}_on")
+            self.assertEqual(len(off["elements"]), len(on["elements"]), p)
+            for a, b in zip(off["elements"], on["elements"]):
+                if a.get("name") == "led":
+                    self.assertNotEqual(off["textures"][a["faces"]["up"]["texture"][1:]],
+                                        on["textures"][b["faces"]["up"]["texture"][1:]], p)
+                else:
+                    self.assertEqual((a["from"], a["to"]), (b["from"], b["to"]), p)
+
+    def test_pedal_name_readable(self):
+        for p, ink in zip(PEDALS, [(240, 240, 230), (20, 20, 20), (30, 30, 40), (235, 240, 250)]):
+            m = load(f"item/{p}")
+            top = [e for e in m["elements"] if e.get("name") == "enclosure"][0]
+            img = Image.open(tex_path(m["textures"][top["faces"]["up"]["texture"][1:]])).convert("RGB")
+            hits = sum(1 for c in img.getdata() if c == ink)
+            self.assertGreaterEqual(hits, 40, p)
+
+    def test_textures_have_pbr(self):
+        for p in PEDALS:
+            for ref in load(f"item/{p}")["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path), ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+
+
+class GenGearAmpTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_amp_models_inside_block(self):
+        for rel in ("block/amp_head_brit", "block/cabinet_brit_412"):
+            for e in load(rel)["elements"]:
+                for v in e["from"] + e["to"]:
+                    self.assertTrue(0 <= v <= 16, (rel, e.get("name"), v))
+
+    def test_amp_brand_readable(self):
+        for rel in ("block/amp_head_brit", "block/cabinet_brit_412"):
+            m = load(rel)
+            front = [e for e in m["elements"] if e.get("name") == "front"][0]
+            img = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
+            self.assertGreaterEqual(sum(1 for c in img.getdata() if c == gen_gear.CREAM), 40, rel)
+
+    def test_amp_textures_have_pbr(self):
+        for rel in ("block/amp_head_brit", "block/cabinet_brit_412"):
+            for ref in load(rel)["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+
+
+NEW_PEDALS = ["pedal_squeeze_cp", "pedal_shimmer_ch", "pedal_truenote_tu"]
+
+
+class GenGearBatch1Test(unittest.TestCase):
+    """第 4c 期第 1 批：压缩、合唱、调音表、Twin 式二合一。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_new_pedals_envelope_and_jacks(self):
+        for p in NEW_PEDALS:
+            for rel in (f"item/{p}", f"item/{p}_on"):
+                els = load(rel)["elements"]
+                for e in els:
+                    if e.get("name") in ("jack", "dc_jack"):
+                        continue
+                    self.assertTrue(3.6 <= e["from"][0] and e["to"][0] <= 12.4, (rel, e.get("name")))
+                    self.assertTrue(0 <= e["from"][1] and e["to"][1] <= 5.6, (rel, e.get("name")))
+                self.assertEqual(len([e for e in els if e.get("name") == "jack"]), 2, rel)
+
+    def test_knob_counts(self):
+        for p, n in zip(NEW_PEDALS, (3, 3, 0)):
+            self.assertEqual(len([e for e in load(f"item/{p}")["elements"] if e.get("name") == "knob"]), n, p)
+
+    def test_new_pedal_names_readable(self):
+        for p, ink in zip(NEW_PEDALS, [(245, 240, 230), (20, 30, 60), (235, 235, 235)]):
+            m = load(f"item/{p}")
+            top = [e for e in m["elements"] if e.get("name") == "enclosure"][0]
+            img = Image.open(tex_path(m["textures"][top["faces"]["up"]["texture"][1:]])).convert("RGB")
+            self.assertGreaterEqual(sum(1 for c in img.getdata() if c == ink), 40, p)
+
+    def test_tuner_screen_glows_only_when_on(self):
+        def glow(rel):
+            return [e for e in load(rel)["elements"] if e.get("name") == "led" and e.get("neoforge_data", {}).get("block_light") == 15]
+        self.assertEqual(len(glow("item/pedal_truenote_tu_on")), 2)   # 指示灯 + 显示窗
+        self.assertEqual(len(glow("item/pedal_truenote_tu")), 0)
+
+    def test_combo_inside_block_and_branded(self):
+        m = load("block/amp_combo_twin")
+        for e in m["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, (e.get("name"), v))
+        self.assertEqual(len([e for e in m["elements"] if e.get("name") == "knob"]), 6)
+        front = [e for e in m["elements"] if e.get("name") == "front"][0]
+        img = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
+        data = list(img.getdata())
+        self.assertGreaterEqual(sum(1 for c in data if c == gen_gear.LOGO), 60)     # Fendrix
+        self.assertGreaterEqual(sum(1 for c in data if c == gen_gear.WHITE), 40)    # TWINLINE REVERB
+        for ref in m["textures"].values():
+            path = tex_path(ref)
+            self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+
+    def test_combo_blockstate_and_item(self):
+        with open(os.path.join(A, "blockstates", "amp_combo_twin.json"), encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["variants"]), 4)
+        self.assertEqual(load("item/amp_combo_twin")["parent"], "riffcraft:block/amp_combo_twin")
+
+    def test_no_real_trademarks(self):
+        shown = [gen_gear.COMBO_BRAND, gen_gear.COMBO_MODEL] + [p["brand"] + " " + p["model"] for p in gen_gear.PEDALS]
+        for name in shown:
+            for bad in ("FENDER", "TWIN REVERB", "DYNA", "BOSS", "MXR", "CE-2", "TU-3"):
+                self.assertNotIn(bad, name.upper(), name)
+
+
+class GenGearBatch2Test(unittest.TestCase):
+    """第 4c 期第 2 批：相位、自动哇音、AC30 式二合一。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_pedals(self):
+        for p, ink in (("pedal_orbit_ph", (20, 16, 12)), ("pedal_funkline_aw", (240, 232, 250))):
+            m = load(f"item/{p}")
+            self.assertEqual(len([e for e in m["elements"] if e.get("name") == "knob"]), 3, p)
+            self.assertEqual(len([e for e in m["elements"] if e.get("name") == "jack"]), 2, p)
+            top = [e for e in m["elements"] if e.get("name") == "enclosure"][0]
+            img = Image.open(tex_path(m["textures"][top["faces"]["up"]["texture"][1:]])).convert("RGB")
+            self.assertGreaterEqual(sum(1 for c in img.getdata() if c == ink), 40, p)
+            self.assertTrue(os.path.exists(tex_path(m["textures"]["top"])[:-4] + "_n.png"))
+
+    def test_ac_combo(self):
+        m = load("block/amp_combo_ac")
+        for e in m["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, (e.get("name"), v))
+        knobs = [e for e in m["elements"] if e.get("name") == "knob"]
+        self.assertEqual(len(knobs), 6)
+        self.assertTrue(all(k["from"][1] == gen_gear.CH for k in knobs))          # 顶部面板
+        front = [e for e in m["elements"] if e.get("name") == "front"][0]
+        f = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
+        self.assertGreaterEqual(sum(1 for c in f.getdata() if c == gen_gear.PIPING), 60)   # Voxley + 滚边
+        t = Image.open(tex_path(m["textures"][front["faces"]["up"]["texture"][1:]])).convert("RGB")
+        self.assertGreaterEqual(sum(1 for c in t.getdata() if c == gen_gear.AC_INK), 40)   # AV-30 TOP BOOST
+        with open(os.path.join(A, "blockstates", "amp_combo_ac.json"), encoding="utf-8") as fh:
+            self.assertEqual(len(json.load(fh)["variants"]), 4)
+
+    def test_jack_matches_model(self):
+        """Java 里输入插口的 x（0.92 → 14.7）落在模型最左侧插孔上（朝北模型 x 大 = 观众左）。"""
+        for rel in ("block/amp_combo_twin", "block/amp_combo_ac"):
+            xs = [(e["from"][0], e["to"][0]) for e in load(rel)["elements"] if e.get("name") == "jack"]
+            self.assertTrue(any(a <= 0.92 * 16 <= b for a, b in xs), (rel, xs))
+        xs = [(e["from"][0], e["to"][0]) for e in load("block/amp_head_brit")["elements"] if e.get("name") == "jack"]
+        self.assertTrue(any(a <= 0.906 * 16 <= b for a, b in xs), xs)
+
+    def test_no_real_names(self):
+        for name in [gen_gear.AC_BRAND, gen_gear.AC_MODEL]:
+            for bad in ("VOX", "AC30", "AC-30", "PHASE 90", "MU-TRON"):
+                self.assertNotIn(bad, name.upper().replace("VOXLEY", ""), name)
+
+
+class GenGearBatch3Test(unittest.TestCase):
+    """第 4c 期第 3 批：失真、法兹、降噪、高增益箱头 + 箱体。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_pedals(self):
+        for p, ink in (("pedal_gnawer_ds", (242, 242, 242)), ("pedal_grizzly_fz", (176, 28, 30)), ("pedal_quietus_ng", (30, 30, 38))):
+            m = load(f"item/{p}")
+            self.assertEqual(len([e for e in m["elements"] if e.get("name") == "knob"]), 3, p)
+            self.assertEqual(len([e for e in m["elements"] if e.get("name") == "jack"]), 2, p)
+            top = [e for e in m["elements"] if e.get("name") == "enclosure"][0]
+            img = Image.open(tex_path(m["textures"][top["faces"]["up"]["texture"][1:]])).convert("RGB")
+            self.assertGreaterEqual(sum(1 for c in img.getdata() if c == ink), 40, p)
+
+    def test_head_and_cab(self):
+        for rel in ("block/amp_head_recto", "block/cabinet_recto_412"):
+            m = load(rel)
+            for e in m["elements"]:
+                for v in e["from"] + e["to"]:
+                    self.assertTrue(0 <= v <= 16, (rel, e.get("name"), v))
+            front = [e for e in m["elements"] if e.get("name") == "front"][0]
+            img = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
+            self.assertGreaterEqual(sum(1 for c in img.getdata() if c == gen_gear.LOGO), 60, rel)
+            for ref in m["textures"].values():
+                self.assertTrue(os.path.exists(tex_path(ref)[:-4] + "_s.png"), ref)
+        head = load("block/amp_head_recto")
+        self.assertEqual(len([e for e in head["elements"] if e.get("name") == "knob"]), 6)
+        xs = [(e["from"][0], e["to"][0]) for e in head["elements"] if e.get("name") == "jack"]
+        self.assertTrue(any(a <= 0.906 * 16 <= b for a, b in xs), xs)       # 与英式箱头同一个插口
+
+    def test_cab_same_shape_as_brit(self):
+        """箱体外壳与英式一致：叠放/音箱线连接的判断不依赖型号。"""
+        a = [e for e in load("block/cabinet_brit_412")["elements"] if e.get("name") == "front"][0]
+        b = [e for e in load("block/cabinet_recto_412")["elements"] if e.get("name") == "front"][0]
+        self.assertEqual((a["from"], a["to"]), (b["from"], b["to"]))
+
+    def test_no_real_names(self):
+        for name in (gen_gear.RECTO_BRAND, gen_gear.RECTO_MODEL, "GNAWER GR-1", "GRIZZLY GZ-2", "QUIETUS NG-2"):
+            for bad in ("MESA", "RECTIFIER", "BOOGIE", "RAT", "MUFF", "PROCO", "ELECTRO", "BOSS"):
+                self.assertNotIn(bad, name.upper().replace("RECTRON", ""), name)
+
+
+class GenGearBatch4Test(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_rockvault(self):
+        m = load("block/amp_head_rockvault")
+        for e in m["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, (e.get("name"), v))
+        self.assertEqual(len([e for e in m["elements"] if e.get("name") == "knob"]), 6)
+        front = [e for e in m["elements"] if e.get("name") == "front"][0]
+        img = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
+        data = list(img.getdata())
+        self.assertGreaterEqual(sum(1 for c in data if c == gen_gear.RV_ORANGE), 30)     # Clementine
+        self.assertGreaterEqual(sum(1 for c in data if c == gen_gear.RECTO_INK), 40)     # ROCKVAULT 50
+        xs = [(e["from"][0], e["to"][0]) for e in m["elements"] if e.get("name") == "jack"]
+        self.assertTrue(any(a <= 0.906 * 16 <= b for a, b in xs), xs)
+        for bad in ("ORANGE", "ROCKERVERB"):
+            self.assertNotIn(bad, (gen_gear.RV_BRAND + gen_gear.RV_MODEL).upper())
+
+
+def panel(dev):
+    out = {"knob": []}
+    with open(os.path.join(A, "panels", dev + ".txt"), encoding="utf-8") as f:
+        for line in f:
+            k, *rest = line.split()
+            if k == "knob":
+                out["knob"].append(rest)
+            else:
+                out[k] = rest
+    return out
+
+
+class GenGearPanelTest(unittest.TestCase):
+    """第 5 期：界面面板布局与模型一致（同一张贴图、旋钮在同一位置、参数下标齐全）。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def _centres(self, rel, axis):
+        return sorted(((e["from"][0] + e["to"][0]) / 2, (e["from"][axis] + e["to"][axis]) / 2)
+                      for e in load(rel)["elements"] if e.get("name") == "knob")
+
+    def test_pedal_panels_match_models(self):
+        for p in gen_gear.PEDALS:
+            pl, m = panel(p["id"]), load(f"item/{p['id']}")
+            top = [e for e in m["elements"] if e.get("name") == "enclosure"][0]
+            self.assertEqual(pl["texture"][0], m["textures"][top["faces"]["up"]["texture"][1:]], p["id"])
+            got = sorted((gen_gear.X1 - float(k[0]) / 8, gen_gear.Z1 - float(k[1]) / 8) for k in pl["knob"])
+            self.assertEqual(got, self._centres(f"item/{p['id']}", 2), p["id"])
+            self.assertEqual(sorted(int(k[3]) for k in pl["knob"]), list(range(len(pl["knob"]))))
+            self.assertIn("switch", pl)
+            self.assertIn("led", pl)
+        self.assertIn("screen", panel("pedal_truenote_tu"))
+
+    def test_amp_panels_match_models(self):
+        cases = {"amp_head_brit": (lambda u, v: (15.5 - u, 7 - v), 1, "north"),
+                 "amp_head_recto": (lambda u, v: (15.5 - u, 7 - v), 1, "north"),
+                 "amp_head_rockvault": (lambda u, v: (15.5 - u, 7 - v), 1, "north"),
+                 "amp_combo_twin": (lambda u, v: (16 - u, gen_gear.CH - v), 1, "north"),
+                 "amp_combo_ac": (lambda u, v: (16 - u, gen_gear.CZ1 - v), 2, "up")}
+        for dev, (to_model, axis, face) in cases.items():
+            pl, m = panel(dev), load(f"block/{dev}")
+            front = [e for e in m["elements"] if e.get("name") == "front"][0]
+            self.assertEqual(pl["texture"][0], m["textures"][front["faces"][face]["texture"][1:]], dev)
+            got = sorted(to_model(float(k[0]) / 8, float(k[1]) / 8) for k in pl["knob"])
+            self.assertEqual(got, self._centres(f"block/{dev}", axis), dev)
+            self.assertEqual(sorted(int(k[3]) for k in pl["knob"]), [0, 1, 2, 3, 4, 5], dev)
+            self.assertTrue(all(k[4] != "-" for k in pl["knob"]), dev)
+
+
+class GenGearRestTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_board_inside_block(self):
+        for e in load("block/pedalboard_small")["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, (e.get("name"), v))
+
+    def test_restyled_use_gear_textures(self):
+        for rel in ("block/pedalboard_small", "block/wireless_receiver", "item/instrument_cable_3m",
+                    "item/instrument_cable_6m", "item/patch_cable", "item/speaker_cable"):
+            refs = [r for r in load(rel)["textures"].values()]
+            self.assertTrue(all(r.startswith("riffcraft:item/gear/gen/") for r in refs), rel)
+
+    def test_all_texture_refs_exist(self):
+        """所有 riffcraft 模型引用的 riffcraft 贴图都存在（重跑后不留悬空引用）。"""
+        root = os.path.join(A, "models")
+        for d, _, files in os.walk(root):
+            for f in files:
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    m = json.load(fh)
+                for ref in m.get("textures", {}).values():
+                    if ref.startswith("riffcraft:"):
+                        self.assertTrue(os.path.exists(tex_path(ref)), (f, ref))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,28 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  " B ",
+  "IXI",
+  "IRI"
+ ],
+ "key": {
+  "B": {
+   "item": "minecraft:stone_button"
+  },
+  "I": {
+   "item": "minecraft:iron_ingot"
+  },
+  "X": {
+   "item": "minecraft:repeater"
+  },
+  "R": {
+   "item": "minecraft:redstone"
+  }
+ },
+ "result": {
+  "id": "riffcraft:pedal_echolane_dl",
+  "count": 1
+ },
+ "group": "riffcraft_pedal"
+}

@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_rick33_fireglo"
+   },
+   {
+    "item": "riffcraft:guitar_rick33_jetglo"
+   },
+   {
+    "item": "riffcraft:guitar_rick33_mapleglo"
+   }
+  ],
+  {
+   "item": "minecraft:black_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_rick33_jetglo",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_rick33"
+}

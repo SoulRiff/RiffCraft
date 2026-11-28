@@ -1,0 +1,8 @@
+texture riffcraft:item/gear/gen/e722ba0644d8
+crop 0 0 120 56
+knob 28 44 4 4 presence ceac5a 1e1a12 1e1a12
+knob 40 44 4 1 bass ceac5a 1e1a12 1e1a12
+knob 52 44 4 2 middle ceac5a 1e1a12 1e1a12
+knob 64 44 4 3 treble ceac5a 1e1a12 1e1a12
+knob 76 44 4 5 master ceac5a 1e1a12 1e1a12
+knob 88 44 4 0 gain ceac5a 1e1a12 1e1a12

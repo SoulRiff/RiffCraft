@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/amp_head_rockvault"
+  },
+  "facing=east": {
+   "model": "riffcraft:block/amp_head_rockvault",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/amp_head_rockvault",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/amp_head_rockvault",
+   "y": 270
+  }
+ }
+}

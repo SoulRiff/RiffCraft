@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "X S",
+  " N ",
+  "WPW"
+ ],
+ "key": {
+  "X": {
+   "item": "minecraft:glow_ink_sac"
+  },
+  "S": {
+   "item": "minecraft:string"
+  },
+  "N": {
+   "item": "minecraft:stick"
+  },
+  "W": {
+   "item": "minecraft:cherry_planks"
+  },
+  "P": {
+   "item": "minecraft:note_block"
+  }
+ },
+ "result": {
+  "id": "riffcraft:guitar_gj200_vintage_burst",
+  "count": 1
+ },
+ "group": "riffcraft_guitar"
+}

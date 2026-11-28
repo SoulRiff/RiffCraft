@@ -1,0 +1,21 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "CCC",
+  "CCC",
+  "III"
+ ],
+ "key": {
+  "C": {
+   "item": "minecraft:black_carpet"
+  },
+  "I": {
+   "item": "minecraft:iron_ingot"
+  }
+ },
+ "result": {
+  "id": "riffcraft:pedalboard_large",
+  "count": 1
+ }
+}

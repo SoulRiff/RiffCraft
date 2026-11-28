@@ -1,0 +1,31 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "X S",
+  " N ",
+  "WPW"
+ ],
+ "key": {
+  "X": {
+   "item": "minecraft:gold_nugget"
+  },
+  "S": {
+   "item": "minecraft:string"
+  },
+  "N": {
+   "item": "minecraft:stick"
+  },
+  "W": {
+   "item": "minecraft:mangrove_planks"
+  },
+  "P": {
+   "item": "minecraft:redstone"
+  }
+ },
+ "result": {
+  "id": "riffcraft:guitar_lespole_std_cherry_burst",
+  "count": 1
+ },
+ "group": "riffcraft_guitar"
+}

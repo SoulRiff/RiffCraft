@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "riffcraft:block/wireless_receiver"
+  },
+  "facing=east": {
+   "model": "riffcraft:block/wireless_receiver",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "riffcraft:block/wireless_receiver",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "riffcraft:block/wireless_receiver",
+   "y": 270
+  }
+ }
+}

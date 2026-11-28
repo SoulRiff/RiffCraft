@@ -1,0 +1,25 @@
+# RiffCraft — 致谢与素材来源 / Credits
+
+模组里所有品牌、型号都是致敬名，不使用原厂商标或 logo 图形。部分轮廓按公开授权的图片测量，来源如下。
+All brand and model names are tribute names; no manufacturer trademarks or logo artwork are used. Some outlines were measured from openly licensed images:
+
+## 琴头轮廓 / Headstock outlines
+从下列图片测得的轮廓数据（`tools/models/outlines.py` 中的 `_HEADSTOCKS`）按原许可证 **CC BY-SA** 发布。
+Outline data derived from these files is shared under the same licence (CC BY-SA).
+
+| 用途 Used for | 文件 File | 作者 Author | 许可证 Licence |
+|---|---|---|---|
+| Gibsen 开书琴头 | [Gibson-headstock-LP.svg](https://commons.wikimedia.org/wiki/File:Gibson-headstock-LP.svg) | GreyCat (Wikimedia Commons) | CC BY-SA 3.0 / GFDL |
+| Ibanex 尖头 | [Ibanez headstock pointed.svg](https://commons.wikimedia.org/wiki/File:Ibanez_headstock_pointed.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+| Jaxon 尖头 | [Jackson headstock pointed.svg](https://commons.wikimedia.org/wiki/File:Jackson_headstock_pointed.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+| PRZ 琴头 | [PRS headstock.svg](https://commons.wikimedia.org/wiki/File:PRS_headstock.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+| ESB 琴头 | [ESP headstock EC.svg](https://commons.wikimedia.org/wiki/File:ESP_headstock_EC.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+| Rickenbaker 琴头 | [Rickenbacker headstock.svg](https://commons.wikimedia.org/wiki/File:Rickenbacker_headstock.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+| Marlowe（D-28 式）琴头 | [Matrin D-28 Headstock.jpg](https://commons.wikimedia.org/wiki/File:Matrin_D-28_Headstock.jpg) | Niranjan Arminius | CC BY-SA 4.0 |
+| S/T 型琴头核对 | [Fender headstock normal.svg](https://commons.wikimedia.org/wiki/File:Fender_headstock_normal.svg), [Fender headstock telecaster.svg](https://commons.wikimedia.org/wiki/File:Fender_headstock_telecaster.svg) | GreyCat | CC BY-SA 3.0 / GFDL |
+
+参考过但未用于轮廓（拍摄角度太斜）：[Yamaha Pacifica 012 electric guitar headstock.jpg](https://commons.wikimedia.org/wiki/File:Yamaha_Pacifica_012_electric_guitar_headstock.jpg)，Elmschrat，CC BY 4.0。
+
+## 其他轮廓 / Other outlines
+琴身与部分琴头的照片测量来源写在 `tools/models/outlines.py` 各条目的注释里（维基共享资源上的照片与矢量图，作者与文件名见注释）。
+Sources for body and other headstock measurements are noted inline in `tools/models/outlines.py`.

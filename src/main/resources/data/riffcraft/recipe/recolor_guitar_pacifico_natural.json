@@ -1,0 +1,25 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "misc",
+ "ingredients": [
+  [
+   {
+    "item": "riffcraft:guitar_pacifico_sonic_blue"
+   },
+   {
+    "item": "riffcraft:guitar_pacifico_black"
+   },
+   {
+    "item": "riffcraft:guitar_pacifico_natural"
+   }
+  ],
+  {
+   "item": "minecraft:pink_dye"
+  }
+ ],
+ "result": {
+  "id": "riffcraft:guitar_pacifico_natural",
+  "count": 1
+ },
+ "group": "riffcraft_recolor_pacifico"
+}
