@@ -7,7 +7,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-LANG = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft", "lang"))
+LANG = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft", "lang"))
 TRADEMARKS = r"\b(fender|gibson|ibanez|gretsch|rickenbacker|marshall|mesa|boogie|vox|orange amps?|tortex|dunlop|filter'?tron|tune-o-matic|tom-style|boss|mxr|electro-harmonix|big muff|tube screamer)\b"
 
 

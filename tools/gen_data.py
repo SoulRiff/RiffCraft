@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-生存模式数据：方块掉落表 + 合成配方（全部由这里生成，写到 src/main/resources/data/riffcraft/）。
+生存模式数据：方块掉落表 + 合成配方（全部由这里生成，写到 common/src/main/resources/data/riffcraft/）。
 用法：python3 tools/gen_data.py
 
 规则：
@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import gen_catalog as C  # noqa: E402
 
 MOD = os.environ.get("RIFF_MOD_ID", "riffcraft")
-DATA = os.path.normpath(os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(HERE, "..", "src", "main", "resources")), "data", MOD))
+DATA = os.path.normpath(os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(HERE, "..", "common", "src", "main", "resources")), "data", MOD))
 LOOT_DIR = os.path.join(DATA, "loot_table", "blocks")
 RECIPE_DIR = os.path.join(DATA, "recipe")
 

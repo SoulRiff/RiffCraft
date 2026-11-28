@@ -18,10 +18,10 @@ from . import pixfont as PF
 TPU = 2                      # 格子层：每单位像素
 N = 32                       # 格子层贴图边长（16 单位）
 PX = TPU * DETAIL.F          # 细节层：每单位像素（8）
-# 附属模组可用环境变量把生成结果写进自己的命名空间：RIFF_MOD_ID（命名空间）、RIFF_RESOURCES（src/main/resources 目录）
+# 附属模组可用环境变量把生成结果写进自己的命名空间：RIFF_MOD_ID（命名空间）、RIFF_RESOURCES（common/src/main/resources 目录）
 MOD = os.environ.get("RIFF_MOD_ID", "riffcraft")
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSETS = os.path.normpath(os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(HERE, "..", "src", "main", "resources")), "assets", MOD))
+ASSETS = os.path.normpath(os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(HERE, "..", "common", "src", "main", "resources")), "assets", MOD))
 TEX_DIR = os.path.join(ASSETS, "textures", "item", "gear", "gen")
 
 

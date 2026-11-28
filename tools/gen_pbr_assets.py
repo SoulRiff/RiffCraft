@@ -12,7 +12,7 @@ sys.path.insert(0, HERE)
 from PIL import Image  # noqa: E402
 from models import pbr as PBR  # noqa: E402
 
-TEX = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft", "textures"))
+TEX = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft", "textures"))
 
 # 路径里含这些词 → 材质（先匹配先用）
 RULES = (

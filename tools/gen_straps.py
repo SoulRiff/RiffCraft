@@ -13,7 +13,7 @@ sys.path.insert(0, HERE)
 from PIL import Image  # noqa: E402
 from models import pbr as PBR  # noqa: E402
 
-ASSETS = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft"))
+ASSETS = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 # 原版 16 色（与 DyeColor 顺序、名称一致），颜色取羊毛主色
 COLORS = [
     ("white", "白色", "White", (233, 236, 236)), ("orange", "橙色", "Orange", (240, 118, 19)),

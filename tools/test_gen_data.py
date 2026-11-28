@@ -8,7 +8,7 @@ sys.path.insert(0, HERE)
 import gen_data as D  # noqa: E402
 import gen_catalog as C  # noqa: E402
 
-ASSETS = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft"))
+ASSETS = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 LEGACY = {"guitar_st", "guitar_md28", "guitar_gj200", "guitar_t814ce", "pick", "pedal"}   # 旧存档专用 / 无物品形态
 
 

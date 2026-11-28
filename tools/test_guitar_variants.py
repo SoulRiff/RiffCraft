@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gen_catalog  # noqa: E402
 
-A = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft"))
+A = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 
 
 def load(name):

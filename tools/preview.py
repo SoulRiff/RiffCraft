@@ -11,7 +11,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw
 
-ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "main", "resources", "assets")
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common", "src", "main", "resources", "assets")
 SS = 2  # 超采样倍数
 
 

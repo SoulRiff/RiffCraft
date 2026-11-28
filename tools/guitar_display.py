@@ -14,7 +14,7 @@ HIDDEN_THIRD_PERSON = {"thirdperson_righthand": HIDDEN, "thirdperson_lefthand": 
 NEUTRAL = {"rotation": [0, 0, 0], "translation": [0, 0, 0], "scale": [0.4, 0.4, 0.4]}
 FIRST_PERSON = {"firstperson_righthand": NEUTRAL, "firstperson_lefthand": NEUTRAL}
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "main", "resources", "assets", "riffcraft", "models", "item")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common", "src", "main", "resources", "assets", "riffcraft", "models", "item")
 
 
 def patch_all():

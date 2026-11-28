@@ -2,7 +2,7 @@
 """
 RiffCraft 吉他目录生成器。唯一数据源：tools/catalog/guitars.json。
 生成：
-  - src/main/java/dev/riffcraft/catalog/GeneratedCatalog.java（纯数据，Java 按它注册物品）
+  - common/src/main/java/dev/riffcraft/catalog/GeneratedCatalog.java（纯数据，Java 按它注册物品）
   - 语言文件里的目录条目（物品名 "品牌 型号 · 配色"、一句话特点、Shift 详细参数）
   - 每个物品的占位模型（继承现有模板模型；第 4b 期换成新模型）
 用法：python3 tools/gen_catalog.py
@@ -15,8 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 CATALOG_PATH = os.environ.get("RIFF_CATALOG", os.path.join(HERE, "catalog", "guitars.json"))   # 附属模组：自己的目录文件
 NS = os.environ.get("RIFF_MOD_ID", "riffcraft")
-ASSETS = os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(ROOT, "src", "main", "resources")), "assets", os.environ.get("RIFF_MOD_ID", "riffcraft"))
-JAVA_OUT = os.environ.get("RIFF_JAVA_OUT", os.path.join(ROOT, "src", "main", "java", "dev", "riffcraft", "catalog", "GeneratedCatalog.java"))   # 设为空串则不写 Java
+ASSETS = os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(ROOT, "common", "src", "main", "resources")), "assets", os.environ.get("RIFF_MOD_ID", "riffcraft"))
+JAVA_OUT = os.environ.get("RIFF_JAVA_OUT", os.path.join(ROOT, "common", "src", "main", "java", "dev", "riffcraft", "catalog", "GeneratedCatalog.java"))   # 设为空串则不写 Java
 LANGS = ("zh_cn", "en_us")
 SPEC_FIELDS = ("body", "top", "neck", "fretboard", "pickups", "bridge", "controls", "hardware")
 # 4b 之前借用的模板模型

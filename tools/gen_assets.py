@@ -13,7 +13,7 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-ROOT = os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "main", "resources")), "assets", os.environ.get("RIFF_MOD_ID", "riffcraft"))
+ROOT = os.path.join(os.environ.get("RIFF_RESOURCES", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common", "src", "main", "resources")), "assets", os.environ.get("RIFF_MOD_ID", "riffcraft"))
 TEX = os.path.join(ROOT, "textures")
 MOD = os.environ.get("RIFF_MOD_ID", "riffcraft")
 

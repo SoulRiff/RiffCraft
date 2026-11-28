@@ -76,7 +76,7 @@ class PbrModuleTest(unittest.TestCase):
 
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSETS = os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft", "textures")
+ASSETS = os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft", "textures")
 GEN = os.path.join(ASSETS, "item", "guitar", "gen")
 
 

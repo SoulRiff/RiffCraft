@@ -10,7 +10,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-A = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft"))
+A = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 TEX = {"metal": "minecraft:block/black_concrete", "pad": "minecraft:block/black_wool",
        "wood": "minecraft:block/dark_oak_planks", "glass": "riffcraft:block/display_glass"}
 FACINGS = {"north": 0, "east": 90, "south": 180, "west": 270}

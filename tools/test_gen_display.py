@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gen_display  # noqa: E402
 
-A = os.path.normpath(os.path.join(HERE, "..", "src", "main", "resources", "assets", "riffcraft"))
+A = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 MODELS = ["guitar_stand_lower", "guitar_stand_upper", "guitar_wall_hanger", "guitar_display_case_lower", "guitar_display_case_upper"]
 STATES = ["guitar_stand", "guitar_wall_hanger", "guitar_display_case"]
 

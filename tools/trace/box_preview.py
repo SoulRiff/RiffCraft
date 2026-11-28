@@ -8,7 +8,7 @@ import sys
 
 from PIL import Image, ImageDraw
 
-ASSETS = os.path.join(os.path.dirname(__file__), "..", "..", "src", "main", "resources", "assets")
+ASSETS = os.path.join(os.path.dirname(__file__), "..", "..", "common", "src", "main", "resources", "assets")
 
 
 def tex_color(ref):
