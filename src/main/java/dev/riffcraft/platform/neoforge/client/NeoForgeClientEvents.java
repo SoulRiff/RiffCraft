@@ -55,8 +55,8 @@ public final class NeoForgeClientEvents {
 
         @SubscribeEvent
         public static void clientExtensions(RegisterClientExtensionsEvent e) {
-            e.registerItem(dev.riffcraft.client.render.GuitarArmPoses.GUITAR, ClientHooks.guitars());
-            e.registerItem(dev.riffcraft.client.render.GuitarArmPoses.PICK, ClientHooks.picks());
+            e.registerItem(NeoForgeArmPoses.GUITAR, ClientHooks.guitars());
+            e.registerItem(NeoForgeArmPoses.PICK, ClientHooks.picks());
         }
 
         @SubscribeEvent
