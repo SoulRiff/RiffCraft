@@ -37,6 +37,12 @@ neoForge {
             sourceSet(sourceSets.main)
         }
     }
+
+    // 让单元测试能引用 Minecraft 类（如 ResourceLocation），不启动游戏
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

@@ -3,8 +3,9 @@ package dev.riffcraft.item;
 import dev.riffcraft.ModRegistry;
 import dev.riffcraft.catalog.GeneratedCatalog;
 import dev.riffcraft.catalog.GuitarEntry;
+import dev.riffcraft.platform.Platform;
+import dev.riffcraft.platform.Reg;
 import net.minecraft.world.item.Item;
-import net.neoforged.neoforge.registries.DeferredItem;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,15 +17,15 @@ import java.util.Map;
 public final class CatalogItems {
     private CatalogItems() {}
 
-    public static final Map<String, DeferredItem<GuitarItem>> GUITARS = new LinkedHashMap<>();
+    public static final Map<String, Reg<GuitarItem>> GUITARS = new LinkedHashMap<>();
 
     static {
         for (GuitarEntry e : GeneratedCatalog.GUITARS) {
-            GUITARS.put(e.itemId(), ModRegistry.ITEMS.register(e.itemId(), () -> new GuitarItem(new Item.Properties().stacksTo(1), e)));
+            GUITARS.put(e.itemId(), Platform.get().registry().item(e.itemId(), () -> new GuitarItem(new Item.Properties().stacksTo(1), e)));
         }
     }
 
-    /** 触发静态注册（在 ModRegistry.register 之前调用）。 */
+    /** 触发静态注册（在各加载器触发注册之前调用）。 */
     public static void init() {}
 
     /** 所有吉他物品，包括旧版物品（用于客户端扩展注册等）。 */
