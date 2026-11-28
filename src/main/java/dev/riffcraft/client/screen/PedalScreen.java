@@ -11,7 +11,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.network.PacketDistributor;
+import dev.riffcraft.platform.Platform;
 
 /** 手持效果器右键打开：调旋钮、切开关。 */
 public class PedalScreen extends Screen {
@@ -47,7 +47,7 @@ public class PedalScreen extends Screen {
         if (mc.player == null) return ItemStack.EMPTY;
         if (pos != null && boardSlot >= 0) {
             return mc.level != null && mc.level.getBlockEntity(pos) instanceof dev.riffcraft.block.PedalboardBlockEntity be
-                    && boardSlot < be.inventory().getSlots() ? be.inventory().getStackInSlot(boardSlot) : ItemStack.EMPTY;
+                    && boardSlot < be.inventory().getContainerSize() ? be.inventory().getItem(boardSlot) : ItemStack.EMPTY;
         }
         if (pos != null) {
             return mc.level != null && mc.level.getBlockEntity(pos) instanceof dev.riffcraft.block.PedalBlockEntity be ? be.pedal() : ItemStack.EMPTY;
@@ -56,9 +56,9 @@ public class PedalScreen extends Screen {
     }
 
     private void send(int idx, float v) {
-        if (pos != null && boardSlot >= 0) PacketDistributor.sendToServer(new ModNetwork.BoardPedalParam(pos, boardSlot, idx, v));
-        else if (pos != null) PacketDistributor.sendToServer(new ModNetwork.PedalBlockParam(pos, idx, v));
-        else PacketDistributor.sendToServer(new ModNetwork.PedalParam(hand == InteractionHand.MAIN_HAND, idx, v));
+        if (pos != null && boardSlot >= 0) Platform.get().network().sendToServer(new ModNetwork.BoardPedalParam(pos, boardSlot, idx, v));
+        else if (pos != null) Platform.get().network().sendToServer(new ModNetwork.PedalBlockParam(pos, idx, v));
+        else Platform.get().network().sendToServer(new ModNetwork.PedalParam(hand == InteractionHand.MAIN_HAND, idx, v));
     }
 
     private dev.riffcraft.ui.PanelLayout layout;
@@ -138,7 +138,7 @@ public class PedalScreen extends Screen {
                 var t = new dev.riffcraft.client.play.FootswitchTarget(mc.player.level().dimension().location().toString(),
                         pos.getX(), pos.getY(), pos.getZ(), 0);
                 dev.riffcraft.ClientConfig.FOOTSWITCH_TARGET.set(t.format());
-                dev.riffcraft.ClientConfig.SPEC.save();
+                dev.riffcraft.ClientConfig.save();
                 rebuildWidgets();
             }).bounds(width / 2 - 50, y, 100, 20).build());
         }

@@ -7,6 +7,8 @@ import java.util.ServiceLoader;
 public interface Platform {
     RegistryHelper registry();
 
+    Network network();
+
     boolean isClient();
 
     Path configDir();

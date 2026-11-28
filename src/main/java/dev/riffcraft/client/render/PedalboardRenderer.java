@@ -39,8 +39,8 @@ public class PedalboardRenderer implements BlockEntityRenderer<PedalboardBlockEn
         pose.translate(-0.5, 0, -0.5);
 
         int prev = -1;
-        for (int i = 0; i < slots.length && i < be.inventory().getSlots(); i++) {
-            ItemStack stack = be.inventory().getStackInSlot(i);
+        for (int i = 0; i < slots.length && i < be.inventory().getContainerSize(); i++) {
+            ItemStack stack = be.inventory().getItem(i);
             if (stack.isEmpty()) continue;
             double mx = size.width() - slots[i][0], mz = slots[i][1];   // 观众坐标 → 朝北模型坐标
             pose.pushPose();

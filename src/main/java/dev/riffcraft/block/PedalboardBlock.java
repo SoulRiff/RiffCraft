@@ -137,12 +137,12 @@ public class PedalboardBlock extends HorizontalDirectionalBlock implements Entit
         if (!(level.getBlockEntity(master) instanceof PedalboardBlockEntity be)) return ItemInteractionResult.FAIL;
         if (!level.isClientSide) {
             int target = slotAt(state, pos, hit);
-            if (target < 0 || !be.inventory().getStackInSlot(target).isEmpty()) target = be.firstEmptySlot();
+            if (target < 0 || !be.inventory().getItem(target).isEmpty()) target = be.firstEmptySlot();
             if (target < 0) {
                 player.displayClientMessage(Component.translatable("message.riffcraft.board_full"), true);
                 return ItemInteractionResult.CONSUME;
             }
-            be.inventory().setStackInSlot(target, stack.copyWithCount(1));
+            be.inventory().setItem(target, stack.copyWithCount(1));
             if (!player.getAbilities().instabuild) stack.shrink(1);
             level.playSound(null, pos, SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.BLOCKS, 0.8f, 1.2f);
         }
@@ -154,7 +154,7 @@ public class PedalboardBlock extends HorizontalDirectionalBlock implements Entit
         BlockPos master = masterPos(state, pos);
         if (!(level.getBlockEntity(master) instanceof PedalboardBlockEntity be)) return InteractionResult.PASS;
         int slot = slotAt(state, pos, hit);
-        boolean onPedal = slot >= 0 && !be.inventory().getStackInSlot(slot).isEmpty();
+        boolean onPedal = slot >= 0 && !be.inventory().getItem(slot).isEmpty();
         switch (BoardRules.click(player.isSecondaryUseActive(), onPedal)) {
             case TOGGLE -> {
                 if (!level.isClientSide) be.toggleSlot(slot);   // 踩开关
@@ -171,7 +171,7 @@ public class PedalboardBlock extends HorizontalDirectionalBlock implements Entit
                     (id, inv, p) -> new PedalboardMenu(id, inv, master),
                     Component.translatable(getDescriptionId())), buf -> {
                         buf.writeBlockPos(master);
-                        buf.writeVarInt(level.getBlockEntity(master) instanceof PedalboardBlockEntity pb ? pb.inventory().getSlots() : size.slotCount());
+                        buf.writeVarInt(level.getBlockEntity(master) instanceof PedalboardBlockEntity pb ? pb.inventory().getContainerSize() : size.slotCount());
                     });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
@@ -188,8 +188,8 @@ public class PedalboardBlock extends HorizontalDirectionalBlock implements Entit
         if (!state.is(newState.getBlock())) {
             // 主块：掉落板子本身和上面所有效果器
             if (level.getBlockEntity(pos) instanceof PedalboardBlockEntity be) {
-                for (int i = 0; i < be.inventory().getSlots(); i++) {
-                    Containers.dropItemStack(level, pos.getX() + 0.5, pos.getY() + 0.3, pos.getZ() + 0.5, be.inventory().getStackInSlot(i));
+                for (int i = 0; i < be.inventory().getContainerSize(); i++) {
+                    Containers.dropItemStack(level, pos.getX() + 0.5, pos.getY() + 0.3, pos.getZ() + 0.5, be.inventory().getItem(i));
                 }
                 if (!be.creativeBreak) {        // 创造模式拆掉不掉板子本身（与原版方块一致），上面的效果器照常掉
                     Containers.dropItemStack(level, pos.getX() + 0.5, pos.getY() + 0.3, pos.getZ() + 0.5, new ItemStack(asItem()));

@@ -170,13 +170,13 @@ public final class ClientEvents {
             // 效果器板被拆了，或那个槽位已经没有效果器
             var targetBe = player.level().getBlockEntity(pos);
             boolean ok = targetBe instanceof dev.riffcraft.block.PedalBlockEntity
-                    || (targetBe instanceof dev.riffcraft.block.PedalboardBlockEntity be && t.slot() < be.inventory().getSlots()
-                        && be.inventory().getStackInSlot(t.slot()).getItem() instanceof dev.riffcraft.item.PedalItem);
+                    || (targetBe instanceof dev.riffcraft.block.PedalboardBlockEntity be && t.slot() < be.inventory().getContainerSize()
+                        && be.inventory().getItem(t.slot()).getItem() instanceof dev.riffcraft.item.PedalItem);
             if (!ok) {
                 player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.footswitch_missing"), true);
                 return;
             }
-            net.neoforged.neoforge.network.PacketDistributor.sendToServer(new dev.riffcraft.net.ModNetwork.Stomp(pos, t.slot()));
+            dev.riffcraft.platform.Platform.get().network().sendToServer(new dev.riffcraft.net.ModNetwork.Stomp(pos, t.slot()));
         }
 
         private static final dev.riffcraft.net.PlayStateThrottle THROTTLE = new dev.riffcraft.net.PlayStateThrottle();
@@ -189,7 +189,7 @@ public final class ClientEvents {
             boolean playing = ClientAudio.isPlaying();
             int level = Math.round(ClientAudio.localLevel() * 15f);
             if (THROTTLE.shouldSend(playing, level, ticks++)) {
-                net.neoforged.neoforge.network.PacketDistributor.sendToServer(new dev.riffcraft.net.ModNetwork.PlayState(playing, (byte) level));
+                dev.riffcraft.platform.Platform.get().network().sendToServer(new dev.riffcraft.net.ModNetwork.PlayState(playing, (byte) level));
             }
         }
 

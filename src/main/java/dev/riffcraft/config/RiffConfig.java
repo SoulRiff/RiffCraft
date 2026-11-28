@@ -1,0 +1,187 @@
+package dev.riffcraft.config;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import dev.riffcraft.RiffCraft;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+
+/**
+ * 一个小的 JSON 设置文件（{section: {key: value}}），不依赖任何加载器。
+ * 第一次读写时才加载；{@link Value#set} 立即存盘；json 不存在而旧版 .toml 存在时，从 toml 迁移一次（toml 原样保留）。
+ */
+public final class RiffConfig {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    private final String baseName;
+    private final List<Value<?>> values = new ArrayList<>();
+    private Supplier<Path> dir;
+    private volatile boolean loaded;
+
+    /** baseName：不带扩展名的文件名（得到 baseName.json，迁移来源 baseName.toml）。 */
+    public RiffConfig(String baseName, Supplier<Path> dir) {
+        this.baseName = baseName;
+        this.dir = dir;
+    }
+
+    public Value<String> string(String section, String key, String def, Predicate<String> valid) {
+        return add(new Value<>(this, section, key, def,
+                e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isString() ? e.getAsString() : null,
+                v -> valid.test(v) ? v : null));
+    }
+
+    public Value<Integer> intRange(String section, String key, int def, int min, int max) {
+        return add(new Value<>(this, section, key, def, e -> {
+            Double d = number(e);
+            return d == null || d != Math.rint(d) ? null : (Integer) (int) Math.max(min, Math.min(max, d));
+        }, v -> Math.max(min, Math.min(max, v))));
+    }
+
+    public Value<Double> doubleRange(String section, String key, double def, double min, double max) {
+        return add(new Value<>(this, section, key, def, e -> {
+            Double d = number(e);
+            return d == null ? null : Math.max(min, Math.min(max, d));
+        }, v -> Double.isNaN(v) ? null : Math.max(min, Math.min(max, v))));
+    }
+
+    private <T> Value<T> add(Value<T> v) {
+        values.add(v);
+        return v;
+    }
+
+    private static Double number(JsonElement e) {
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) return null;
+        double d = e.getAsDouble();
+        return Double.isFinite(d) ? d : null;
+    }
+
+    /** 立即写盘。 */
+    public synchronized void save() {
+        ensureLoaded();
+        write();
+    }
+
+    /** 换个目录并重新读取（测试用；也可用于运行中切换配置目录）。 */
+    public synchronized void reload(Supplier<Path> newDir) {
+        dir = newDir;
+        for (Value<?> v : values) v.reset();
+        loaded = false;
+        ensureLoaded();
+    }
+
+    private void ensureLoaded() {
+        if (loaded) return;
+        synchronized (this) {
+            if (loaded) return;
+            loaded = true;
+            load();
+        }
+    }
+
+    private void load() {
+        Path json = dir.get().resolve(baseName + ".json");
+        Path toml = dir.get().resolve(baseName + ".toml");
+        try {
+            if (Files.isRegularFile(json)) {
+                apply(JsonParser.parseString(Files.readString(json)).getAsJsonObject());
+            } else {
+                if (Files.isRegularFile(toml)) {
+                    apply(TomlLite.parse(Files.readString(toml)));
+                    RiffCraft.LOG.info("Migrated {} to {}", toml.getFileName(), json.getFileName());
+                }
+                write();
+            }
+        } catch (IOException | RuntimeException e) {
+            RiffCraft.LOG.warn("Could not read {}, using defaults: {}", json, e.toString());
+        }
+    }
+
+    private void apply(JsonObject root) {
+        for (Value<?> v : values) {
+            JsonElement section = root.get(v.section);
+            if (section != null && section.isJsonObject() && section.getAsJsonObject().has(v.key)) {
+                v.accept(section.getAsJsonObject().get(v.key));
+            }
+        }
+    }
+
+    private void write() {
+        JsonObject root = new JsonObject();
+        for (Value<?> v : values) {
+            JsonObject section = root.has(v.section) ? root.getAsJsonObject(v.section) : new JsonObject();
+            root.add(v.section, section);
+            section.add(v.key, v.toJson());
+        }
+        try {
+            Path file = dir.get().resolve(baseName + ".json");
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, GSON.toJson(root));
+        } catch (IOException e) {
+            RiffCraft.LOG.warn("Could not save {}.json: {}", baseName, e.toString());
+        }
+    }
+
+    /** 一个带默认值与校验（越界夹到范围内、非法值拒绝）的设置项。 */
+    public static final class Value<T> {
+        private final RiffConfig owner;
+        private final String section;
+        private final String key;
+        private final T def;
+        private final Function<JsonElement, T> reader;
+        private final UnaryOperator<T> fix;
+        private volatile T value;
+
+        private Value(RiffConfig owner, String section, String key, T def, Function<JsonElement, T> reader, UnaryOperator<T> fix) {
+            this.owner = owner;
+            this.section = section;
+            this.key = key;
+            this.def = def;
+            this.reader = reader;
+            this.fix = fix;
+            this.value = def;
+        }
+
+        public T get() {
+            owner.ensureLoaded();
+            return value;
+        }
+
+        /** 非法值被忽略；合法值（越界的先夹住）有变化就存盘。 */
+        public void set(T v) {
+            T fixed = v == null ? null : fix.apply(v);
+            if (fixed == null) return;
+            synchronized (owner) {
+                owner.ensureLoaded();
+                if (fixed.equals(value)) return;
+                value = fixed;
+                owner.write();
+            }
+        }
+
+        private void reset() { value = def; }
+
+        private void accept(JsonElement e) {
+            T read = reader.apply(e);
+            T fixed = read == null ? null : fix.apply(read);
+            if (fixed != null) value = fixed;
+        }
+
+        private JsonElement toJson() {
+            T v = value;
+            if (v instanceof Number n) return new JsonPrimitive(n);
+            return new JsonPrimitive(String.valueOf(v));
+        }
+    }
+}

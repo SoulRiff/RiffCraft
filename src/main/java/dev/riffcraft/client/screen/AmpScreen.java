@@ -7,7 +7,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.neoforged.neoforge.network.PacketDistributor;
+import dev.riffcraft.platform.Platform;
 
 /** 箱头面板：六个旋钮。 */
 public class AmpScreen extends Screen {
@@ -35,7 +35,7 @@ public class AmpScreen extends Screen {
     private void send(int idx, float v) {
         AmpHeadBlockEntity a = amp();
         if (a != null) a.setParam(idx, v);   // 本地立即生效，服务器同步给其他人
-        PacketDistributor.sendToServer(new ModNetwork.AmpParam(pos, idx, v));
+        Platform.get().network().sendToServer(new ModNetwork.AmpParam(pos, idx, v));
     }
 
     @Override

@@ -245,7 +245,7 @@ public class AudioSettingsScreen extends Screen {
     @Override
     public void onClose() {
         if (testing && !ClientAudio.isPlaying()) ClientAudio.ENGINE.stop();
-        ClientConfig.SPEC.save();
+        ClientConfig.save();
         ClientAudio.prewarm();   // 设备可能改了：现在（关菜单时）就在后台换好，别等到右键演奏时再开
         minecraft.setScreen(parent);
     }

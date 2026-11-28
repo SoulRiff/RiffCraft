@@ -5,30 +5,29 @@ import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.item.PedalItem;
 import dev.riffcraft.item.PedalSettings;
+import dev.riffcraft.platform.Network;
+import dev.riffcraft.platform.Platform;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 public final class ModNetwork {
     private ModNetwork() {}
 
-    public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar r = event.registrar("1");
-        r.playToServer(AmpParam.TYPE, AmpParam.CODEC, ModNetwork::handleAmp);
-        r.playToServer(PedalParam.TYPE, PedalParam.CODEC, ModNetwork::handlePedal);
-        r.playToServer(PlayState.TYPE, PlayState.CODEC, ModNetwork::handlePlayState);
-        r.playToServer(Stomp.TYPE, Stomp.CODEC, ModNetwork::handleStomp);
-        r.playToServer(PedalBlockParam.TYPE, PedalBlockParam.CODEC, ModNetwork::handlePedalBlock);
-        r.playToServer(BoardPedalParam.TYPE, BoardPedalParam.CODEC, ModNetwork::handleBoardPedal);
-        r.playToClient(PlayStateUpdate.TYPE, PlayStateUpdate.CODEC, ModNetwork::handlePlayStateUpdate);
+    public static void register(Network n) {
+        n.toServer(AmpParam.TYPE, AmpParam.CODEC, ModNetwork::handleAmp);
+        n.toServer(PedalParam.TYPE, PedalParam.CODEC, ModNetwork::handlePedal);
+        n.toServer(PlayState.TYPE, PlayState.CODEC, ModNetwork::handlePlayState);
+        n.toServer(Stomp.TYPE, Stomp.CODEC, ModNetwork::handleStomp);
+        n.toServer(PedalBlockParam.TYPE, PedalBlockParam.CODEC, ModNetwork::handlePedalBlock);
+        n.toServer(BoardPedalParam.TYPE, BoardPedalParam.CODEC, ModNetwork::handleBoardPedal);
+        n.toClient(PlayStateUpdate.TYPE, PlayStateUpdate.CODEC, ModNetwork::handlePlayStateUpdate);
     }
 
     /** 客户端 → 服务端：我是否在演奏、当前电平（0～15）。 */
@@ -69,13 +68,10 @@ public final class ModNetwork {
         public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    private static void handlePedalBlock(PedalBlockParam msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            if (p.distanceToSqr(msg.pos().getCenter()) > 64) return;
-            if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalBlockEntity be)) return;
-            if (msg.index() < 0) be.toggle(); else be.setKnob(msg.index(), msg.value());
-        });
+    private static void handlePedalBlock(PedalBlockParam msg, ServerPlayer p) {
+        if (p.distanceToSqr(msg.pos().getCenter()) > 64) return;
+        if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalBlockEntity be)) return;
+        if (msg.index() < 0) be.toggle(); else be.setKnob(msg.index(), msg.value());
     }
 
     /** 客户端 → 服务端：调效果器板某个槽位效果器的旋钮（index < 0 = 切开关）。 */
@@ -92,13 +88,10 @@ public final class ModNetwork {
         public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    private static void handleBoardPedal(BoardPedalParam msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            if (p.distanceToSqr(msg.pos().getCenter()) > 64) return;
-            if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalboardBlockEntity be)) return;
-            be.setSlotKnob(msg.slot(), msg.index(), msg.value());
-        });
+    private static void handleBoardPedal(BoardPedalParam msg, ServerPlayer p) {
+        if (p.distanceToSqr(msg.pos().getCenter()) > 64) return;
+        if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalboardBlockEntity be)) return;
+        be.setSlotKnob(msg.slot(), msg.index(), msg.value());
     }
 
     /** 踩钉：切换效果器板某个槽位（或地上效果器）的开关。 */
@@ -113,39 +106,32 @@ public final class ModNetwork {
         public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    private static void handleStomp(Stomp msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            // 只在玩家所在维度查找，所以维度一定相同
-            if (!p.level().isLoaded(msg.pos())) return;
-            boolean guitar = p.getOffhandItem().getItem() instanceof dev.riffcraft.item.GuitarItem;
-            if (p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalBlockEntity pedal) {
-                if (StompRules.valid(p.distanceToSqr(msg.pos().getCenter()), 0, 1, true, p.isSpectator(), guitar)) pedal.toggle();
-                return;
-            }
-            if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalboardBlockEntity be)) return;
-            if (!StompRules.valid(p.distanceToSqr(msg.pos().getCenter()), msg.slot(), be.inventory().getSlots(), true, p.isSpectator(), guitar)) return;
-            be.toggleSlot(msg.slot());
-        });
+    private static void handleStomp(Stomp msg, ServerPlayer p) {
+        // 只在玩家所在维度查找，所以维度一定相同
+        if (!p.level().isLoaded(msg.pos())) return;
+        boolean guitar = p.getOffhandItem().getItem() instanceof dev.riffcraft.item.GuitarItem;
+        if (p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalBlockEntity pedal) {
+            if (StompRules.valid(p.distanceToSqr(msg.pos().getCenter()), 0, 1, true, p.isSpectator(), guitar)) pedal.toggle();
+            return;
+        }
+        if (!(p.level().getBlockEntity(msg.pos()) instanceof dev.riffcraft.block.PedalboardBlockEntity be)) return;
+        if (!StompRules.valid(p.distanceToSqr(msg.pos().getCenter()), msg.slot(), be.inventory().getContainerSize(), true, p.isSpectator(), guitar)) return;
+        be.toggleSlot(msg.slot());
     }
 
     /** 每个玩家一个限速器（玩家下线后随 WeakHashMap 回收）。 */
     private static final java.util.Map<Player, RateLimiter> PLAY_STATE_LIMIT = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
-    private static void handlePlayState(PlayState msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            if (!PLAY_STATE_LIMIT.computeIfAbsent(p, k -> new RateLimiter(25, 1000)).allow(System.currentTimeMillis())) return;
-            byte level = (byte) Math.max(0, Math.min(15, msg.level()));
-            StringWear.update(p, msg.playing(), level);          // 服务器按演奏状态磨损琴弦
-            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
-            net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntity(p,
-                    new PlayStateUpdate(p.getId(), msg.playing(), level));
-        });
+    private static void handlePlayState(PlayState msg, ServerPlayer p) {
+        if (!PLAY_STATE_LIMIT.computeIfAbsent(p, k -> new RateLimiter(25, 1000)).allow(System.currentTimeMillis())) return;
+        byte level = (byte) Math.max(0, Math.min(15, msg.level()));
+        StringWear.update(p, msg.playing(), level);          // 服务器按演奏状态磨损琴弦
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
+        Platform.get().network().sendToTracking(p, new PlayStateUpdate(p.getId(), msg.playing(), level));
     }
 
-    private static void handlePlayStateUpdate(PlayStateUpdate msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> dev.riffcraft.client.play.RemoteStates.update(msg.entityId(), msg.playing(), msg.level()));
+    private static void handlePlayStateUpdate(PlayStateUpdate msg) {
+        dev.riffcraft.client.play.RemoteStates.update(msg.entityId(), msg.playing(), msg.level());
     }
 
     /** 调节箱头旋钮。 */
@@ -174,24 +160,18 @@ public final class ModNetwork {
         public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    private static void handleAmp(AmpParam msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            if (p.distanceToSqr(msg.pos().getCenter()) > 100) return;
-            if (p.level().getBlockEntity(msg.pos()) instanceof AmpHeadBlockEntity amp) {
-                amp.setParam(msg.index(), msg.value());
-            }
-        });
+    private static void handleAmp(AmpParam msg, ServerPlayer p) {
+        if (p.distanceToSqr(msg.pos().getCenter()) > 100) return;
+        if (p.level().getBlockEntity(msg.pos()) instanceof AmpHeadBlockEntity amp) {
+            amp.setParam(msg.index(), msg.value());
+        }
     }
 
-    private static void handlePedal(PedalParam msg, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
-            Player p = ctx.player();
-            ItemStack stack = p.getItemInHand(msg.mainHand() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
-            if (!(stack.getItem() instanceof PedalItem pedal)) return;
-            PedalSettings s = PedalItem.settings(stack);
-            PedalSettings next = msg.index() < 0 ? s.withOn(!s.on()) : s.withKnob(msg.index(), msg.value(), pedal.type());
-            stack.set(ModRegistry.PEDAL_SETTINGS.get(), next);
-        });
+    private static void handlePedal(PedalParam msg, ServerPlayer p) {
+        ItemStack stack = p.getItemInHand(msg.mainHand() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+        if (!(stack.getItem() instanceof PedalItem pedal)) return;
+        PedalSettings s = PedalItem.settings(stack);
+        PedalSettings next = msg.index() < 0 ? s.withOn(!s.on()) : s.withKnob(msg.index(), msg.value(), pedal.type());
+        stack.set(ModRegistry.PEDAL_SETTINGS.get(), next);
     }
 }

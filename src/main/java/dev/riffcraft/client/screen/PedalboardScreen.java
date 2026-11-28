@@ -29,7 +29,7 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
                 String dim = mc.player.level().dimension().location().toString();
                 var t = new dev.riffcraft.client.play.FootswitchTarget(dim, menu.pos().getX(), menu.pos().getY(), menu.pos().getZ(), slot);
                 dev.riffcraft.ClientConfig.FOOTSWITCH_TARGET.set(t.format());
-                dev.riffcraft.ClientConfig.SPEC.save();
+                dev.riffcraft.ClientConfig.save();
                 rebuildWidgets();
             }).bounds(leftPos + xy[0] - 5, topPos + xy[1] + 17, 26, 8).build());
         }

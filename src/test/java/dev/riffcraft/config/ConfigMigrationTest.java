@@ -1,0 +1,114 @@
+package dev.riffcraft.config;
+
+import dev.riffcraft.ClientConfig;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ConfigMigrationTest {
+    private static final String OLD_TOML = """
+            [audio]
+            \t#Input device (mixer) name. Empty = system default.
+            \tinputDevice = "JAM BUDDY II"
+            \t#Input channel: 0 = left/input 1, 1 = right/input 2
+            \t# Default: 0
+            \t# Range: 0 ~ 1
+            \tinputChannel = 1
+            \tbufferFrames = 256
+            \tinputGain = 3.9312727451324463
+            \toutputVolume = 0.9939174056053162
+            \tgateThresholdDb = -48.0
+            \toutputDevice = "MacBook Pro扬声器"
+            \tbackend = "openal"
+            \trealPickup = "p90"
+
+            [play]
+            \tfootswitchTarget = "minecraft:overworld|-12|70|14|0"
+            """;
+
+    @Test
+    void defaultsWhenNothingExists(@TempDir Path dir) throws Exception {
+        ClientConfig.reloadFrom(dir);
+        assertEquals("", ClientConfig.INPUT_DEVICE.get());
+        assertEquals("auto", ClientConfig.BACKEND.get());
+        assertEquals(0, ClientConfig.INPUT_CHANNEL.get());
+        assertEquals(128, ClientConfig.BUFFER_FRAMES.get());
+        assertEquals(1.0, ClientConfig.INPUT_GAIN.get());
+        assertEquals(1.0, ClientConfig.OUTPUT_VOLUME.get());
+        assertEquals(-62.0, ClientConfig.GATE_THRESHOLD_DB.get());
+        assertEquals("off", ClientConfig.REAL_PICKUP.get());
+        assertEquals("", ClientConfig.FOOTSWITCH_TARGET.get());
+        assertTrue(Files.exists(dir.resolve("riffcraft-client.json")));
+    }
+
+    @Test
+    void migratesTomlWhenJsonIsMissingAndLeavesTomlAlone(@TempDir Path dir) throws Exception {
+        Path toml = dir.resolve("riffcraft-client.toml");
+        Files.writeString(toml, OLD_TOML);
+        ClientConfig.reloadFrom(dir);
+
+        assertEquals("JAM BUDDY II", ClientConfig.INPUT_DEVICE.get());
+        assertEquals("MacBook Pro扬声器", ClientConfig.OUTPUT_DEVICE.get());
+        assertEquals("openal", ClientConfig.BACKEND.get());
+        assertEquals(1, ClientConfig.INPUT_CHANNEL.get());
+        assertEquals(256, ClientConfig.BUFFER_FRAMES.get());
+        assertEquals(3.9312727451324463, ClientConfig.INPUT_GAIN.get());
+        assertEquals(0.9939174056053162, ClientConfig.OUTPUT_VOLUME.get());
+        assertEquals(-48.0, ClientConfig.GATE_THRESHOLD_DB.get());
+        assertEquals("p90", ClientConfig.REAL_PICKUP.get());
+        assertEquals("minecraft:overworld|-12|70|14|0", ClientConfig.FOOTSWITCH_TARGET.get());
+
+        assertTrue(Files.exists(dir.resolve("riffcraft-client.json")), "migration must write the json");
+        assertEquals(OLD_TOML, Files.readString(toml), "old toml is left untouched");
+
+        // 重新从 json 读：值一样（json 优先于 toml）
+        Files.writeString(toml, "[audio]\ninputDevice = \"other\"\n");
+        ClientConfig.reloadFrom(dir);
+        assertEquals("JAM BUDDY II", ClientConfig.INPUT_DEVICE.get());
+        assertEquals(-48.0, ClientConfig.GATE_THRESHOLD_DB.get());
+    }
+
+    @Test
+    void setSavesAndSurvivesReload(@TempDir Path dir) {
+        ClientConfig.reloadFrom(dir);
+        ClientConfig.INPUT_GAIN.set(2.5);
+        ClientConfig.FOOTSWITCH_TARGET.set("minecraft:the_nether|1|2|3|4");
+        ClientConfig.reloadFrom(dir);
+        assertEquals(2.5, ClientConfig.INPUT_GAIN.get());
+        assertEquals("minecraft:the_nether|1|2|3|4", ClientConfig.FOOTSWITCH_TARGET.get());
+    }
+
+    @Test
+    void outOfRangeIsClampedAndBadValuesRejected(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("riffcraft-client.json"), """
+                {"audio": {"bufferFrames": 99999, "inputGain": -3, "inputChannel": 7, "gateThresholdDb": -500,
+                           "backend": "wasapi", "realPickup": "banjo", "outputVolume": "loud"}}
+                """);
+        ClientConfig.reloadFrom(dir);
+        assertEquals(1024, ClientConfig.BUFFER_FRAMES.get());
+        assertEquals(0.0, ClientConfig.INPUT_GAIN.get());
+        assertEquals(1, ClientConfig.INPUT_CHANNEL.get());
+        assertEquals(-100.0, ClientConfig.GATE_THRESHOLD_DB.get());
+        assertEquals("auto", ClientConfig.BACKEND.get());
+        assertEquals("off", ClientConfig.REAL_PICKUP.get());
+        assertEquals(1.0, ClientConfig.OUTPUT_VOLUME.get());
+
+        ClientConfig.BUFFER_FRAMES.set(10);
+        assertEquals(64, ClientConfig.BUFFER_FRAMES.get());
+        ClientConfig.BACKEND.set("wasapi");
+        assertEquals("auto", ClientConfig.BACKEND.get());
+        ClientConfig.BACKEND.set("javasound");
+        assertEquals("javasound", ClientConfig.BACKEND.get());
+    }
+
+    @Test
+    void corruptJsonFallsBackToDefaults(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("riffcraft-client.json"), "{ not json");
+        ClientConfig.reloadFrom(dir);
+        assertEquals(128, ClientConfig.BUFFER_FRAMES.get());
+    }
+}

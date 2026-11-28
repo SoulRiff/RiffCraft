@@ -1,17 +1,16 @@
 package dev.riffcraft.menu;
 
 import dev.riffcraft.ModRegistry;
+import dev.riffcraft.block.BoardInventory;
 import dev.riffcraft.block.PedalboardBlockEntity;
 import dev.riffcraft.item.PedalItem;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.items.ItemStackHandler;
-import net.neoforged.neoforge.items.SlotItemHandler;
 
 public class PedalboardMenu extends AbstractContainerMenu {
     public static final int SLOT_Y = 34;
@@ -26,12 +25,13 @@ public class PedalboardMenu extends AbstractContainerMenu {
     public PedalboardMenu(int id, Inventory inv, BlockPos pos, int slotsHint) {
         super(ModRegistry.PEDALBOARD_MENU.get(), id);
         this.pos = pos;
-        IItemHandler handler = inv.player.level().getBlockEntity(pos) instanceof PedalboardBlockEntity be
-                ? be.inventory() : new ItemStackHandler(Math.max(1, Math.min(18, slotsHint)));
-        this.boardSlots = handler.getSlots();
+        Container board = inv.player.level().getBlockEntity(pos) instanceof PedalboardBlockEntity be
+                ? be.inventory()
+                : new BoardInventory(Math.max(1, Math.min(18, slotsHint)), () -> {});
+        this.boardSlots = board.getContainerSize();
         for (int i = 0; i < boardSlots; i++) {
             int[] xy = slotXY(boardSlots, i);
-            addSlot(new SlotItemHandler(handler, i, xy[0], xy[1]) {
+            addSlot(new Slot(board, i, xy[0], xy[1]) {
                 @Override
                 public boolean mayPlace(ItemStack stack) { return stack.getItem() instanceof PedalItem; }
             });
