@@ -16,7 +16,10 @@ import net.minecraft.world.item.context.UseOnContext;
 public final class RiffCraftFabric implements ModInitializer {
     @Override
     public void onInitialize() {
-        RiffCraft.init();
+        // 先让附属模组的 "riffcraft" 入口跑完（addAmpBlock 等），再注册——Fabric 的初始化顺序没有保证
+        dev.riffcraft.api.AddonBootstrap.run(
+                () -> net.fabricmc.loader.api.FabricLoader.getInstance().getEntrypoints("riffcraft", dev.riffcraft.api.RiffCraftAddon.class),
+                RiffCraft::init);
         ModNetwork.register(Platform.get().network());
 
         // NeoForge PlayerTickEvent.Post → 每个服务端玩家 tick 末尾（世界 tick 之后、同一服务器 tick 内）

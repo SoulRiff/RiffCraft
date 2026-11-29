@@ -35,15 +35,19 @@ API 版本：`RiffCraftApi.API_VERSION = 2`（有不兼容变化时加 1）。�
 ```java
 // v1（NeoForge 专用）
 NeoForge.EVENT_BUS.addListener(GuitarStringWearEvent.class, e -> e.setAmount(e.getAmount() / 2));
-// v2（NeoForge / Fabric 通用）
+// v2（NeoForge / Fabric 通用；RiffEvents 在包 dev.riffcraft.api.event）
 RiffEvents.STRING_WEAR.register(e -> e.setAmount(e.getAmount() / 2));
 RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 ```
 
+**附属模组的初始化时机（`addAmpBlock`）**：必须在 RiffCraft 构建箱头方块实体类型之前调用，太晚会记警告并返回 false。
+- NeoForge：在你的模组构造阶段调用。
+- Fabric：注册是立即的，模组初始化顺序没有保证，所以请实现 `dev.riffcraft.api.RiffCraftAddon`，在 `fabric.mod.json` 里声明 `"entrypoints": { "riffcraft": ["你的.类"] }`，在 `onRiffCraftInit()` 里调用 `addAmpBlock`。RiffCraft 会先跑完所有 `"riffcraft"` 入口再注册。
+
 | 想做什么 | 用什么 | 要点 |
 |---|---|---|
 | 新效果器 | `PedalDefinition` + `new PedalItem(def, props)` | 放板上/地上/手持/踩钉/存档都自动支持；面板读 `assets/<你的命名空间>/panels/<物品路径>.txt` |
-| 新音箱 | `AmpModel`（`create()` 返回 `AmpProcessor`）+ `new AmpHeadBlock(props, model)` 或 `new ComboAmpBlock(props, model)` + `RiffCraftApi.addAmpBlock(方块)` | 6 个参数；`knobOrder/knobNames` 决定面板；内置 `AmpVoicing` 也实现了它 |
+| 新音箱 | `AmpModel`（`create()` 返回 `AmpProcessor`）+ `new AmpHeadBlock(props, model)` 或 `new ComboAmpBlock(props, model)` + `RiffCraftApi.addAmpBlock(方块)`（参数是任意 `Supplier<? extends Block>`，如 `Reg`）；**Fabric 必须在 `"riffcraft"` 入口里调用，见下** | 6 个参数；`knobOrder/knobNames` 决定面板；内置 `AmpVoicing` 也实现了它 |
 | 在信号链里插处理（Loop、录音、全局 EQ…） | `ChainStage` + `RiffCraftApi.registerChainStage` | 位置：`PRE_PEDALS` / `POST_PEDALS` / `POST_AMP`；引擎启动时在音频线程创建 |
 | 拿到处理后的声音（游戏内录音、乐队传输） | `AudioTap` + `RiffCraftApi.addOutputTap/removeOutputTap` | 每块一次（单声道 + 左右增益 + 采样率），随时可加减；异常会被吞掉 |
 | 自己的方块串进信号链 | 方块实现 `dev.riffcraft.block.JackHost`（节点 `PEDAL`），方块实体实现 `PedalHost` | `chainPedals()` 按信号顺序返回效果器物品 |
@@ -199,7 +203,7 @@ public interface Effect {
 
 **实时约束（必须遵守）**：`process` 和 `setParams` 在音频线程里运行——**不分配内存、不加锁、不做 I/O**。缓冲在构造函数里预分配；滤波系数变化时才重算（`Biquad.set` 自带"没变就不算"）。
 可用工具：`Biquad`（LP/HP/PEAK/LOWSHELF/HIGHSHELF，双精度）、`Reverb`、`PitchDetector`、`Notes`。
-为 DSP 写 JUnit 测试（参考 `src/test/java/dev/riffcraft/audio/dsp/Batch*DspTest.java`：有界、mix=0 直通、参数方向正确）。
+为 DSP 写 JUnit 测试（参考 `common/src/test/java/dev/riffcraft/audio/dsp/Batch*DspTest.java`：有界、mix=0 直通、参数方向正确）。
 
 ### 3.2 注册：`PedalType`
 
@@ -216,7 +220,7 @@ MY_FLANGER("pedal_brand_fl", new String[]{"rate", "depth", "feedback"}, new floa
 1. `tools/gen_gear.py` 的 `PEDALS` 加一项：`color`、`brand`、`model`（致敬名）、`sub`（功能名）、`style`（`round` 圆形开关 / `pad` 大踩板 / `treadle` 铰链踏板）、`ink`、`cap`。生成器会写出模型、开灯/关灯两个状态、面板布局 `panels/<id>.txt`。
 2. `tools/gen_data.py` 的 `PEDAL_SIGNATURE` 给它一个唯一的标志物（配方：石头按钮 / 铁锭 + 标志物 + 铁锭 / 铁锭 + 红石 + 铁锭）。
 3. 语言：`item.riffcraft.<id>`、新旋钮名 `knob.riffcraft.<名>`（中英各一份）。
-4. 试听：在 `src/test/java/dev/riffcraft/audio/DemoRenderTest.java` 加一个 Demo，运行
+4. 试听：在 `common/src/test/java/dev/riffcraft/audio/DemoRenderTest.java` 加一个 Demo，运行
    `RIFF_DEMO=1 ./gradlew :common:test --tests '*DemoRenderTest' --rerun`，在 `audio-demos/` 里听。
 
 ---
@@ -227,7 +231,7 @@ MY_FLANGER("pedal_brand_fl", new String[]{"rate", "depth", "feedback"}, new floa
 
 1. **音色**：`AmpVoicing` 加一个值；在 `AmpSim.setVoicing` 设箱体滤波（共鸣、凹陷、临场、两级低通），在 `setParams` 设音色控制与第 5 个旋钮的含义，在 `process` 设前级增益、第二级、功放饱和。失真部分已经 4 倍过采样（`AmpAliasTest` 保证混叠 < −45 dB）。
 2. **面板**：`ComboRules.order/names` 给出旋钮显示顺序与名字（`PanelRulesTest` 检查覆盖 6 个参数）。
-3. **方块**：`ModRegistry` 里 `new AmpHeadBlock(gear(), AmpVoicing.X)` 或 `new ComboAmpBlock(gear(), AmpVoicing.X)`，并把方块加进 `AMP_HEAD_BE` 的有效方块列表、创造标签页（附属模组：调用 `RiffCraftApi.addAmpBlock(方块)` 即可，不用改本仓库）。
+3. **方块**：`ModRegistry` 里 `new AmpHeadBlock(gear(), AmpVoicing.X)` 或 `new ComboAmpBlock(gear(), AmpVoicing.X)`，并把方块加进 `AMP_HEAD_BE` 的有效方块列表、创造标签页（附属模组：调用 `RiffCraftApi.addAmpBlock(方块)` 即可，不用改本仓库；时机见"附属模组的初始化时机"）。
 4. **模型与面板布局**：在 `gen_gear.py` 仿照 `amp_head_rockvault()` / `combo_ac()` 写模型，调用 `write_panel(...)` 输出面板（旋钮位置 = 模型上旋钮的位置，`GenGearPanelTest` 会核对）。
 5. 箱体：直接 `new CabinetBlock(gear())`，外形与插口保持和已有箱体一致即可叠放/连线。
 
@@ -258,7 +262,7 @@ public interface JackHost {
 - **串在链上的效果类设备**（如 Loop 踏板）：作为 `PEDAL` 节点即可，客户端 `ClientAudio.build` 会把路径上的效果器展开进 `ChainConfig`。
 - **声源类设备**（如鼓机）：不在吉他到音箱的路径上，需要新增节点类型和"多声源混音"（见第 10 节）。
 
-纯逻辑测试：`src/test/java/dev/riffcraft/signal/SignalGraphTest.java`。
+纯逻辑测试：`common/src/test/java/dev/riffcraft/signal/SignalGraphTest.java`。
 
 ---
 

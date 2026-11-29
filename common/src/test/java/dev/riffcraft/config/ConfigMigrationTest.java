@@ -111,4 +111,31 @@ class ConfigMigrationTest {
         ClientConfig.reloadFrom(dir);
         assertEquals(128, ClientConfig.BUFFER_FRAMES.get());
     }
+
+    @Test
+    void corruptAndLongUnicodeEscapesDoNotKillMigration(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("riffcraft-client.toml"), """
+                [audio]
+                \tinputDevice = "bad\\uZZ12x"
+                \toutputDevice = "emoji\\U0001F3B8!"
+                \tbufferFrames = 256
+                """);
+        ClientConfig.reloadFrom(dir);
+        assertEquals("bad\\uZZ12x", ClientConfig.INPUT_DEVICE.get());
+        assertEquals("emoji" + new String(Character.toChars(0x1F3B8)) + "!", ClientConfig.OUTPUT_DEVICE.get());
+        assertEquals(256, ClientConfig.BUFFER_FRAMES.get());
+    }
+
+    @Test
+    void saveLeavesNoTmpAndStrayTmpDoesNotBreakLoad(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("riffcraft-client.json.tmp"), "{garbage");
+        ClientConfig.reloadFrom(dir);
+        ClientConfig.BUFFER_FRAMES.set(512);
+        ClientConfig.reloadFrom(dir);
+        assertEquals(512, ClientConfig.BUFFER_FRAMES.get());
+        ClientConfig.BUFFER_FRAMES.set(256);
+        assertFalse(Files.exists(dir.resolve("riffcraft-client.json.tmp")));
+        ClientConfig.reloadFrom(dir);
+        assertEquals(256, ClientConfig.BUFFER_FRAMES.get());
+    }
 }

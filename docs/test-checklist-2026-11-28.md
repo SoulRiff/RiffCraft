@@ -120,6 +120,6 @@ jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/
 - [ ] **M10 琴弦磨损与换弦**：弹久了磨损，换弦后恢复；没上弦的吉他图标有斜杠标记。 NF [ ] FB [ ]
 - [ ] **M11 背带颜色**：16 色背带装上后颜色正确，在琴上可见。 NF [ ] FB [ ]
 - [ ] **M12 展示方块**：三脚架、墙挂、展示柜里放吉他；很高的吉他在屏幕边缘不会突然消失（Fabric 不做视锥剔除）。 NF [ ] FB [ ]
-- [ ] **M13 LED 发光（不开光影）**：方块和音箱物品上的 LED/宝石灯发光。Fabric 装 Sodium 时要加 Indium，否则不发光（已知差异）。 NF [ ] FB [ ]
+- [ ] **M13 LED 发光（不开光影）**：方块和音箱物品上的 LED/宝石灯发光。Fabric 需要实现 Fabric Rendering API 的渲染器（原版 Indigo，或 Sodium 0.6+）。 NF [ ] FB [ ]
 - [ ] **M14 创造标签页分段标题**：吉他、效果器、音箱等分段标题显示、位置不错。 NF [ ] FB [ ]
 - [ ] **M15 专用服务器**：`runServer`（或把 jar 放进服务端 mods）能启动到 `Done`，客户端能连上。需要接受 EULA。 NF [ ] FB [ ]

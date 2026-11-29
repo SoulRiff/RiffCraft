@@ -198,6 +198,7 @@ public final class ModRegistry {
             R.blockEntity("amp_head", () -> {
                 java.util.List<Block> blocks = new java.util.ArrayList<>(java.util.List.of(AMP_HEAD_BRIT.get(), AMP_HEAD_RECTO.get(),
                         AMP_HEAD_ROCKVAULT.get(), AMP_COMBO_TWIN.get(), AMP_COMBO_AC.get()));
+                dev.riffcraft.api.RiffCraftApi.sealAmpBlocks();
                 for (var b : dev.riffcraft.api.RiffCraftApi.extraAmpBlocks()) blocks.add(b.get());   // 附属模组的箱头
                 return BlockEntityType.Builder.of(AmpHeadBlockEntity::new, blocks.toArray(new Block[0])).build(null);
             });

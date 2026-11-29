@@ -130,7 +130,13 @@ public final class RiffConfig {
         try {
             Path file = dir.get().resolve(baseName + ".json");
             Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(root));
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(root));
+            try {
+                Files.move(tmp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             RiffCraft.LOG.warn("Could not save {}.json: {}", baseName, e.toString());
         }

@@ -24,7 +24,7 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md
 - An audio interface (or any input your computer sees) and a guitar.
 - **Avoid echo**: turn off Direct Monitor on your interface, don't run external amp sims or IRs, send a clean DI signal, and use headphones if you can.
 - macOS asks for microphone permission the first time (System Settings → Privacy & Security → Microphone). On Windows, turn on "Let desktop apps access your microphone".
-- For shaders: Sodium + Iris and any LabPBR shader pack (use the NeoForge builds on NeoForge; on Fabric add Indium too if you want the LEDs to glow).
+- For shaders: Sodium + Iris and any LabPBR shader pack (use the NeoForge builds on NeoForge; on Fabric, Sodium 0.6+ already implements the Fabric Rendering API, so the LEDs glow without Indium).
 
 ## Build
 
@@ -41,9 +41,8 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md
 
 ### Known differences on Fabric
 - The footswitch key defaults to **G**, because Fabric has no key-conflict context. If you rebind it to Space, either jumping or the footswitch will stop working, since only one mapping per key fires.
-- LEDs and gem lights glow through the Fabric Rendering API. With Sodium but without Indium they don't glow.
+- LEDs and gem lights glow through the Fabric Rendering API. This needs a renderer that implements the Fabric Rendering API: vanilla's Indigo, or Sodium 0.6+.
 - Guitar displays skip frustum culling on Fabric (the distance limit still applies).
-- The playing arm poses on Fabric also apply to mobs holding a guitar or pick.
 
 Assets (models, textures, language files, recipes) are produced by the Python generators in `tools/` (Python 3 + Pillow).
 

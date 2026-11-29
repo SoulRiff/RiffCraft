@@ -24,10 +24,9 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 - **构建**：`./gradlew build` 产出 `neoforge/build/libs/riffcraft-neoforge-1.21.1-<版本>.jar` 和 `fabric/build/libs/riffcraft-fabric-1.21.1-<版本>.jar`（不是 `-dev-shadow`）；common 被合并进两个 jar。
 - **已知差异（Fabric 与 NeoForge）**：
   - 踩钉默认键 G（Fabric 没有按键冲突上下文；NeoForge 是 Space，只在演奏时生效）。同一个键只能有一个映射，Fabric 上把它改成 Space 会让跳跃或踩钉失效。
-  - LED/宝石灯靠 Fabric Rendering API 发光；装了 Sodium 但没有 Indium 时不发光。
+  - LED/宝石灯靠 Fabric Rendering API 发光；需要实现该 API 的渲染器（原版 Indigo，或 Sodium 0.6+），不需要 Indium。
   - 展示方块在 Fabric 上跳过视锥剔除（距离限制照旧）。
-  - Fabric 上手臂姿势也会作用于拿着吉他/拨片的生物，NeoForge 只作用于玩家。
-  - 光影：NeoForge 用 Sodium/Iris 的 NeoForge 版；Fabric 用 Sodium + Iris（+ Indium 才有 LED 发光）。
+  - 光影：NeoForge 用 Sodium/Iris 的 NeoForge 版；Fabric 用 Sodium + Iris（Sodium 0.6+ 自带 Fabric Rendering API，LED 发光不需要 Indium）。
 
 ---
 

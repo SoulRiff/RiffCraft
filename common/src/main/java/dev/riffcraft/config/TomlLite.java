@@ -54,10 +54,21 @@ final class TomlLite {
             switch (n) {
                 case 'n' -> out.append('\n');
                 case 't' -> out.append('\t');
-                case 'u' -> {
-                    if (i + 4 < s.length()) {
-                        out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                        i += 4;
+                case 'u', 'U' -> {
+                    int len = n == 'u' ? 4 : 8;
+                    int cp = -1;
+                    if (i + len < s.length()) {
+                        try {
+                            cp = Integer.parseInt(s.substring(i + 1, i + 1 + len), 16);
+                        } catch (NumberFormatException ignored) {
+                            cp = -1;
+                        }
+                    }
+                    if (cp >= 0 && Character.isValidCodePoint(cp)) {
+                        out.append(Character.toChars(cp));
+                        i += len;
+                    } else {
+                        out.append('\\').append(n);   // 坏转义：原样保留，不影响其他键
                     }
                 }
                 default -> out.append(n);

@@ -18,6 +18,7 @@ public final class RiffCraftApi {
     private static final List<ChainStage> STAGES = new ArrayList<>();
     private static volatile AudioTap[] taps = new AudioTap[0];
     private static final List<Supplier<? extends net.minecraft.world.level.block.Block>> AMP_BLOCKS = new ArrayList<>();
+    private static boolean ampSealed;
 
     // ---------------- 信号链插入点
     public static synchronized void registerChainStage(ChainStage stage) {
@@ -46,12 +47,29 @@ public final class RiffCraftApi {
     // ---------------- 额外的箱头 / 二合一方块
     /**
      * 附属模组的箱头/二合一方块（{@code AmpHeadBlock} 或其子类）要用 RiffCraft 的箱头方块实体（存旋钮），
-     * 在注册方块的同时调用：{@code RiffCraftApi.addAmpBlock(MY_AMP)}（DeferredBlock 本身就是 Supplier）。
-     * 必须在方块实体类型构建之前（模组构造阶段）调用。
+     * 调用：{@code RiffCraftApi.addAmpBlock(MY_AMP)}，参数是任意 {@code Supplier<? extends Block>}（例如 NeoForge 的 DeferredBlock，或平台层的 {@code Reg}）。
+     * 必须在 RiffCraft 构建箱头方块实体类型之前调用，各加载器的时机：
+     * <ul>
+     * <li>NeoForge：模组构造阶段（方块实体类型在注册事件里才构建）。</li>
+     * <li>Fabric：注册是立即的，且模组初始化顺序没有保证，所以必须实现 {@link RiffCraftAddon}，
+     * 在 fabric.mod.json 的 {@code "riffcraft"} 入口里调用；RiffCraft 保证先跑完这些入口再注册。</li>
+     * </ul>
+     * 太晚调用会记一条警告并返回 false（方块不会加入）。
+     *
+     * @return true 表示已加入；false 表示太晚了
      */
-    public static synchronized void addAmpBlock(Supplier<? extends net.minecraft.world.level.block.Block> block) {
+    public static synchronized boolean addAmpBlock(Supplier<? extends net.minecraft.world.level.block.Block> block) {
+        if (ampSealed) {
+            dev.riffcraft.RiffCraft.LOG.warn("RiffCraftApi.addAmpBlock called after the amp block entity type was built; "
+                    + "the block was NOT added. Call it during mod construction (NeoForge) or from a \"riffcraft\" entrypoint (Fabric).");
+            return false;
+        }
         AMP_BLOCKS.add(block);
+        return true;
     }
+
+    /** 箱头方块实体类型构建时调用：之后再 addAmpBlock 视为太晚。 */
+    public static synchronized void sealAmpBlocks() { ampSealed = true; }
 
     public static synchronized List<Supplier<? extends net.minecraft.world.level.block.Block>> extraAmpBlocks() {
         return List.copyOf(AMP_BLOCKS);
@@ -62,5 +80,6 @@ public final class RiffCraftApi {
         STAGES.clear();
         taps = new AudioTap[0];
         AMP_BLOCKS.clear();
+        ampSealed = false;
     }
 }

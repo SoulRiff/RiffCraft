@@ -36,13 +36,12 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.e
 
 ### Fabric 上的已知差异
 - 踩钉默认键是 **G**（Fabric 没有按键冲突上下文）。把它改绑成 Space 会让跳跃或踩钉失效，因为一个键只有一个映射生效。
-- LED 和宝石灯通过 Fabric Rendering API 发光；装了 Sodium 却没有 Indium 时不发光。
+- LED 和宝石灯通过 Fabric Rendering API 发光：需要实现该 API 的渲染器（原版自带的 Indigo，或 Sodium 0.6+）。
 - 展示方块在 Fabric 上不做视锥剔除（距离限制照旧）。
-- 抱琴/拨弦的手臂姿势在 Fabric 上也会作用于拿着吉他或拨片的生物。
 
 ### 光影
 - NeoForge：Sodium + Iris 的 NeoForge 版 + 任意 LabPBR 光影包。
-- Fabric：Sodium + Iris，再加 Indium 才有 LED 发光。
+- Fabric：Sodium 0.6+ + Iris（Sodium 0.6+ 自带 Fabric Rendering API，LED 发光不需要 Indium）。
 
 资源（模型、贴图、语言、配方）由 `tools/` 下的 Python 生成器产出（Python 3 + Pillow）：见 [docs/EXTENDING.md](docs/EXTENDING.md)。
 
