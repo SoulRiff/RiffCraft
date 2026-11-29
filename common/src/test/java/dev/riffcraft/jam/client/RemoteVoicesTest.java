@@ -36,6 +36,7 @@ class RemoteVoicesTest {
         for (int i = 0; i < n; i++) {
             assertTrue(voices.offer(pkt(id, seq0 + 2 * i, epoch), t));
             voices.decodeTick(t);
+            voices.updatePositions(positions::get, Vec3.ZERO);   // 没有位置的路保持不可听
             voices.decodeTick(t + 20 * MS);
             t += 40 * MS;
         }
@@ -78,6 +79,7 @@ class RemoteVoicesTest {
 
     @Test void decodedAudioReachesTheVoiceRing() {
         player(5);
+        positions.put(5, new Vec3(1, 0, 0));
         stream(5, 1, 0, 10, 0);
         // 抖动缓冲 60 ms 后开始出帧（坏包 → PLC，也是 960 样本/帧）
         assertTrue(voices.voice(5).buffered() >= 960, "buffered " + voices.voice(5).buffered());
@@ -132,12 +134,15 @@ class RemoteVoicesTest {
 
     @Test void inaudibleVoiceDiscardsInsteadOfQueueing() {
         player(5);
+        positions.put(5, new Vec3(1, 0, 0));
         stream(5, 1, 0, 10, 0);
         RemoteVoices.Voice v = voices.voice(5);
         int before = v.buffered();
         assertTrue(before > 0);
+        positions.remove(5);
+        voices.updatePositions(positions::get, Vec3.ZERO);
         float[] block = new float[256];
-        assertFalse(v.read(block, 256), "no position yet → inaudible");
+        assertFalse(v.read(block, 256), "no position → inaudible");
         assertEquals(0, v.buffered(), "inaudible read drops what was buffered");
     }
 
@@ -326,9 +331,8 @@ class RemoteVoicesTest {
 
     @Test void audibleVoiceReadsAfterPriming() {
         player(5);
+        positions.put(5, Vec3.ZERO);            // 只有可听的路才解码
         stream(5, 1, 0, 10, 0);
-        positions.put(5, Vec3.ZERO);
-        voices.updatePositions(positions::get, Vec3.ZERO);
         RemoteVoices.Voice v = voices.voice(5);
         float[] block = new float[256];
         assertTrue(v.read(block, 256));
@@ -355,5 +359,54 @@ class RemoteVoicesTest {
         }
         voices.decodeTick(0);
         assertEquals(RemoteVoices.MAX_TRACKED, bus.sources().length);
+    }
+
+    // ---------------- 只解码可听的路（Concentus 的分配最多 8 路）
+
+    @Test void inaudibleVoiceIsNotDecodedButKeepsReceiving() {
+        player(5);
+        stream(5, 1, 0, 10, 0);                 // 没有位置 → 一直不可听
+        RemoteVoices.Voice v = voices.voice(5);
+        assertNotNull(v, "still tracked (packets keep arriving)");
+        assertFalse(v.decoding(), "no decoder while inaudible");
+        assertEquals(0, v.buffered(), "nothing decoded");
+        assertTrue(v.jb.depthMs() > 0, "packets still pushed into the jitter buffer");
+    }
+
+    @Test void becomingAudibleResetsTheJitterBuffer() {
+        player(5);
+        long t = stream(5, 1, 0, 10, 0);        // 不可听期间攒在抖动缓冲里的包
+        RemoteVoices.Voice v = voices.voice(5);
+        assertEquals(0, v.jbResets);
+        positions.put(5, new Vec3(1, 0, 0));
+        voices.updatePositions(positions::get, Vec3.ZERO);
+        voices.decodeTick(t);
+        assertEquals(1, v.jbResets, "old packets dropped when the voice becomes audible");
+        assertTrue(v.decoding());
+        t = stream(5, 1, 20, 10, t);            // 新包照常出声
+        assertTrue(v.buffered() >= 960, "buffered " + v.buffered());
+        // 变回不可听：释放解码器
+        positions.remove(5);
+        voices.updatePositions(positions::get, Vec3.ZERO);
+        voices.decodeTick(t);
+        assertFalse(v.decoding());
+    }
+
+    @Test void atMostEightVoicesDecode() {
+        long t = 0;
+        for (int id = 1; id <= 12; id++) {
+            player(id);
+            positions.put(id, new Vec3(id * 2, 0, 0));
+        }
+        for (int i = 0; i < 10; i++) {
+            for (int id = 1; id <= 12; id++) voices.offer(pkt(id, 2 * i, 1), t);
+            voices.decodeTick(t);
+            voices.updatePositions(positions::get, Vec3.ZERO);
+            voices.decodeTick(t + 20 * MS);
+            t += 40 * MS;
+        }
+        assertEquals(12, voices.voices().length);
+        assertEquals(RemoteVoices.MAX_MIXED, voices.decodingCount());
+        for (int id = 9; id <= 12; id++) assertFalse(voices.voice(id).decoding(), "voice " + id);
     }
 }

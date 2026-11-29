@@ -93,20 +93,20 @@ class AddonApiTest {
         AudioTap tap = (mono, n, gl, gr, sr) -> { seen[0] = java.util.Arrays.copyOf(mono, n); gains[0] = gl; gains[1] = gr; };
         RiffCraftApi.addOutputTap(tap);
         float[] b = {0.5f, -0.5f, 0f};
-        ChainRunner.tap(b, 3, 0.3f, 0.7f, SR);
+        ChainRunner.tap(b, 3, 0.3f, 0.7f, 1f, SR);
         assertArrayEquals(b, seen[0]);
         assertEquals(0.3f, gains[0]);
         assertEquals(0.7f, gains[1]);
         RiffCraftApi.removeOutputTap(tap);
         seen[0] = null;
-        ChainRunner.tap(b, 3, 1f, 1f, SR);
+        ChainRunner.tap(b, 3, 1f, 1f, 1f, SR);
         assertNull(seen[0]);
     }
 
     @Test
     void faultyTapDoesNotBreakAudio() {
         RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> { throw new RuntimeException("addon bug"); });
-        assertDoesNotThrow(() -> ChainRunner.tap(new float[2], 2, 1f, 1f, SR));
+        assertDoesNotThrow(() -> ChainRunner.tap(new float[2], 2, 1f, 1f, 1f, SR));
     }
 
     @Test

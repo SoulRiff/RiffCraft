@@ -6,23 +6,49 @@ import static dev.riffcraft.jam.client.LiveJam.OutputAction.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LiveJamOutputTest {
-    @Test void startsOnlyInSessionWithLevelAndHearOthers() {
-        assertEquals(START, LiveJam.outputAction(true, true, true, false));
-        assertEquals(NONE, LiveJam.outputAction(true, true, true, true));
-        assertEquals(NONE, LiveJam.outputAction(true, true, false, false), "hear-others off: don't open");
-        assertEquals(NONE, LiveJam.outputAction(true, true, false, true), "hear-others off: keep open (gain 0)");
+    private static final long S = 1_000_000_000L;
+    private static final long IDLE = LiveJam.OUTPUT_IDLE_CLOSE_NANOS;
+
+    @Test void startsOnlyInSessionWithLevelHearOthersAndASource() {
+        assertEquals(START, LiveJam.outputAction(true, true, true, false, true, 0));
+        assertEquals(NONE, LiveJam.outputAction(true, true, true, true, true, 0));
+        assertEquals(NONE, LiveJam.outputAction(true, true, false, false, true, 0), "hear-others off: don't open");
+        assertEquals(NONE, LiveJam.outputAction(true, true, false, true, true, 0), "hear-others off: keep open (gain 0)");
     }
 
     @Test void forcedTickAfterLogoutDoesNotReopen() {
         // Minecraft.disconnect 在清空世界前还会跑一次 tick：此时 session 已是 false、level 仍在
-        assertEquals(NONE, LiveJam.outputAction(false, true, true, false));
-        assertEquals(STOP, LiveJam.outputAction(false, true, true, true));
+        assertEquals(NONE, LiveJam.outputAction(false, true, true, false, true, 0));
+        assertEquals(STOP, LiveJam.outputAction(false, true, true, true, true, 0));
     }
 
     @Test void stopsWhenLevelGone() {
-        assertEquals(STOP, LiveJam.outputAction(true, false, true, true));
-        assertEquals(NONE, LiveJam.outputAction(true, false, true, false));
-        assertEquals(NONE, LiveJam.outputAction(false, false, true, false));
+        assertEquals(STOP, LiveJam.outputAction(true, false, true, true, true, 0));
+        assertEquals(NONE, LiveJam.outputAction(true, false, true, false, true, 0));
+        assertEquals(NONE, LiveJam.outputAction(false, false, true, false, true, 0));
+    }
+
+    @Test void opensLazilyOnlyWhenTheBusHasASource() {
+        assertEquals(NONE, LiveJam.outputAction(true, true, true, false, false, 0), "nobody playing: no device");
+        assertEquals(NONE, LiveJam.outputAction(true, true, true, false, false, 10 * IDLE));
+        assertEquals(START, LiveJam.outputAction(true, true, true, false, true, 0), "first remote voice / addon source");
+    }
+
+    @Test void closesAboutThirtySecondsAfterTheBusEmpties() {
+        assertEquals(30 * S, IDLE);
+        assertEquals(NONE, LiveJam.outputAction(true, true, true, true, false, IDLE - 1), "short gaps keep the device");
+        assertEquals(STOP, LiveJam.outputAction(true, true, true, true, false, IDLE));
+        assertEquals(STOP, LiveJam.outputAction(true, true, false, true, false, IDLE), "hear-others off and idle: close too");
+        assertEquals(NONE, LiveJam.outputAction(true, true, true, true, true, 10 * IDLE), "a source is back: keep");
+    }
+
+    @Test void idleClockStartsWhenTheBusEmptiesAndResetsOnASource() {
+        LiveJam.IdleClock c = new LiveJam.IdleClock();
+        assertEquals(0, c.update(false, 5 * S), "first empty tick starts the clock");
+        assertEquals(7 * S, c.update(false, 12 * S));
+        assertEquals(0, c.update(true, 13 * S));
+        assertEquals(0, c.update(false, 14 * S));
+        assertEquals(S, c.update(false, 15 * S));
     }
 
     @Test void retryBackoffDoublesAndCaps() {

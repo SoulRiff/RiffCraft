@@ -25,10 +25,11 @@ import java.util.function.Supplier;
  * 主线程   offer()：实体 id → 玩家 UUID（不是玩家就丢）→ 静音名单（缓存的 Set）→ SPSC 队列
  *          updatePositions()（每 tick）：写每路的位置（volatile Vec3），选最近的 8 路设为可听
  * 解码线程 decodeTick()（RiffCraft-JamDecode，约 5 ms 一轮）：取队列 → 每路的 JitterBuffer.push；
- *          每 20 ms 每路 pull 一次 → Opus 解码/丢包补偿 → 该路的 PcmRing；1 s 没包就释放
+ *          只有可听的路（最多 8 路）每 20 ms pull 一次 → Opus 解码/丢包补偿 → 该路的 PcmRing；
+ *          不可听的路照收包（push）但不解码、不持有解码器，变成可听时先清空抖动缓冲再起播；1 s 没包就释放
  * 输出线程 Voice.read()（经 {@link RemoteMix.Bus#mix}）：只读 PcmRing，零分配、无锁
  * </pre>
- * 每路的 JitterBuffer 和 Decoder 只在解码线程里碰（它们单线程、Concentus 每次调用会分配内存）。
+ * 每路的 JitterBuffer 和 Decoder 只在解码线程里碰（它们单线程、Concentus 每次调用会分配内存——所以只给可听的路解码）。
  * streamEpoch 变了（对方重新开始弹）或同一实体 id 换了玩家：旧的一路整个释放，新建一路（缓冲、解码器全新）。
  */
 public final class RemoteVoices {
@@ -111,8 +112,9 @@ public final class RemoteVoices {
             if (v.dist2 != Double.POSITIVE_INFINITY) candidates.add(v);
         }
         candidates.sort(Comparator.comparingDouble(v -> v.dist2));
-        for (Voice v : vs) v.audible = false;
-        for (int i = 0; i < Math.min(MAX_MIXED, candidates.size()); i++) candidates.get(i).audible = true;
+        for (Voice v : vs) v.pick = false;
+        for (int i = 0; i < Math.min(MAX_MIXED, candidates.size()); i++) candidates.get(i).pick = true;
+        for (Voice v : vs) v.audible = v.pick;   // 一次写定：解码线程不会看到"先全关再打开"的中间态
     }
 
     public int droppedNonPlayer() { return droppedNonPlayer; }
@@ -121,6 +123,13 @@ public final class RemoteVoices {
 
     /** 当前各路（快照）。 */
     public Voice[] voices() { return snapshot; }
+
+    /** 正在解码（持有解码器）的路数（解码线程的视角；测试/诊断用）。 */
+    public int decodingCount() {
+        int n = 0;
+        for (Voice v : snapshot) if (v.decoding()) n++;
+        return n;
+    }
 
     public Voice voice(int entityId) {
         for (Voice v : snapshot) if (v.entityId == entityId) return v;
@@ -150,12 +159,7 @@ public final class RemoteVoices {
             }
             if (v == null) {
                 if (voices.size() >= MAX_TRACKED) continue;
-                try {
-                    v = new Voice(in.entityId, in.uuid, in.epoch, in.arrival);
-                } catch (Throwable t) {
-                    LOG.warn("Could not create live audio decoder", t);
-                    continue;
-                }
+                v = new Voice(in.entityId, in.uuid, in.epoch, in.arrival);
                 voices.put(in.entityId, v);
                 bus.add(v);
                 changed = true;
@@ -241,13 +245,17 @@ public final class RemoteVoices {
         final int epoch;
         // 解码线程独占
         final JitterBuffer jb = new JitterBuffer(JITTER_TARGET_MS);
-        final OpusCodec.Decoder dec = OpusCodec.decoder();
+        /** 只在可听时持有（懒创建，变不可听时丢掉）。 */
+        private OpusCodec.Decoder dec;
+        private boolean decoderFailed;
+        int jbResets;
         private final float[] pcm = new float[FRAME];
         long lastPacket, nextPull;
         // 主线程写、输出线程读
         volatile Vec3 position;
         volatile boolean audible;
         double dist2;   // 仅主线程
+        boolean pick;   // 仅主线程
         // 解码线程写、输出线程读
         final PcmRing ring = new PcmRing(8192);
         // 仅输出线程
@@ -272,8 +280,35 @@ public final class RemoteVoices {
         public boolean audible() { return audible; }
         public int buffered() { return ring.available(); }
 
-        /** 解码线程：按 20 ms 节拍把到期的帧拉出来解码进环；落后太多（线程被卡）就从现在重新计时。 */
+        /** 解码线程：这一路是否在解码（持有解码器）。 */
+        public boolean decoding() { return dec != null; }
+
+        /**
+         * 解码线程：按 20 ms 节拍把到期的帧拉出来解码进环；落后太多（线程被卡）就从现在重新计时。
+         * 不可听：不拉、不解码、放掉解码器（包照样 push 进抖动缓冲）；刚变可听：新建解码器，积压超过正常深度就清空抖动缓冲（不放旧包）。
+         */
         void pullUntil(long now) {
+            if (!audible) {
+                dec = null;
+                nextPull = now;
+                return;
+            }
+            if (dec == null) {
+                if (decoderFailed) return;
+                try {
+                    dec = OpusCodec.decoder();
+                } catch (Throwable t) {
+                    decoderFailed = true;
+                    LOG.warn("Could not create live audio decoder", t);
+                    return;
+                }
+                // 不可听期间积压的包比正常缓冲还多：清空，从下一个包重新起播（新出现的一路攒的那一两帧照常播）
+                if (jb.depthMs() > JITTER_TARGET_MS) {
+                    jb.reset();
+                    jbResets++;
+                }
+                nextPull = now;
+            }
             if (now - nextPull > 10 * FRAME_NANOS) nextPull = now - FRAME_NANOS;
             while (now >= nextPull) {
                 nextPull += FRAME_NANOS;

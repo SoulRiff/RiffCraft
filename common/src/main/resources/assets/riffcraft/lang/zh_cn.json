@@ -489,12 +489,14 @@
  "gui.riffcraft.unmute": "取消静音",
  "gui.riffcraft.more_players": "还有 %s 位……",
  "gui.riffcraft.others_output": "其他玩家声音输出：%s",
- "gui.riffcraft.others_output.off": "未打开",
+ "gui.riffcraft.others_output.off": "空闲（附近有人弹奏时打开）",
  "gui.riffcraft.others_output.ok": "正常",
  "gui.riffcraft.others_output.retrying": "打不开，正在重试",
  "gui.riffcraft.others_output.gave_up": "不可用（在 选项 › 音乐和声音 › 设备 里换个设备可重试）",
  "message.riffcraft.remote_output_gave_up": "RiffCraft：无法另开一路音频输出来播放其他玩家的声音——在 选项 › 音乐和声音 › 设备 里换一下设备即可重试",
  "gui.riffcraft.bt_handsfree": "这是蓝牙耳机的通话模式：音质差、延迟高。请改用有线设备，或只把耳机的「Stereo」一项当输出。",
  "gui.riffcraft.bt_handsfree.short": "蓝牙耳机通话模式：音质差、延迟高 [?]",
- "gui.riffcraft.bt_handsfree.mac": "用蓝牙耳机的麦克风会让耳机切到通话模式：音质差、延迟高。请换一个输入设备（声卡或电脑自带麦克风），耳机只当输出。"
+ "gui.riffcraft.bt_handsfree.mac": "用蓝牙耳机的麦克风会让耳机切到通话模式：音质差、延迟高。请换一个输入设备（声卡或电脑自带麦克风），耳机只当输出。",
+ "gui.riffcraft.share_live": "让附近玩家听到我：%s",
+ "message.riffcraft.share_live_notice": "附近的玩家能听到你的演奏。按 K → 其他玩家 可以关闭。"
 }

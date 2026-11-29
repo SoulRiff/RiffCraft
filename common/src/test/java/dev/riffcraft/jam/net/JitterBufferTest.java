@@ -299,4 +299,20 @@ class JitterBufferTest {
         long used = mx.getThreadAllocatedBytes(tid) - before;
         assertTrue(used <= 1024, "allocated " + used + " bytes");
     }
+
+    @Test void resetDropsEverythingAndRebasesOnNextPush() {
+        JitterBuffer jb = new JitterBuffer(40);
+        long t = 0;
+        for (int s = 0; s < 10; s++) { jb.push(s, frame(s), t); t += 20 * MS; }
+        assertTrue(jb.depthMs() > 0);
+        jb.reset();
+        assertEquals(0, jb.depthMs());
+        assertEquals(JitterBuffer.Kind.SILENCE, jb.pull(t).kind(), "nothing old is played after reset");
+        // 下一包重新定基：从 500 开始，攒够目标深度后按顺序出
+        jb.push(500, frame(500), t);
+        jb.push(501, frame(501), t);
+        JitterBuffer.Pull p = jb.pull(t);
+        assertEquals(JitterBuffer.Kind.FRAME, p.kind());
+        assertEquals(500, idOf(p));
+    }
 }

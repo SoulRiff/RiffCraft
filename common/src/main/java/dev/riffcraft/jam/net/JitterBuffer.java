@@ -150,6 +150,13 @@ public final class JitterBuffer {
         return n > 0 ? n * FRAME_MS : 0;
     }
 
+    /** 丢掉缓冲里的一切：下一次 push 重新定基、重新攒到目标深度再开播（抖动估计保留）。 */
+    public void reset() {
+        fresh = true;
+        started = false;
+        overCount = 0;
+    }
+
     public Pull pull(long nowNanos) {
         Pull r = result;
         r.data = null;

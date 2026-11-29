@@ -69,14 +69,26 @@ public final class ChainRunner {
         for (Effect e : postAmp) e.process(buf, n);
     }
 
-    /** 把处理好的一块交给所有输出监听（附属模组的 bug 不能让音频线程停下）。 */
-    public static void tap(float[] buf, int n, float gainL, float gainR, float sampleRate) {
+    /**
+     * 把处理好的一块交给所有输出监听（附属模组的 bug 不能让音频线程停下）。
+     * gainL/gainR 是信号链的增益（不含本地输出音量），outputVolume 是本地输出音量。
+     */
+    public static void tap(float[] buf, int n, float gainL, float gainR, float outputVolume, float sampleRate) {
         for (AudioTap t : RiffCraftApi.outputTaps()) {
             try {
-                t.onBlock(buf, n, gainL, gainR, sampleRate);
+                deliver(t, buf, n, gainL, gainR, outputVolume, sampleRate);
             } catch (Throwable ignored) {
                 // 吞掉：录音/转发出错不影响演奏
             }
         }
+    }
+
+    /**
+     * 交给一个监听：{@link ChainTap}（内部，如实时音频上传）拿不含输出音量的增益；
+     * 附属模组的 {@link AudioTap} 照旧拿"增益 × 输出音量"（与 0.1.0 相同）。
+     */
+    public static void deliver(AudioTap t, float[] buf, int n, float gainL, float gainR, float outputVolume, float sampleRate) {
+        if (t instanceof ChainTap c) c.onChainBlock(buf, n, gainL, gainR, sampleRate);
+        else t.onBlock(buf, n, gainL * outputVolume, gainR * outputVolume, sampleRate);
     }
 }

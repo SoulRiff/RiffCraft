@@ -111,6 +111,30 @@ class LiveCaptureRingTest {
         for (float v : out) assertEquals(0f, v, 0f);
     }
 
+    @Test void localOutputVolumeDoesNotChangeWhatOthersHear() {
+        // M7：发出去的是"本地音量之前"的信号——本地监听音量调到 0，别人照样听得到
+        LiveCapture cap = new LiveCapture(new PcmRing(4096));
+        cap.setArmed(true);
+        float[] block = new float[64];
+        java.util.Arrays.fill(block, 0.5f);
+        dev.riffcraft.audio.ChainRunner.deliver(cap, block, 64, 1f, 1f, 0f, 48000f);
+        float[] out = new float[64];
+        assertEquals(64, cap.ring().read(out, 0, 64));
+        for (float v : out) assertEquals(0.5f, v, 1e-6f);
+        // 信号链本身静音（没接音箱）仍然发静音
+        dev.riffcraft.audio.ChainRunner.deliver(cap, block, 64, 0f, 0f, 1f, 48000f);
+        assertEquals(64, cap.ring().read(out, 0, 64));
+        for (float v : out) assertEquals(0f, v, 0f);
+    }
+
+    @Test void addonTapsStillSeeGainsIncludingOutputVolume() {
+        float[] seen = new float[2];
+        dev.riffcraft.api.AudioTap t = (mono, frames, gl, gr, sr) -> { seen[0] = gl; seen[1] = gr; };
+        dev.riffcraft.audio.ChainRunner.deliver(t, new float[8], 8, 0.8f, 0.4f, 0.5f, 48000f);
+        assertEquals(0.4f, seen[0], 1e-6f);
+        assertEquals(0.2f, seen[1], 1e-6f);
+    }
+
     @Test void tapResamplesToFortyEightKilohertz() {
         LiveCapture cap = new LiveCapture(new PcmRing(1 << 16));
         cap.setArmed(true);

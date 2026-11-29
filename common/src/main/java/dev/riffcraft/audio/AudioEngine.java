@@ -310,7 +310,7 @@ public final class AudioEngine implements Runnable {
         runner.process(c, buf, n);
         gains[0] = c.gainLeft() * outputVolume;
         gains[1] = c.gainRight() * outputVolume;
-        ChainRunner.tap(buf, n, gains[0], gains[1], sampleRate);
+        ChainRunner.tap(buf, n, c.gainLeft(), c.gainRight(), outputVolume, sampleRate);
     }
 
     private enum CaResult { NOT_STARTED, ENDED, REOPEN }
@@ -409,7 +409,7 @@ public final class AudioEngine implements Runnable {
                 gate.setThresholdDb(gateDb);
                 gate.process(buf, blockFrames);
                 runner.process(c, buf, blockFrames);
-                ChainRunner.tap(buf, blockFrames, c.gainLeft() * outputVolume, c.gainRight() * outputVolume, sampleRate);
+                ChainRunner.tap(buf, blockFrames, c.gainLeft(), c.gainRight(), outputVolume, sampleRate);
                 io.writeBlock(buf, c.gainLeft() * outputVolume, c.gainRight() * outputVolume);
                 if ((n++ & 15) == 0) { latency = io.latency(); warning = combinedWarning(io); }
             }

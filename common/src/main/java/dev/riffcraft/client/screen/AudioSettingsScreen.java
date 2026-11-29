@@ -122,10 +122,16 @@ public class AudioSettingsScreen extends Screen {
         addRenderableWidget(new PercentSlider(left + 152, y, 148, Component.translatable("gui.riffcraft.others_volume"),
                 ClientConfig.OTHER_PLAYERS_VOLUME.get() / 2.0, v -> ClientConfig.OTHER_PLAYERS_VOLUME.set(v * 2.0)));
         y += 24;
+        // 让附近玩家听到我（关掉就不编码、不上传）
+        addRenderableWidget(Button.builder(shareLabel(), b -> {
+            ClientConfig.SHARE_LIVE.set(!ClientConfig.SHARE_LIVE.get());
+            b.setMessage(shareLabel());
+        }).bounds(left, y, W, 20).build());
+        y += 24;
 
         listY = y;
         this.left = left;
-        rowCap = height >= 290 ? 4 : 2;   // 窗口矮就只留一排
+        rowCap = height >= 314 ? 4 : 2;   // 窗口矮就只留一排
         buildOthers();
         y += rowCap / 2 * 14 + 12;
         outStatusY = y - 2;   // "其他玩家声音输出"状态行
@@ -165,6 +171,11 @@ public class AudioSettingsScreen extends Screen {
     private Component hearLabel() {
         return Component.translatable("gui.riffcraft.hear_others",
                 ClientConfig.HEAR_OTHERS.get() ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF);
+    }
+
+    private Component shareLabel() {
+        return Component.translatable("gui.riffcraft.share_live",
+                ClientConfig.SHARE_LIVE.get() ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF);
     }
 
     private static Component muteLabel(java.util.UUID id) {

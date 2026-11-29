@@ -17,9 +17,10 @@ import java.util.function.Consumer;
  *   （只做重采样 + 拷贝，零分配、无锁）                         每 960 样本编码一帧，凑满 2 帧（40 ms）发一个 LiveAudioUp
  * </pre>
  * 只在"已开始演奏流"（{@link #setArmed}）时写环；没在弹时一个包都不发。
- * 发出去的是信号链处理后的单声道信号（不含本地音量/音箱方位）：本地两路增益都为 0（电吉他没接音箱）时发静音。
+ * 发出去的是信号链处理后的单声道信号（不含本地输出音量/音箱方位）：信号链的两路增益都为 0（电吉他没接音箱）时发静音；
+ * 本地"输出音量"只影响自己的监听，不影响别人听到的（经 {@link dev.riffcraft.audio.ChainTap} 拿不含输出音量的增益）。
  */
-public final class LiveCapture implements AudioTap {
+public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     /** 单声道 48 kbps：每帧约 120 B，加包开销约 6.8 KB/s，低于服务器默认 16 KB/s 预算（最低 8 KB/s）。 */
     public static final int BITRATE = 48_000;
@@ -46,6 +47,11 @@ public final class LiveCapture implements AudioTap {
 
     /** 8 位回绕的流序号。 */
     public static int nextEpoch(int e) { return (e + 1) & 0xFF; }
+
+    @Override
+    public void onChainBlock(float[] mono, int frames, float chainGainLeft, float chainGainRight, float sampleRate) {
+        onBlock(mono, frames, chainGainLeft, chainGainRight, sampleRate);
+    }
 
     @Override
     public void onBlock(float[] mono, int frames, float gainLeft, float gainRight, float sampleRate) {
@@ -156,6 +162,8 @@ public final class LiveCapture implements AudioTap {
 
     /** 主线程：停止弹奏（在发 PlayState(false) 之前调），之后不再发包。 */
     public void streamStopped() { armed = false; }
+
+    public boolean encoderRunning() { return encoderThread != null; }
 
     /** 启动编码线程（幂等）。sender 在编码线程里调用，必须线程安全。 */
     public void startEncoder(Consumer<LiveAudioPayload.LiveAudioUp> sender) {

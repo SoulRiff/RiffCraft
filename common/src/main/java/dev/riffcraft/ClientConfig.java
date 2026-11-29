@@ -39,6 +39,10 @@ public final class ClientConfig {
     public static final Value<Boolean> HEAR_OTHERS = CONFIG.bool("play", "hearOthers", true);
     /** 其他玩家演奏的音量（0～2，1 = 原样）。 */
     public static final Value<Double> OTHER_PLAYERS_VOLUME = CONFIG.doubleRange("play", "otherPlayersVolume", 1.0, 0.0, 2.0);
+    /** 让附近玩家听到我（关掉就不编码、不上传自己的演奏）。 */
+    public static final Value<Boolean> SHARE_LIVE = CONFIG.bool("play", "shareLive", true);
+    /** 已经提示过"附近玩家能听到你"的服务器（地址或 local:世界名）。 */
+    public static final Value<java.util.List<String>> LIVE_NOTICE_SERVERS = CONFIG.stringList("play", "liveNoticeServers", dev.riffcraft.jam.client.LiveShareNotice::validEntry);
     /** 被你静音的玩家："uuid" 或 "uuid|最后已知名字"。 */
     public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", dev.riffcraft.jam.client.HeardPlayers::validEntry);
 
