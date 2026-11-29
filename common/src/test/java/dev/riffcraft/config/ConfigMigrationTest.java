@@ -127,6 +127,19 @@ class ConfigMigrationTest {
     }
 
     @Test
+    void signedHexInUnicodeEscapesIsKeptLiterally(@TempDir Path dir) throws Exception {
+        // Integer.parseInt 接受前导 +/-："\\u+041" 会被误读成 'A'，"\\u-000" 会变成 NUL
+        Files.writeString(dir.resolve("riffcraft-client.toml"), """
+                [audio]
+                \tinputDevice = "a\\u+041b"
+                \toutputDevice = "c\\u-000d"
+                """);
+        ClientConfig.reloadFrom(dir);
+        assertEquals("a\\u+041b", ClientConfig.INPUT_DEVICE.get());
+        assertEquals("c\\u-000d", ClientConfig.OUTPUT_DEVICE.get());
+    }
+
+    @Test
     void saveLeavesNoTmpAndStrayTmpDoesNotBreakLoad(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("riffcraft-client.json.tmp"), "{garbage");
         ClientConfig.reloadFrom(dir);

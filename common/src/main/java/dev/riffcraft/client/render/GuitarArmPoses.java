@@ -18,7 +18,8 @@ import net.minecraft.world.item.ItemStack;
 /**
  * 演奏姿势的加载器无关数学：副手吉他 → 左臂抬起按琴颈（FRET）；主手拨片 → 右臂随输入电平拨弦（STRUM）。
  * NeoForge 的 ArmPose 枚举扩展与 IClientItemExtensions 在 platform.neoforge.client.NeoForgeArmPoses 里只转发到这里；
- * Fabric 由 HumanoidModel.setupAnim / ItemInHandRenderer 的 mixin 调用同样的静态方法。
+ * Fabric 由 HumanoidModel 的 mixin 在 poseRightArm / poseLeftArm 的 TAIL（原版摆完手臂之后）调用同样的静态方法，
+ * 第一人称由 ItemInHandRenderer 的 mixin 调用 firstPersonGuitar / firstPersonPick。
  */
 public final class GuitarArmPoses {
     private GuitarArmPoses() {}
@@ -84,11 +85,6 @@ public final class GuitarArmPoses {
         pose.mulPose(Axis.YP.rotationDegrees(55f));    // 绕琴颈转：琴面朝上，露出侧面
         pose.mulPose(Axis.XP.rotationDegrees(-12f));   // 琴头稍微伸向远处
         return true;
-    }
-
-    /** 不带装备进度的重载（equipProcess = 0）。 */
-    public static boolean firstPersonGuitar(PoseStack pose, LocalPlayer player, HumanoidArm arm, ItemStack stack) {
-        return firstPersonGuitar(pose, player, arm, stack, 0f);
     }
 
     /** 第一人称拨片：停在画面右下、琴弦上方；电平越大，上下扫动越大。返回 true 表示已处理。 */

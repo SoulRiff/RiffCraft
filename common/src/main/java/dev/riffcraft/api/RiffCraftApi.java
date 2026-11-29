@@ -47,7 +47,7 @@ public final class RiffCraftApi {
     // ---------------- 额外的箱头 / 二合一方块
     /**
      * 附属模组的箱头/二合一方块（{@code AmpHeadBlock} 或其子类）要用 RiffCraft 的箱头方块实体（存旋钮），
-     * 调用：{@code RiffCraftApi.addAmpBlock(MY_AMP)}，参数是任意 {@code Supplier<? extends Block>}（例如 NeoForge 的 DeferredBlock，或平台层的 {@code Reg}）。
+     * 调用：{@code RiffCraftApi.addAmpBlock(MY_AMP)}，参数是任意 {@code Supplier<? extends Block>}（例如平台层的 {@code Reg}）。
      * 必须在 RiffCraft 构建箱头方块实体类型之前调用，各加载器的时机：
      * <ul>
      * <li>NeoForge：模组构造阶段（方块实体类型在注册事件里才构建）。</li>
@@ -68,7 +68,10 @@ public final class RiffCraftApi {
         return true;
     }
 
-    /** 箱头方块实体类型构建时调用：之后再 addAmpBlock 视为太晚。 */
+    /**
+     * 箱头方块实体类型构建时调用：之后再 addAmpBlock 视为太晚。
+     * <p>@apiNote Internal：仅供 RiffCraft 自己的 {@code ModRegistry} 调用（跨包所以必须是 public），附属模组不要调用，也不属于 API 稳定范围。
+     */
     public static synchronized void sealAmpBlocks() { ampSealed = true; }
 
     public static synchronized List<Supplier<? extends net.minecraft.world.level.block.Block>> extraAmpBlocks() {

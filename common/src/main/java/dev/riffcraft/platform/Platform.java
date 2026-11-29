@@ -34,8 +34,7 @@ public interface Platform {
     }
 
     final class Holder {
-        private static final Platform INSTANCE = ServiceLoader.load(Platform.class).findFirst()
-                .orElseThrow(() -> new IllegalStateException("No dev.riffcraft.platform.Platform implementation found"));
+        private static final Platform INSTANCE = PlatformLookup.select(ServiceLoader.load(Platform.class, Platform.class.getClassLoader()));
 
         private Holder() {}
     }

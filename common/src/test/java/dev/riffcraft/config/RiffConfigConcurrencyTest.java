@@ -34,4 +34,27 @@ class RiffConfigConcurrencyTest {
         assertEquals(42, first.get(5, TimeUnit.SECONDS));
         assertEquals(42, second.get(5, TimeUnit.SECONDS));
     }
+
+    @Test
+    void readersNeverSeeDefaultsWhileReloading(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("t.json"), "{\"a\": {\"n\": 42}}");
+        RiffConfig cfg = new RiffConfig("t", () -> dir);
+        RiffConfig.Value<Integer> n = cfg.intRange("a", "n", 1, 0, 100);
+        assertEquals(42, n.get());
+
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger bad = new java.util.concurrent.atomic.AtomicInteger();
+        Thread[] readers = new Thread[3];
+        for (int i = 0; i < readers.length; i++) {
+            readers[i] = new Thread(() -> {
+                while (!stop.get()) if (n.get() != 42) bad.incrementAndGet();
+            });
+            readers[i].start();
+        }
+        long end = System.nanoTime() + 1_500_000_000L;
+        while (System.nanoTime() < end) cfg.reload(() -> dir);
+        stop.set(true);
+        for (Thread t : readers) t.join(5000);
+        assertEquals(0, bad.get(), "a reader saw reset defaults while the config claimed to be loaded");
+    }
 }

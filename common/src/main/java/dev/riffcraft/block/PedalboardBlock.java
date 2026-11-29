@@ -166,8 +166,8 @@ public class PedalboardBlock extends HorizontalDirectionalBlock implements Entit
             }
             case BOARD_MENU -> { }
         }
-        if (!level.isClientSide) {
-            dev.riffcraft.platform.Platform.get().openMenuWithPos((net.minecraft.server.level.ServerPlayer) player, new SimpleMenuProvider(
+        if (!level.isClientSide && player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            dev.riffcraft.platform.Platform.get().openMenuWithPos(sp, new SimpleMenuProvider(
                     (id, inv, p) -> new PedalboardMenu(id, inv, master),
                     Component.translatable(getDescriptionId())), master,
                     level.getBlockEntity(master) instanceof PedalboardBlockEntity pb ? pb.inventory().getContainerSize() : size.slotCount());

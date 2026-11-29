@@ -58,10 +58,15 @@ final class TomlLite {
                     int len = n == 'u' ? 4 : 8;
                     int cp = -1;
                     if (i + len < s.length()) {
-                        try {
-                            cp = Integer.parseInt(s.substring(i + 1, i + 1 + len), 16);
-                        } catch (NumberFormatException ignored) {
-                            cp = -1;
+                        String hex = s.substring(i + 1, i + 1 + len);
+                        char first = hex.charAt(0);
+                        // Integer.parseInt 会放过前导 + / -，TOML 的 unicode 转义只允许纯十六进制数字
+                        if (first != '+' && first != '-') {
+                            try {
+                                cp = Integer.parseInt(hex, 16);
+                            } catch (NumberFormatException ignored) {
+                                cp = -1;
+                            }
                         }
                     }
                     if (cp >= 0 && Character.isValidCodePoint(cp)) {

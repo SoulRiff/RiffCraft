@@ -1,5 +1,8 @@
 package dev.riffcraft.api;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -27,6 +30,29 @@ class AddonBootstrapTest {
         RiffCraftAddon good = () -> order.add("good");
         AddonBootstrap.run(() -> List.of(bad, good), () -> order.add("register"));
         assertEquals(List.of("good", "register"), order);
+    }
+
+    @Test
+    void throwingEntrypointSupplierStillRunsRegistrationAndLogsError() {
+        List<String> order = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        var logger = (org.apache.logging.log4j.core.Logger) LogManager.getLogger("RiffCraft");
+        var appender = new AbstractAppender("addon-bootstrap-test", null, null, true, org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY) {
+            @Override public void append(LogEvent e) {
+                if (e.getLevel().isMoreSpecificThan(org.apache.logging.log4j.Level.ERROR)) errors.add(e.getMessage().getFormattedMessage());
+            }
+        };
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            AddonBootstrap.run(() -> { throw new IllegalStateException("no entrypoints"); }, () -> order.add("register"));
+        } finally {
+            logger.removeAppender(appender);
+            appender.stop();
+        }
+        assertEquals(List.of("register"), order);
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.get(0).contains("Could not collect RiffCraft addon entrypoints"), errors.get(0));
     }
 
     @Test

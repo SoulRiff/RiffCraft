@@ -51,7 +51,7 @@ final class EmissiveModels {
         PreparableModelLoadingPlugin.register(EmissiveModels::scan, (data, ctx) -> {
             if (data.isEmpty()) return;
             Renderer renderer = RendererAccess.INSTANCE.getRenderer();
-            if (renderer == null) return;   // 没有 Rendering API 实现（例如只装 Sodium 无 Indium）：退回不发光
+            if (renderer == null) return;   // 没有 Rendering API 实现（Sodium 0.6+ 自带 Fabric Rendering API，Indigo 也有；两者都没有才会到这里）：退回不发光
             RenderMaterial emissive = renderer.materialFinder().emissive(true).find();
             ctx.modifyModelAfterBake().register(ModelModifier.WRAP_PHASE, (model, c) -> {
                 ResourceLocation id = c.resourceId();
@@ -91,7 +91,8 @@ final class EmissiveModels {
                     RiffCraft.LOG.warn("Emissive scan skipped {}: {}", id, err.toString());
                 }
             }
-            RiffCraft.LOG.info("Emissive model elements (neoforge_data) mapped for Fabric: {} models {}", out.size(), new java.util.TreeSet<>(out.keySet().stream().map(ResourceLocation::getPath).toList()));
+            RiffCraft.LOG.info("Emissive model elements (neoforge_data) mapped for Fabric: {} models", out.size());
+            RiffCraft.LOG.debug("Emissive models: {}", new java.util.TreeSet<>(out.keySet().stream().map(ResourceLocation::getPath).toList()));
             return out;
         }, ex);
     }
@@ -105,7 +106,8 @@ final class EmissiveModels {
         JsonObject vars = new JsonObject();
         JsonObject m = models.get(id);
         for (int hop = 0; m != null && hop < 8; hop++) {
-            if (elements == null && m.has("elements")) elements = m.getAsJsonArray("elements");
+            // "elements": [] 等于没写：和原版一样继续沿 parent 找
+            if (elements == null && m.has("elements") && !m.getAsJsonArray("elements").isEmpty()) elements = m.getAsJsonArray("elements");
             if (m.has("textures")) {
                 for (var t : m.getAsJsonObject("textures").entrySet()) if (!vars.has(t.getKey())) vars.add(t.getKey(), t.getValue());
             }
@@ -164,15 +166,21 @@ final class EmissiveModels {
         @Override
         public void emitBlockQuads(BlockAndTintGetter level, BlockState state, BlockPos pos, Supplier<RandomSource> rnd, RenderContext ctx) {
             ctx.pushTransform(transform);
-            super.emitBlockQuads(level, state, pos, rnd, ctx);
-            ctx.popTransform();
+            try {
+                super.emitBlockQuads(level, state, pos, rnd, ctx);
+            } finally {
+                ctx.popTransform();
+            }
         }
 
         @Override
         public void emitItemQuads(ItemStack stack, Supplier<RandomSource> rnd, RenderContext ctx) {
             ctx.pushTransform(transform);
-            super.emitItemQuads(stack, rnd, ctx);
-            ctx.popTransform();
+            try {
+                super.emitItemQuads(stack, rnd, ctx);
+            } finally {
+                ctx.popTransform();
+            }
         }
     }
 }

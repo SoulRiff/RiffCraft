@@ -1,17 +1,30 @@
 package dev.riffcraft.platform;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.riffcraft.ClientConfig;
 import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.block.PedalBlockEntity;
+import dev.riffcraft.block.PedalboardBlockEntity;
 import dev.riffcraft.client.ClientAudio;
 import dev.riffcraft.client.CreativeSections;
+import dev.riffcraft.client.FootswitchKey;
+import dev.riffcraft.client.play.FootswitchTarget;
+import dev.riffcraft.client.play.RemoteStates;
+import dev.riffcraft.client.render.CableRenderer;
+import dev.riffcraft.client.render.GuitarDisplayRenderer;
+import dev.riffcraft.client.render.PedalBlockRenderer;
 import dev.riffcraft.client.render.PedalboardRenderer;
 import dev.riffcraft.client.render.TunerHud;
 import dev.riffcraft.client.screen.AudioSettingsScreen;
 import dev.riffcraft.client.screen.PedalboardScreen;
 import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.item.PedalItem;
+import dev.riffcraft.item.PickItem;
 import dev.riffcraft.item.StringRules;
+import dev.riffcraft.net.ModNetwork;
+import dev.riffcraft.net.PlayStateThrottle;
+import dev.riffcraft.net.StompRules;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -24,7 +37,9 @@ import net.minecraft.client.player.Input;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.item.ClampedItemPropertyFunction;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -53,11 +68,11 @@ public final class ClientHooks {
     /**
      * 踩钉：只在演奏时生效，平时空格照常跳跃。"仅演奏时生效、允许同键多绑定"需要加载器的按键冲突上下文，
      * 由加载器在注册按键时用 {@link #footswitchActive()} 设置（NeoForge：IKeyConflictContext）。
-     * 没有冲突上下文的加载器（Fabric）默认键改为 G，见 {@link dev.riffcraft.client.FootswitchKey}。
+     * 没有冲突上下文的加载器（Fabric）默认键改为 G，见 {@link FootswitchKey}。
      */
     public static final KeyMapping FOOTSWITCH = new KeyMapping("key.riffcraft.footswitch",
             InputConstants.Type.KEYSYM,
-            dev.riffcraft.client.FootswitchKey.defaultKey(Platform.get().keyConflictContextSupported()),
+            FootswitchKey.defaultKey(Platform.get().keyConflictContextSupported()),
             "key.categories.riffcraft");
 
     /** 踩钉键当前是否生效（正在演奏）。 */
@@ -95,14 +110,14 @@ public final class ClientHooks {
     }
 
     public static Item[] picks() {
-        return allOf(dev.riffcraft.item.PickItem.class).toArray(new Item[0]);
+        return allOf(PickItem.class).toArray(new Item[0]);
     }
 
     public static void registerRenderers(RendererSink s) {
         s.blockEntity(ModRegistry.PEDALBOARD_BE.get(), PedalboardRenderer::new);
-        s.entity(ModRegistry.CABLE.get(), dev.riffcraft.client.render.CableRenderer::new);
-        s.blockEntity(ModRegistry.PEDAL_BE.get(), dev.riffcraft.client.render.PedalBlockRenderer::new);
-        s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), dev.riffcraft.client.render.GuitarDisplayRenderer::new);
+        s.entity(ModRegistry.CABLE.get(), CableRenderer::new);
+        s.blockEntity(ModRegistry.PEDAL_BE.get(), PedalBlockRenderer::new);
+        s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
     }
 
     public static void registerScreens(ScreenSink s) {
@@ -167,7 +182,7 @@ public final class ClientHooks {
         while (FOOTSWITCH.consumeClick()) {
             if (ClientAudio.isPlaying()) stomp();
         }
-        dev.riffcraft.client.play.RemoteStates.tick();
+        RemoteStates.tick();
         sendPlayState();
     }
 
@@ -176,31 +191,31 @@ public final class ClientHooks {
         Minecraft mc = Minecraft.getInstance();
         var player = mc.player;
         if (player == null) return;
-        var target = dev.riffcraft.client.play.FootswitchTarget.parse(dev.riffcraft.ClientConfig.FOOTSWITCH_TARGET.get());
+        var target = FootswitchTarget.parse(ClientConfig.FOOTSWITCH_TARGET.get());
         if (target.isEmpty()) {
-            player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.footswitch_unbound"), true);
+            player.displayClientMessage(Component.translatable("message.riffcraft.footswitch_unbound"), true);
             return;
         }
         var t = target.get();
-        var pos = new net.minecraft.core.BlockPos(t.x(), t.y(), t.z());
+        var pos = new BlockPos(t.x(), t.y(), t.z());
         boolean sameDim = player.level().dimension().location().toString().equals(t.dimension());
-        if (!sameDim || player.distanceToSqr(pos.getCenter()) > dev.riffcraft.net.StompRules.MAX_DISTANCE * dev.riffcraft.net.StompRules.MAX_DISTANCE) {
-            player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.footswitch_far"), true);
+        if (!sameDim || player.distanceToSqr(pos.getCenter()) > StompRules.MAX_DISTANCE * StompRules.MAX_DISTANCE) {
+            player.displayClientMessage(Component.translatable("message.riffcraft.footswitch_far"), true);
             return;
         }
         // 效果器板被拆了，或那个槽位已经没有效果器
         var targetBe = player.level().getBlockEntity(pos);
-        boolean ok = targetBe instanceof dev.riffcraft.block.PedalBlockEntity
-                || (targetBe instanceof dev.riffcraft.block.PedalboardBlockEntity be && t.slot() < be.inventory().getContainerSize()
-                    && be.inventory().getItem(t.slot()).getItem() instanceof dev.riffcraft.item.PedalItem);
+        boolean ok = targetBe instanceof PedalBlockEntity
+                || (targetBe instanceof PedalboardBlockEntity be && t.slot() < be.inventory().getContainerSize()
+                    && be.inventory().getItem(t.slot()).getItem() instanceof PedalItem);
         if (!ok) {
-            player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.footswitch_missing"), true);
+            player.displayClientMessage(Component.translatable("message.riffcraft.footswitch_missing"), true);
             return;
         }
-        dev.riffcraft.platform.Platform.get().network().sendToServer(new dev.riffcraft.net.ModNetwork.Stomp(pos, t.slot()));
+        Platform.get().network().sendToServer(new ModNetwork.Stomp(pos, t.slot()));
     }
 
-    private static final dev.riffcraft.net.PlayStateThrottle THROTTLE = new dev.riffcraft.net.PlayStateThrottle();
+    private static final PlayStateThrottle THROTTLE = new PlayStateThrottle();
     private static long ticks;
 
     /** 把自己的演奏状态（节流后）上报服务器，由服务器转发给附近玩家。 */
@@ -210,7 +225,7 @@ public final class ClientHooks {
         boolean playing = ClientAudio.isPlaying();
         int level = Math.round(ClientAudio.localLevel() * 15f);
         if (THROTTLE.shouldSend(playing, level, ticks++)) {
-            dev.riffcraft.platform.Platform.get().network().sendToServer(new dev.riffcraft.net.ModNetwork.PlayState(playing, (byte) level));
+            Platform.get().network().sendToServer(new ModNetwork.PlayState(playing, (byte) level));
         }
     }
 
@@ -219,7 +234,7 @@ public final class ClientHooks {
         if (!ClientAudio.isPlaying()) return;
         if (ClientAudio.GUARD.sneakPressed(in.shiftKeyDown)) {
             ClientAudio.stop();
-            player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.stop"), true);
+            player.displayClientMessage(Component.translatable("message.riffcraft.stop"), true);
             return;
         }
         in.forwardImpulse = 0f;
@@ -236,6 +251,6 @@ public final class ClientHooks {
 
     public static void onLogout() {
         ClientAudio.shutdown();
-        dev.riffcraft.client.play.RemoteStates.clear();
+        RemoteStates.clear();
     }
 }

@@ -42,7 +42,7 @@ RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 
 **附属模组的初始化时机（`addAmpBlock`）**：必须在 RiffCraft 构建箱头方块实体类型之前调用，太晚会记警告并返回 false。
 - NeoForge：在你的模组构造阶段调用。
-- Fabric：注册是立即的，模组初始化顺序没有保证，所以请实现 `dev.riffcraft.api.RiffCraftAddon`，在 `fabric.mod.json` 里声明 `"entrypoints": { "riffcraft": ["你的.类"] }`，在 `onRiffCraftInit()` 里调用 `addAmpBlock`。RiffCraft 会先跑完所有 `"riffcraft"` 入口再注册。
+- Fabric：注册是立即的，模组初始化顺序没有保证，所以请实现 `dev.riffcraft.api.RiffCraftAddon`，在 `fabric.mod.json` 里声明 `"entrypoints": { "riffcraft": ["你的.类"] }`，并加上 `"depends": { "riffcraft": "*" }`（保证 RiffCraft 先于你的模组加载），在 `onRiffCraftInit()` 里调用 `addAmpBlock`。RiffCraft 会先跑完所有 `"riffcraft"` 入口再注册。
 
 | 想做什么 | 用什么 | 要点 |
 |---|---|---|

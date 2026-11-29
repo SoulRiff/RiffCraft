@@ -33,7 +33,7 @@ public class PedalboardMenu extends AbstractContainerMenu {
             int[] xy = slotXY(boardSlots, i);
             addSlot(new Slot(board, i, xy[0], xy[1]) {
                 @Override
-                public boolean mayPlace(ItemStack stack) { return stack.getItem() instanceof PedalItem; }
+                public boolean mayPlace(ItemStack stack) { return container.canPlaceItem(getContainerSlot(), stack); }
             });
         }
         for (int row = 0; row < 3; row++)

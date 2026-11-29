@@ -29,6 +29,7 @@ public final class RiffConfig {
     private final List<Value<?>> values = new ArrayList<>();
     private Supplier<Path> dir;
     private volatile boolean loaded;
+    private volatile int epoch;   // 每次 reload 加 1：get() 据此发现自己读到的是 reload 中途的值
 
     /** baseName：不带扩展名的文件名（得到 baseName.json，迁移来源 baseName.toml）。 */
     public RiffConfig(String baseName, Supplier<Path> dir) {
@@ -76,8 +77,9 @@ public final class RiffConfig {
     /** 换个目录并重新读取（测试用；也可用于运行中切换配置目录）。 */
     public synchronized void reload(Supplier<Path> newDir) {
         dir = newDir;
-        for (Value<?> v : values) v.reset();
         loaded = false;
+        epoch++;   // 先撤下"已加载"标志，再重置：并发的 get() 要么等锁、要么看到旧值，不会看到被重置的默认值
+        for (Value<?> v : values) v.reset();
         ensureLoaded();
     }
 
@@ -163,8 +165,12 @@ public final class RiffConfig {
         }
 
         public T get() {
-            owner.ensureLoaded();
-            return value;
+            while (true) {
+                int e = owner.epoch;
+                owner.ensureLoaded();
+                T v = value;
+                if (owner.loaded && owner.epoch == e) return v;   // reload 恰好穿插进来就重读
+            }
         }
 
         /** 非法值被忽略；合法值（越界的先夹住）有变化就存盘。 */
