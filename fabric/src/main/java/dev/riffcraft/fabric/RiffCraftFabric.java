@@ -26,6 +26,8 @@ public final class RiffCraftFabric implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             for (var p : server.getPlayerList().getPlayers()) CommonHooks.onPlayerTick(p);
         });
+        // NeoForge PlayerLoggedInEvent（配置阶段已协商完频道，canSend 可用）
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> CommonHooks.onPlayerLogin(handler.getPlayer()));
         // NeoForge PlayerLoggedOutEvent
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> CommonHooks.onPlayerLogout(handler.getPlayer()));
 

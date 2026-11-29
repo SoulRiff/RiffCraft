@@ -113,6 +113,7 @@ class PayloadRoundTripTest {
     private static final class RecordingNetwork implements Network {
         final List<String> toServer = new ArrayList<>();
         final List<String> toClient = new ArrayList<>();
+        final Set<String> optional = new java.util.HashSet<>();
 
         @Override public <P extends CustomPacketPayload> void toServer(CustomPacketPayload.Type<P> type,
                 StreamCodec<? super RegistryFriendlyByteBuf, P> codec, BiConsumer<P, ServerPlayer> handler) {
@@ -122,8 +123,20 @@ class PayloadRoundTripTest {
                 StreamCodec<? super RegistryFriendlyByteBuf, P> codec, Consumer<P> handler) {
             toClient.add(type.id().toString());
         }
+        @Override public <P extends CustomPacketPayload> void toServerOptional(CustomPacketPayload.Type<P> type,
+                StreamCodec<? super RegistryFriendlyByteBuf, P> codec, BiConsumer<P, ServerPlayer> handler) {
+            toServer(type, codec, handler);
+            optional.add(type.id().toString());
+        }
+        @Override public <P extends CustomPacketPayload> void toClientOptional(CustomPacketPayload.Type<P> type,
+                StreamCodec<? super RegistryFriendlyByteBuf, P> codec, Consumer<P> handler) {
+            toClient(type, codec, handler);
+            optional.add(type.id().toString());
+        }
         @Override public void sendToServer(CustomPacketPayload payload) {}
         @Override public void sendToTracking(Entity entity, CustomPacketPayload payload) {}
+        @Override public boolean canSend(ServerPlayer player, CustomPacketPayload.Type<?> type) { return true; }
+        @Override public boolean serverAccepts(CustomPacketPayload.Type<?> type) { return true; }
     }
 
     @Test
@@ -134,6 +147,14 @@ class PayloadRoundTripTest {
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up"), Set.copyOf(n.toServer));
         assertEquals(7, n.toServer.size());
-        assertEquals(List.of(m + "play_state_update", m + "live_audio_down"), n.toClient);
+        assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config"), n.toClient);
+        // 0.1.0 和 0.1.1 能互相连接：只有实时音频的三个包是可选的，原来的 7 个保持必需
+        assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config"), n.optional);
+    }
+
+    @Test
+    void liveAudioConfigRoundTrips() {
+        roundTrip(LiveAudioPayload.LiveAudioConfig.CODEC, new LiveAudioPayload.LiveAudioConfig(true, 48));
+        roundTrip(LiveAudioPayload.LiveAudioConfig.CODEC, new LiveAudioPayload.LiveAudioConfig(false, 8));
     }
 }

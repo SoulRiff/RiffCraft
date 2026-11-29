@@ -52,6 +52,65 @@ class LiveAudioRelayTest {
         assertEquals(List.of(4), ids(LiveAudioRelay.select(ORIGIN, OVERWORLD, 1, cands, 48)));
     }
 
+    // ---- select: per-listener cap of the nearest active senders ----
+
+    private static LiveAudioRelay.Sender s(int id, double x, double z) {
+        return new LiveAudioRelay.Sender(id, OVERWORLD, new Pos(x, 64, z));
+    }
+
+    private static final LiveAudioRelay.Tracks ALL = (listener, sender) -> true;
+
+    @Test
+    void listenerOnlyGetsItsEightNearestActiveSenders() {
+        // listener 100 at the origin; senders 1..10 at x = 1..10 (1 is nearest)
+        var listener = List.of(c(100, OVERWORLD, 0, 0, true));
+        List<LiveAudioRelay.Sender> active = new java.util.ArrayList<>();
+        for (int id = 1; id <= 10; id++) active.add(s(id, id, 0));
+        for (int id = 1; id <= 10; id++) {
+            var got = LiveAudioRelay.select(new Pos(id, 64, 0), OVERWORLD, id, listener, 48, active, ALL, 8);
+            if (id <= 8) assertEquals(List.of(100), ids(got), "sender " + id + " is among the 8 nearest");
+            else assertTrue(got.isEmpty(), "sender " + id + " is the 9th+ nearest");
+        }
+    }
+
+    @Test
+    void capIsPerListener() {
+        // sender 9 is 9th-nearest for listener 100 (origin) but nearest for listener 200 (at x = 9)
+        var cands = List.of(c(100, OVERWORLD, 0, 0, true), c(200, OVERWORLD, 9, 0, true));
+        List<LiveAudioRelay.Sender> active = new java.util.ArrayList<>();
+        for (int id = 1; id <= 9; id++) active.add(s(id, id - 0.5, 0));
+        assertEquals(List.of(200), ids(LiveAudioRelay.select(new Pos(8.5, 64, 0), OVERWORLD, 9, cands, 48, active, ALL, 8)));
+    }
+
+    @Test
+    void capIgnoresSendersOutOfRangeOtherLevelsAndUntracked() {
+        var listener = List.of(c(100, OVERWORLD, 0, 0, true));
+        List<LiveAudioRelay.Sender> active = new java.util.ArrayList<>();
+        for (int id = 1; id <= 4; id++) active.add(s(id, 1, 0));                                 // close but untracked
+        for (int id = 5; id <= 8; id++) active.add(new LiveAudioRelay.Sender(id, NETHER, new Pos(1, 64, 0)));   // other level
+        for (int id = 9; id <= 16; id++) active.add(s(id, 60, 0));                               // out of range
+        active.add(s(100, 0, 0));                                                                // the listener itself
+        active.add(s(30, 20, 0));                                                                // the sender itself
+        LiveAudioRelay.Tracks notFirstFour = (l, snd) -> snd > 4;
+        var got = LiveAudioRelay.select(new Pos(20, 64, 0), OVERWORLD, 30, listener, 48, active, notFirstFour, 1);
+        assertEquals(List.of(100), ids(got), "none of those occupy the listener's slots");
+    }
+
+    @Test
+    void equalDistanceTieBreaksByLowerId() {
+        var listener = List.of(c(100, OVERWORLD, 0, 0, true));
+        var active = List.of(s(1, 5, 0), s(2, -5, 0));
+        assertEquals(List.of(100), ids(LiveAudioRelay.select(new Pos(5, 64, 0), OVERWORLD, 1, listener, 48, active, ALL, 1)));
+        assertTrue(LiveAudioRelay.select(new Pos(-5, 64, 0), OVERWORLD, 2, listener, 48, active, ALL, 1).isEmpty());
+    }
+
+    @Test
+    void defaultCapIsEightAndOldOverloadHasNoCap() {
+        assertEquals(8, LiveAudioRelay.MAX_SENDERS_PER_LISTENER);
+        var listener = List.of(c(100, OVERWORLD, 0, 0, true));
+        assertEquals(List.of(100), ids(LiveAudioRelay.select(new Pos(30, 64, 0), OVERWORLD, 1, listener, 48)));
+    }
+
     @Test
     void nobodyAroundMeansEmpty() {
         assertTrue(LiveAudioRelay.select(ORIGIN, OVERWORLD, 1, List.of(), 48).isEmpty());
@@ -176,7 +235,7 @@ class LiveAudioRelayTest {
                 "{\"liveAudio\":{\"enabled\":false,\"range\":1000,\"maxBytesPerSecond\":1}}");
         ServerConfig.reloadFrom(dir);
         assertFalse(ServerConfig.LIVE_AUDIO_ENABLED.get());
-        assertEquals(128, ServerConfig.LIVE_AUDIO_RANGE.get());
+        assertEquals(48, ServerConfig.LIVE_AUDIO_RANGE.get(), "J1: range clamped to 8..48 (client fade ends at 48)");
         assertEquals(8192, ServerConfig.LIVE_AUDIO_MAX_BPS.get());
         ServerConfig.LIVE_AUDIO_ENABLED.set(true);
         ServerConfig.reloadFrom(dir);

@@ -44,6 +44,15 @@ final class FabricNetwork implements Network {
         clientReceivers.add(new ClientReceiver<>(type, handler));
     }
 
+    /** 客户端入口接上 ClientPlayNetworking::canSend；专用服务器上一直是 false。 */
+    java.util.function.Predicate<Type<?>> clientCanSend = t -> false;
+
+    // Fabric 的频道本来就是可选的（缺频道不会断开），toServerOptional / toClientOptional 用接口里的默认实现即可
+
+    @Override public boolean canSend(ServerPlayer player, Type<?> type) { return ServerPlayNetworking.canSend(player, type); }
+
+    @Override public boolean serverAccepts(Type<?> type) { return clientCanSend.test(type); }
+
     @Override public void sendToServer(CustomPacketPayload payload) { clientSender.accept(payload); }
 
     @Override public void sendToTracking(Entity entity, CustomPacketPayload payload) {

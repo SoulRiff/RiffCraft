@@ -18,6 +18,24 @@ public interface Network {
     <P extends CustomPacketPayload> void toClient(Type<P> type, StreamCodec<? super RegistryFriendlyByteBuf, P> codec,
                                                   Consumer<P> handler);
 
+    /** 同 {@link #toServer}，但频道可选：对方没有这个频道也能连上（NeoForge 默认要求两边都有）。 */
+    default <P extends CustomPacketPayload> void toServerOptional(Type<P> type, StreamCodec<? super RegistryFriendlyByteBuf, P> codec,
+                                                          BiConsumer<P, ServerPlayer> handler) {
+        toServer(type, codec, handler);
+    }
+
+    /** 同 {@link #toClient}，但频道可选。 */
+    default <P extends CustomPacketPayload> void toClientOptional(Type<P> type, StreamCodec<? super RegistryFriendlyByteBuf, P> codec,
+                                                          Consumer<P> handler) {
+        toClient(type, codec, handler);
+    }
+
+    /** 服务端：这个玩家的客户端有没有这个频道（可选频道发之前要先问）。 */
+    boolean canSend(ServerPlayer player, Type<?> type);
+
+    /** 客户端：当前连接的服务器有没有这个频道（没有连接时为 false）。 */
+    boolean serverAccepts(Type<?> type);
+
     /** 客户端 → 服务端。 */
     void sendToServer(CustomPacketPayload payload);
 

@@ -37,11 +37,43 @@ public final class LiveAudioRelay {
      * 服务器里"追踪"用区块视野近似，是实体追踪的超集（约宽松 16 格，隐身类模组仍可能收到）——J1 已知限制。
      */
     public static List<Candidate> select(Pos senderPos, String senderLevelKey, int senderId, List<Candidate> candidates, double range) {
+        return select(senderPos, senderLevelKey, senderId, candidates, range, List.of(), (l, s) -> true, Integer.MAX_VALUE);
+    }
+
+    /** 每个收听者最多收到这么多路（最近的活跃发送者）。客户端也只混最近的 8 路（RemoteVoices.MAX_MIXED）。 */
+    public static final int MAX_SENDERS_PER_LISTENER = 8;
+
+    /** 最近 1 秒内有包被放行的发送者（id 同 Candidate）。 */
+    public record Sender(int id, String levelKey, Pos pos) {}
+
+    /** 收听者是否在追踪某个发送者（服务器里用区块视野近似）。 */
+    @FunctionalInterface
+    public interface Tracks {
+        boolean tracks(int listenerId, int senderId);
+    }
+
+    /**
+     * 同上，再加每个收听者的上限：对收听者 c，比当前发送者更近的活跃发送者（同维度、在 c 的 range 内、c 在追踪它，
+     * 距离相同时 id 小的算更近）已经有 {@code cap} 个，就不发给 c。不分配（除了结果列表），O(收听者 × 活跃发送者)。
+     */
+    public static List<Candidate> select(Pos senderPos, String senderLevelKey, int senderId, List<Candidate> candidates, double range,
+                                         List<Sender> active, Tracks tracks, int cap) {
         double r2 = range * range;
         List<Candidate> out = new ArrayList<>();
-        for (Candidate c : candidates) {
+        for (int ci = 0, cn = candidates.size(); ci < cn; ci++) {
+            Candidate c = candidates.get(ci);
             if (c.id() == senderId || !c.tracking() || !c.levelKey().equals(senderLevelKey)) continue;
-            if (c.pos().distSqr(senderPos) <= r2) out.add(c);
+            double d2 = c.pos().distSqr(senderPos);
+            if (d2 > r2) continue;
+            int closer = 0;
+            for (int ai = 0, an = active.size(); ai < an && closer < cap; ai++) {
+                Sender a = active.get(ai);
+                if (a.id() == senderId || a.id() == c.id() || !a.levelKey().equals(c.levelKey())) continue;
+                double a2 = a.pos().distSqr(c.pos());
+                if (a2 > r2 || a2 > d2 || (a2 == d2 && a.id() > senderId)) continue;
+                if (tracks.tracks(c.id(), a.id())) closer++;
+            }
+            if (closer < cap) out.add(c);
         }
         return out;
     }
@@ -124,14 +156,60 @@ public final class LiveAudioRelay {
 
     private static final Map<UUID, State> STATES = new ConcurrentHashMap<>();
 
+    /** 活跃发送者（只在服务器主线程里碰）：最近一次被放行的包的位置与时间。 */
+    private static final class Active {
+        final UUID uuid;
+        final int id;
+        Sender sender;
+        long lastMs;
+
+        Active(UUID uuid, int id) { this.uuid = uuid; this.id = id; }
+    }
+
+    private static final long ACTIVE_MS = 1000;
+    private static final List<Active> ACTIVE = new ArrayList<>();
+    /** 每个服务器 tick 重建一次的快照（同一 tick 内的包共用，不再分配；有人新加入/离开时立即重建）。 */
+    private static List<Sender> activeSnapshot = List.of();
+    private static long snapshotTick = Long.MIN_VALUE;
+    private static boolean activeDirty;
+
+    private static void noteActive(ServerPlayer from, String levelKey, long nowMs) {
+        Active a = null;
+        for (Active x : ACTIVE) if (x.uuid.equals(from.getUUID())) { a = x; break; }
+        if (a == null || a.id != from.getId()) {
+            if (a != null) ACTIVE.remove(a);
+            a = new Active(from.getUUID(), from.getId());
+            ACTIVE.add(a);
+            activeDirty = true;
+        }
+        if (a.sender == null) activeDirty = true;
+        a.sender = new Sender(from.getId(), levelKey, new Pos(from.getX(), from.getY(), from.getZ()));   // 快照每 tick 才取一次新位置
+        a.lastMs = nowMs;
+    }
+
+    private static List<Sender> activeSenders(long tick, long nowMs) {
+        if (tick == snapshotTick && !activeDirty) return activeSnapshot;
+        snapshotTick = tick;
+        activeDirty = false;
+        ACTIVE.removeIf(a -> nowMs - a.lastMs > ACTIVE_MS);
+        List<Sender> l = new ArrayList<>(ACTIVE.size());
+        for (Active a : ACTIVE) if (a.sender != null) l.add(a.sender);
+        activeSnapshot = l;
+        return l;
+    }
+
     public static State state(UUID id) { return STATES.computeIfAbsent(id, k -> new State()); }
 
     /** 玩家下线时清掉限速状态。 */
-    public static void forget(UUID id) { STATES.remove(id); }
+    public static void forget(UUID id) {
+        STATES.remove(id);
+        if (ACTIVE.removeIf(a -> a.uuid.equals(id))) activeDirty = true;
+    }
 
     /**
      * 服务端处理函数（主线程）。收听者 = 同维度、对方区块视野包含发送者所在区块、且距离 ≤ range 的玩家。
      * 注意：区块视野是实体追踪的超集，可能比真实追踪宽松约 16 格；隐身类模组下对方仍可能收到音频。这是 J1 已知限制。
+     * 只发给有 live_audio_down 频道的玩家（0.1.0 客户端没有），且每个收听者只收最近的 {@value #MAX_SENDERS_PER_LISTENER} 个活跃发送者。
      */
     public static void onPacket(LiveAudioPayload.LiveAudioUp p, ServerPlayer from) {
         long now = System.nanoTime() / 1_000_000L;     // 单调时钟
@@ -151,25 +229,51 @@ public final class LiveAudioRelay {
             }
             return;
         }
-        recipients(from).forEach(r -> Platform.get().network().sendToPlayer(r,
-                new LiveAudioPayload.LiveAudioDown(from.getId(), p.seq(), p.streamEpoch(), p.frames())));
+        noteActive(from, from.serverLevel().dimension().location().toString(), now);
+        var down = new LiveAudioPayload.LiveAudioDown(from.getId(), p.seq(), p.streamEpoch(), p.frames());
+        for (ServerPlayer r : recipients(from, now)) Platform.get().network().sendToPlayer(r, down);
     }
 
-    private static List<ServerPlayer> recipients(ServerPlayer from) {
+    private static List<ServerPlayer> recipients(ServerPlayer from, long nowMs) {
         var level = from.serverLevel();
         String key = level.dimension().location().toString();
         var chunk = from.chunkPosition();
-        List<ServerPlayer> players = new ArrayList<>(level.players());
+        var net = Platform.get().network();
+        List<ServerPlayer> players = level.players();
+        List<ServerPlayer> candPlayers = new ArrayList<>(players.size());
         List<Candidate> cands = new ArrayList<>(players.size());
         for (ServerPlayer o : players) {
+            // 0.1.0 的客户端没有这个频道：不发（NeoForge 上它是可选频道，Fabric 上本来就可选）
+            if (o != from && !net.canSend(o, LiveAudioPayload.LiveAudioDown.TYPE)) continue;
             // 追踪近似：对方的区块可见范围包含发送者所在区块（与实体追踪同一套视距）
             boolean tracking = o.getChunkTrackingView().contains(chunk);
             cands.add(new Candidate(o.getId(), key, new Pos(o.getX(), o.getY(), o.getZ()), tracking));
+            candPlayers.add(o);
         }
-        List<Candidate> picked = select(new Pos(from.getX(), from.getY(), from.getZ()), key, from.getId(), cands, ServerConfig.LIVE_AUDIO_RANGE.get());
+        if (cands.isEmpty()) return List.of();
+        List<Sender> active = activeSenders(from.getServer().getTickCount(), nowMs);
+        Tracks tracks = (lid, sid) -> {
+            var l = level.getEntity(lid);
+            var s = level.getEntity(sid);
+            return l instanceof ServerPlayer lp && s != null && lp.getChunkTrackingView().contains(s.chunkPosition());
+        };
+        List<Candidate> picked = select(new Pos(from.getX(), from.getY(), from.getZ()), key, from.getId(), cands,
+                ServerConfig.LIVE_AUDIO_RANGE.get(), active, tracks, MAX_SENDERS_PER_LISTENER);
         List<ServerPlayer> out = new ArrayList<>(picked.size());
-        for (Candidate c : picked) out.add(players.get(cands.indexOf(c)));
+        for (Candidate c : picked) out.add(candPlayers.get(cands.indexOf(c)));
         return out;
+    }
+
+    /** 服务端：玩家登录时告诉 0.1.1 客户端实时音频开没开（0.1.0 客户端没有这个频道，不发）。 */
+    public static void sendConfig(ServerPlayer p) {
+        var net = Platform.get().network();
+        if (!net.canSend(p, LiveAudioPayload.LiveAudioConfig.TYPE)) return;
+        net.sendToPlayer(p, new LiveAudioPayload.LiveAudioConfig(ServerConfig.LIVE_AUDIO_ENABLED.get(), ServerConfig.LIVE_AUDIO_RANGE.get()));
+    }
+
+    /** 客户端处理函数：记下服务器的实时音频设置。 */
+    public static void onClientConfig(LiveAudioPayload.LiveAudioConfig c) {
+        dev.riffcraft.jam.client.ServerLiveAudio.update(c.enabled(), c.range());
     }
 
     /** 客户端处理函数：先登记发送者（K 菜单的"正在听到"列表），再转交给当前的 {@link LiveAudioSink}。 */

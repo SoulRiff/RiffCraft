@@ -78,6 +78,20 @@ public final class LiveAudioPayload {
         @Override public int hashCode() { return 31 * (31 * (31 * senderEntityId + seq) + streamEpoch) + Arrays.deepHashCode(frames); }
     }
 
+    /**
+     * 服务端 → 客户端（登录时发一次）：服务器是否转发实时音频、转发距离。0.1.1 的客户端只有收到 enabled = true
+     * 并且服务器有 live_audio_up 频道时才编码上传；0.1.0 的服务器不会发这个包，所以 0.1.1 客户端在旧服务器上什么都不发。
+     * 三个实时音频包都是可选频道：0.1.0 与 0.1.1 可以互相加入。
+     */
+    public record LiveAudioConfig(boolean enabled, int range) implements CustomPacketPayload {
+        public static final Type<LiveAudioConfig> TYPE = new Type<>(RiffCraft.id("live_audio_config"));
+        public static final StreamCodec<ByteBuf, LiveAudioConfig> CODEC = StreamCodec.of(
+                (buf, m) -> { buf.writeBoolean(m.enabled); VarInt.write(buf, m.range); },
+                buf -> new LiveAudioConfig(buf.readBoolean(), VarInt.read(buf)));
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     private static void check(int seq, int epoch, byte[][] frames) {
         if (seq < 0 || seq > 0xFFFF) throw new IllegalArgumentException("seq out of u16 range: " + seq);
         if (epoch < 0 || epoch > 0xFF) throw new IllegalArgumentException("streamEpoch out of u8 range: " + epoch);
