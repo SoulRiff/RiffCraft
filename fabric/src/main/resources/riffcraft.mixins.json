@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.riffcraft.fabric.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "refmap": "riffcraft-refmap.json",
+  "mixins": [],
+  "client": [
+    "AbstractContainerScreenAccessor",
+    "CreativeModeInventoryScreenAccessor",
+    "GuiGraphicsMixin",
+    "HumanoidModelMixin",
+    "ItemInHandRendererMixin",
+    "LocalPlayerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

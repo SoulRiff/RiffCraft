@@ -24,6 +24,11 @@ configurations {
 }
 
 loom {
+    // common 的访问加宽：Fabric 运行时生效（fabric.mod.json 的 accessWidener），remapJar 时重映射为 intermediary
+    accessWidenerPath = project(':common').loom.accessWidenerPath
+    mixin {
+        defaultRefmapName = 'riffcraft-refmap.json'
+    }
     runs {
         // Fabric 开发运行目录（已 gitignore）
         client { runDir = '../run-fabric' }
@@ -45,11 +50,15 @@ dependencies {
 processResources {
     inputs.property 'version', project.version
     filesMatching('fabric.mod.json') { expand version: project.version }
+    // 开发运行时 Fabric Loader 只在本模组自己的根目录（fabric 的 resources）里找 accessWidener；common 的那份在另一个 classpath 条目里
+    from(project(':common').loom.accessWidenerPath)
 }
 
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    // accessWidener 两份（fabric resources 复制的 + common 带的）内容相同，只留一份
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 remapJar {
