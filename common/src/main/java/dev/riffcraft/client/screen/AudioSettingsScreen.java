@@ -33,6 +33,9 @@ public class AudioSettingsScreen extends Screen {
     private List<FormattedCharSequence> warnLines = List.of();
     private int warnTop, meterY, infoY, devY, levelY, pickY, othersY, listY;
     private List<java.util.UUID> shownHeard = List.of();
+    private final List<net.minecraft.client.gui.components.AbstractWidget> othersWidgets = new ArrayList<>();
+    private List<HeardPlayers.Row> shownRows = List.of();
+    private int left, rowCap = 4, hiddenRows;
     private float peakHoldDb = -60f;
     private long peakHoldAt;
 
@@ -121,21 +124,10 @@ public class AudioSettingsScreen extends Screen {
         y += 24;
 
         listY = y;
-        List<HeardPlayers.Heard> heard = HeardPlayers.activeWithin(System.nanoTime(), HEARD_WINDOW_NANOS);
-        if (heard.size() > MAX_HEARD_ROWS) heard = heard.subList(0, MAX_HEARD_ROWS);
-        List<java.util.UUID> ids = new ArrayList<>();
-        for (int i = 0; i < heard.size(); i++) {
-            HeardPlayers.Heard h = heard.get(i);
-            ids.add(h.id());
-            int bx = left + (i % 2) * 152 + 148 - 44, by = y + (i / 2) * 14;
-            addRenderableWidget(Button.builder(muteLabel(h.id()), b -> {
-                HeardPlayers.toggleMuted(h.id());
-                b.setMessage(muteLabel(h.id()));
-            }).bounds(bx, by, 44, 12).build());
-        }
-        shownHeard = ids;
-        heardNames = heard;
-        y += 2 * 14 + 4;
+        this.left = left;
+        rowCap = height >= 290 ? 4 : 2;   // 窗口矮就只留一排
+        buildOthers();
+        y += rowCap / 2 * 14 + 12;
 
         addRenderableWidget(Button.builder(testLabel(), b -> {
             if (ClientAudio.isPlaying()) return;
@@ -148,7 +140,25 @@ public class AudioSettingsScreen extends Screen {
         infoY = y + 26;
     }
 
-    private List<HeardPlayers.Heard> heardNames = List.of();
+    /** 只重建"其他玩家"的行按钮；不动别的控件，更不重新枚举设备。 */
+    private void buildOthers() {
+        for (var w : othersWidgets) removeWidget(w);
+        othersWidgets.clear();
+        List<HeardPlayers.Row> all = HeardPlayers.rows(System.nanoTime(), HEARD_WINDOW_NANOS);
+        hiddenRows = Math.max(0, all.size() - rowCap);
+        shownRows = all.subList(0, Math.min(all.size(), rowCap));
+        List<java.util.UUID> ids = new ArrayList<>();
+        for (int i = 0; i < shownRows.size(); i++) {
+            HeardPlayers.Row r = shownRows.get(i);
+            ids.add(r.id());
+            int bx = left + (i % 2) * 152 + 148 - 50, by = listY + (i / 2) * 14;
+            othersWidgets.add(addRenderableWidget(Button.builder(muteLabel(r.id()), b -> {
+                HeardPlayers.toggleMuted(r.id(), r.name());
+                b.setMessage(muteLabel(r.id()));
+            }).bounds(bx, by, 50, 12).build()));
+        }
+        shownHeard = ids;
+    }
 
     private Component hearLabel() {
         return Component.translatable("gui.riffcraft.hear_others",
@@ -159,15 +169,14 @@ public class AudioSettingsScreen extends Screen {
         return Component.translatable(HeardPlayers.isMuted(id) ? "gui.riffcraft.unmute" : "gui.riffcraft.mute");
     }
 
-    /** 谁在弹有变化就重排控件（一秒内多次也只重排一次）。 */
+    /** 列表成员（按稳定顺序）有变化才只重排那几行。 */
     @Override
     public void tick() {
         super.tick();
         List<java.util.UUID> now = new ArrayList<>();
-        for (HeardPlayers.Heard h : HeardPlayers.activeWithin(System.nanoTime(), HEARD_WINDOW_NANOS)) {
-            if (now.size() < MAX_HEARD_ROWS) now.add(h.id());
-        }
-        if (!now.equals(shownHeard)) rebuildWidgets();
+        for (HeardPlayers.Row r : HeardPlayers.rows(System.nanoTime(), HEARD_WINDOW_NANOS)) now.add(r.id());
+        now = now.subList(0, Math.min(now.size(), rowCap));
+        if (!now.equals(shownHeard)) buildOthers();
     }
 
     private void reloadDevices() {
@@ -243,14 +252,18 @@ public class AudioSettingsScreen extends Screen {
         heading(g, "gui.riffcraft.group_gain", hx, levelY + 6);
         heading(g, "gui.riffcraft.group_guitar", hx, pickY + 6);
         heading(g, "gui.riffcraft.group_others", hx, othersY + 6);
-        if (heardNames.isEmpty()) {
+        if (shownRows.isEmpty()) {
             g.drawCenteredString(font, Component.translatable("gui.riffcraft.nobody_playing"), cx, listY + 8, 0xFF888888);
         }
-        for (int i = 0; i < heardNames.size(); i++) {
-            HeardPlayers.Heard h = heardNames.get(i);
-            String n = font.plainSubstrByWidth(h.name(), 148 - 44 - 6);
+        for (int i = 0; i < shownRows.size(); i++) {
+            HeardPlayers.Row r = shownRows.get(i);
+            String n = font.plainSubstrByWidth(r.name(), 148 - 50 - 6);
             g.drawString(font, n, left + (i % 2) * 152 + 2, listY + (i / 2) * 14 + 2,
-                    HeardPlayers.isMuted(h.id()) ? 0xFF808080 : 0xFFFFFFFF);
+                    r.active() && !r.muted() ? 0xFFFFFFFF : 0xFF808080);
+        }
+        if (hiddenRows > 0) {
+            g.drawString(font, Component.translatable("gui.riffcraft.more_players", hiddenRows),
+                    left + 2, listY + rowCap / 2 * 14 + 2, 0xFF888888);
         }
 
         // 输入电平表：−60…0 dB，刻度、峰值保持（1.5 秒）、降噪门限（蓝线）

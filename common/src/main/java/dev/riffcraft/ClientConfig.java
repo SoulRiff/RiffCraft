@@ -39,10 +39,8 @@ public final class ClientConfig {
     public static final Value<Boolean> HEAR_OTHERS = CONFIG.bool("play", "hearOthers", true);
     /** 其他玩家演奏的音量（0～2，1 = 原样）。 */
     public static final Value<Double> OTHER_PLAYERS_VOLUME = CONFIG.doubleRange("play", "otherPlayersVolume", 1.0, 0.0, 2.0);
-    /** 被你静音的玩家 UUID（字符串）。 */
-    public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", s -> {
-        try { java.util.UUID.fromString(s); return true; } catch (IllegalArgumentException e) { return false; }
-    });
+    /** 被你静音的玩家："uuid" 或 "uuid|最后已知名字"。 */
+    public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", dev.riffcraft.jam.client.HeardPlayers::validEntry);
 
     private ClientConfig() {}
 

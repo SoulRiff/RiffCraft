@@ -486,5 +486,6 @@
  "gui.riffcraft.others_volume": "Others' volume",
  "gui.riffcraft.nobody_playing": "Nobody nearby is playing",
  "gui.riffcraft.mute": "Mute",
- "gui.riffcraft.unmute": "Unmute"
+ "gui.riffcraft.unmute": "Unmute",
+ "gui.riffcraft.more_players": "+%s more"
 }

@@ -486,5 +486,6 @@
  "gui.riffcraft.others_volume": "其他玩家音量",
  "gui.riffcraft.nobody_playing": "附近没有人在弹奏",
  "gui.riffcraft.mute": "静音",
- "gui.riffcraft.unmute": "取消静音"
+ "gui.riffcraft.unmute": "取消静音",
+ "gui.riffcraft.more_players": "还有 %s 位……"
 }

@@ -56,4 +56,43 @@ class HeardPlayersTest {
         ClientConfig.reloadFrom(dir);
         assertFalse(HeardPlayers.isMuted(a));
     }
+
+    @Test
+    void rowOrderIsStableUnderAlternatingActivity() {
+        HeardPlayers.noteActive(a, "Ann", 10 * SEC);
+        HeardPlayers.noteActive(b, "Bob", 10 * SEC + 1);
+        for (int i = 0; i < 6; i++) {
+            HeardPlayers.noteActive(i % 2 == 0 ? a : b, i % 2 == 0 ? "Ann" : "Bob", 11 * SEC + i);
+            assertEquals(List.of(a, b), HeardPlayers.rows(12 * SEC, 5 * SEC).stream().map(HeardPlayers.Row::id).toList());
+        }
+    }
+
+    @Test
+    void mutedSilentPlayerIsListedWithLastNameAndCanBeUnmuted() {
+        HeardPlayers.noteActive(a, "Ann", 10 * SEC);
+        HeardPlayers.toggleMuted(a, "Ann");
+        HeardPlayers.noteActive(b, "Bob", 11 * SEC);
+        var rows = HeardPlayers.rows(100 * SEC, 3 * SEC);   // nobody active any more
+        assertEquals(1, rows.size());
+        assertEquals("Ann", rows.get(0).name());
+        assertFalse(rows.get(0).active());
+        assertTrue(rows.get(0).muted());
+        ClientConfig.reloadFrom(dir);
+        assertTrue(HeardPlayers.isMuted(a));
+        HeardPlayers.toggleMuted(a, "Ann");
+        assertFalse(HeardPlayers.isMuted(a));
+        assertTrue(HeardPlayers.rows(100 * SEC, 3 * SEC).isEmpty());
+    }
+
+    @Test
+    void activeRowsComeBeforeSilentMutedAndNameRefreshes() {
+        HeardPlayers.setMuted(a, "OldName", true);
+        HeardPlayers.noteActive(b, "Bob", 10 * SEC);
+        assertEquals(List.of(b, a), HeardPlayers.rows(10 * SEC, 3 * SEC).stream().map(HeardPlayers.Row::id).toList());
+        HeardPlayers.noteActive(a, "NewName", 10 * SEC);
+        var r = HeardPlayers.rows(10 * SEC, 3 * SEC);
+        assertEquals(2, r.size());
+        ClientConfig.reloadFrom(dir);
+        assertEquals("NewName", HeardPlayers.rows(100 * SEC, 3 * SEC).get(0).name());
+    }
 }
