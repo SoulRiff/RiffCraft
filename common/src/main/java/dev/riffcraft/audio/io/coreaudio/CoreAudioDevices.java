@@ -106,6 +106,30 @@ public final class CoreAudioDevices {
         return getInt(id, PROP_LATENCY, scope) + getInt(id, PROP_SAFETY_OFFSET, scope) + getInt(id, PROP_BUFFER_FRAME_SIZE, SCOPE_GLOBAL);
     }
 
+    /** 设备的传输类型是蓝牙（kAudioDevicePropertyTransportType = 'blue' / 'blea'）。 */
+    public static boolean isBluetooth(int id) {
+        int t = getInt(id, PROP_TRANSPORT_TYPE, SCOPE_GLOBAL);
+        return t == TRANSPORT_BLUETOOTH || t == TRANSPORT_BLUETOOTH_LE;
+    }
+
+    /**
+     * 按名字找设备并判断是不是蓝牙：1 是、0 不是、-1 找不到。空名字 = 系统默认设备。
+     * 名字可能来自别的后端（OpenAL），按 {@link dev.riffcraft.audio.io.DeviceNames#resolve} 的规则对上。
+     */
+    public static int isBluetooth(String name, boolean input) {
+        if (name == null || name.isEmpty()) {
+            int id = getInt(SYSTEM_OBJECT, input ? PROP_DEFAULT_INPUT : PROP_DEFAULT_OUTPUT, SCOPE_GLOBAL);
+            return id == 0 ? -1 : isBluetooth(id) ? 1 : 0;
+        }
+        List<Device> all = all();
+        List<String> names = new ArrayList<>();
+        for (Device d : all) if ((input ? d.inputChannels() : d.outputChannels()) > 0) names.add(d.name());
+        String resolved = dev.riffcraft.audio.io.DeviceNames.resolve(name, names);
+        if (resolved == null) return -1;
+        for (Device d : all) if (d.name().equals(resolved)) return isBluetooth(d.id()) ? 1 : 0;
+        return -1;
+    }
+
     static boolean isAlive(int id) {
         return getInt(id, PROP_IS_ALIVE, SCOPE_GLOBAL) != 0;
     }

@@ -29,6 +29,8 @@ final class CoreAudioLib {
     static final int PROP_LATENCY = fourcc("ltnc");
     static final int PROP_SAFETY_OFFSET = fourcc("saft");
     static final int PROP_IS_ALIVE = fourcc("livn");
+    static final int PROP_TRANSPORT_TYPE = fourcc("tran");
+    static final int TRANSPORT_BLUETOOTH = fourcc("blue"), TRANSPORT_BLUETOOTH_LE = fourcc("blea");
 
     // ---- AudioUnit ----
     static final int K_AUDIO_UNIT_TYPE_OUTPUT = fourcc("auou"), K_SUBTYPE_HAL = fourcc("ahal"), K_MANUFACTURER_APPLE = fourcc("appl");

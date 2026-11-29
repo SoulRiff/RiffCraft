@@ -3,7 +3,7 @@ package dev.riffcraft.client;
 import dev.riffcraft.ClientConfig;
 import dev.riffcraft.audio.AudioEngine;
 import dev.riffcraft.audio.ChainConfig;
-import dev.riffcraft.audio.io.DeviceHints;
+import dev.riffcraft.audio.io.BluetoothCallMode;
 import dev.riffcraft.audio.io.DeviceNames;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.block.PedalboardBlockEntity;
@@ -83,10 +83,16 @@ public final class ClientAudio {
     private static boolean announced;
     private static String btWarned = "";
 
-    /** 引擎实际用的（或设定里的）输入/输出是蓝牙耳机的通话模式。 */
+    /** 引擎正在用的输入/输出会让蓝牙耳机进通话模式。实际设备名为空（系统默认、后端没报名字）时才看设定里的名字。 */
     public static boolean usingBluetoothHandsFree() {
-        return DeviceHints.isBluetoothMic(ENGINE.actualInput()) || DeviceHints.isBluetoothHandsFree(ENGINE.actualOutput())
-                || DeviceHints.isBluetoothMic(ClientConfig.INPUT_DEVICE.get()) || DeviceHints.isBluetoothHandsFree(ClientConfig.OUTPUT_DEVICE.get());
+        String in = ENGINE.actualInput(), out = ENGINE.actualOutput();
+        return BluetoothCallMode.active(in == null || in.isEmpty() ? ClientConfig.INPUT_DEVICE.get() : in,
+                out == null || out.isEmpty() ? ClientConfig.OUTPUT_DEVICE.get() : out);
+    }
+
+    /** 蓝牙通话模式的完整建议（按平台：Windows 改用 Stereo 那一项或有线；macOS 换一个输入）。 */
+    public static String bluetoothAdviceKey() {
+        return BluetoothCallMode.MAC ? "gui.riffcraft.bt_handsfree.mac" : "gui.riffcraft.bt_handsfree";
     }
 
     private static PlayRules.Verdict verdict(Player p) {
@@ -180,9 +186,10 @@ public final class ClientAudio {
                     : Component.translatable("message.riffcraft.start", dev), true);
             // 蓝牙耳机通话模式：在聊天栏提醒一次（同一组设备本次游戏只提醒一次）
             String pair = in + "|" + ENGINE.actualOutput();
+            BluetoothCallMode.clearCache();   // 刚打开设备：重新查（默认设备可能变了）
             if (usingBluetoothHandsFree() && !pair.equals(btWarned)) {
                 btWarned = pair;
-                player.displayClientMessage(Component.translatable("gui.riffcraft.bt_handsfree").withStyle(ChatFormatting.YELLOW), false);
+                player.displayClientMessage(Component.translatable(bluetoothAdviceKey()).withStyle(ChatFormatting.YELLOW), false);
             }
         }
         lastConfig = build(mc, player, guitar).withPickups(
