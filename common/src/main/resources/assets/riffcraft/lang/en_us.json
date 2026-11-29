@@ -487,5 +487,11 @@
  "gui.riffcraft.nobody_playing": "Nobody nearby is playing",
  "gui.riffcraft.mute": "Mute",
  "gui.riffcraft.unmute": "Unmute",
- "gui.riffcraft.more_players": "+%s more"
+ "gui.riffcraft.more_players": "+%s more",
+ "gui.riffcraft.others_output": "Others' audio output: %s",
+ "gui.riffcraft.others_output.off": "not open",
+ "gui.riffcraft.others_output.ok": "working",
+ "gui.riffcraft.others_output.retrying": "can't open, retrying",
+ "gui.riffcraft.others_output.gave_up": "unavailable (change Options › Sound › Device to retry)",
+ "message.riffcraft.remote_output_gave_up": "RiffCraft: can't open a second audio output for hearing other players — change Options › Sound › Device to retry"
 }

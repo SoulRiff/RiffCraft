@@ -487,5 +487,11 @@
  "gui.riffcraft.nobody_playing": "附近没有人在弹奏",
  "gui.riffcraft.mute": "静音",
  "gui.riffcraft.unmute": "取消静音",
- "gui.riffcraft.more_players": "还有 %s 位……"
+ "gui.riffcraft.more_players": "还有 %s 位……",
+ "gui.riffcraft.others_output": "其他玩家声音输出：%s",
+ "gui.riffcraft.others_output.off": "未打开",
+ "gui.riffcraft.others_output.ok": "正常",
+ "gui.riffcraft.others_output.retrying": "打不开，正在重试",
+ "gui.riffcraft.others_output.gave_up": "不可用（在 选项 › 音乐和声音 › 设备 里换个设备可重试）",
+ "message.riffcraft.remote_output_gave_up": "RiffCraft：无法另开一路音频输出来播放其他玩家的声音——在 选项 › 音乐和声音 › 设备 里换一下设备即可重试"
 }

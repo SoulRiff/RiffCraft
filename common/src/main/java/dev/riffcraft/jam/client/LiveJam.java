@@ -46,6 +46,7 @@ public final class LiveJam {
 
     public static void onLogin() {
         session = true;
+        OUTPUT.resetForSession();   // 上一会话的"放弃"最多持续一个会话
         try {
             if (!tapAdded) {
                 RiffCraftApi.addOutputTap(CAPTURE);
@@ -85,11 +86,15 @@ public final class LiveJam {
         switch (outputAction(session, level != null, hear, OUTPUT.running())) {
             case START -> OUTPUT.start(soundDevice());
             case STOP -> OUTPUT.stop();
-            case NONE -> { if (OUTPUT.running()) OUTPUT.start(soundDevice()); }   // 设备选项变了会重开
+            case NONE -> { if (OUTPUT.running()) OUTPUT.start(soundDevice()); }   // 设备选项变了：播放中也会关掉旧设备、立刻用新设备重开
         }
         if (level == null || me == null) {
             RemoteMix.global().setListener(RemoteMix.Listener.SILENT);
             return;
+        }
+        if (OUTPUT.status().takeGiveUpNotice()) {   // 每个会话只提示一次
+            me.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.remote_output_gave_up")
+                    .withStyle(net.minecraft.ChatFormatting.YELLOW), false);
         }
         float gain = RemoteMix.listenerGain(hear,
                 mc.options.getSoundSourceVolume(SoundSource.MASTER),
@@ -102,6 +107,9 @@ public final class LiveJam {
             return e instanceof Player p ? p.getEyePosition() : null;
         }, eye);
     }
+
+    /** K 菜单"其他玩家"一栏显示用。 */
+    public static OutputStatus.Status outputStatus() { return OUTPUT.status().get(); }
 
     public enum OutputAction { START, STOP, NONE }
 

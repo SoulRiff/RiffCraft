@@ -31,7 +31,7 @@ public class AudioSettingsScreen extends Screen {
     private int inputIndex, outputIndex;
     private boolean testing;
     private List<FormattedCharSequence> warnLines = List.of();
-    private int warnTop, meterY, infoY, devY, levelY, pickY, othersY, listY;
+    private int warnTop, meterY, infoY, devY, levelY, pickY, othersY, listY, outStatusY;
     private List<java.util.UUID> shownHeard = List.of();
     private final List<net.minecraft.client.gui.components.AbstractWidget> othersWidgets = new ArrayList<>();
     private List<HeardPlayers.Row> shownRows = List.of();
@@ -128,6 +128,8 @@ public class AudioSettingsScreen extends Screen {
         rowCap = height >= 290 ? 4 : 2;   // 窗口矮就只留一排
         buildOthers();
         y += rowCap / 2 * 14 + 12;
+        outStatusY = y - 2;   // "其他玩家声音输出"状态行
+        y += 10;
 
         addRenderableWidget(Button.builder(testLabel(), b -> {
             if (ClientAudio.isPlaying()) return;
@@ -265,6 +267,20 @@ public class AudioSettingsScreen extends Screen {
             g.drawString(font, Component.translatable("gui.riffcraft.more_players", hiddenRows),
                     left + 2, listY + rowCap / 2 * 14 + 2, 0xFF888888);
         }
+        var os = dev.riffcraft.jam.client.LiveJam.outputStatus();
+        Component outSt = Component.translatable("gui.riffcraft.others_output",
+                Component.translatable(dev.riffcraft.jam.client.OutputStatus.key(os.state())));
+        if (!os.reason().isEmpty() && os.state() != dev.riffcraft.jam.client.OutputStatus.State.OK) {
+            outSt = outSt.copy().append(" (" + os.reason() + ")");
+        }
+        int stColor = switch (os.state()) {
+            case OK -> 0xFF80C080;
+            case RETRYING -> 0xFFE0C040;
+            case GAVE_UP -> 0xFFE06060;
+            case OFF -> 0xFF888888;
+        };
+        g.drawString(font, net.minecraft.locale.Language.getInstance().getVisualOrder(font.substrByWidth(outSt, W - 4)),
+                left + 2, outStatusY, stColor, false);
 
         // 输入电平表：−60…0 dB，刻度、峰值保持（1.5 秒）、降噪门限（蓝线）
         float peak = ClientAudio.ENGINE.isRunning() ? ClientAudio.ENGINE.inputPeak() : 0;
