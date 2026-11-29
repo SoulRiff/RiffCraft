@@ -8,8 +8,7 @@ import com.sun.jna.Pointer;
 import com.sun.jna.ptr.PointerByReference;
 import dev.riffcraft.audio.io.DefaultDeviceWatch;
 import dev.riffcraft.audio.io.FloatRing;
-import dev.riffcraft.audio.io.JitterGate;
-import dev.riffcraft.audio.io.RingTrim;
+import dev.riffcraft.audio.io.RingRender;
 import dev.riffcraft.audio.io.LatencyEstimate;
 import dev.riffcraft.audio.io.RealtimeProcessor;
 import org.slf4j.Logger;
@@ -20,7 +19,8 @@ import static dev.riffcraft.audio.io.coreaudio.CoreAudioLib.*;
 /**
  * macOS 低延迟后端（借鉴库乐队）：输入、输出各一个 AUHAL，I/O 缓冲设为 blockFrames；
  * 输入回调把所选声道放进无锁环形缓冲，输出渲染回调取出后直接在实时线程里跑效果链。
- * 环形缓冲积压超过 2 块就丢弃到 1 块，保证延迟有上限。按输入设备的实际采样率处理，不改系统设置。
+ * 环形缓冲积压超过 2 块就丢弃到 1 块，保证延迟有上限（取数、漂移纠正、去爆音见 {@link RingRender}）。
+ * 按输入设备的实际采样率处理，不改系统设置。
  */
 public final class CoreAudioBackend implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
@@ -43,7 +43,7 @@ public final class CoreAudioBackend implements AutoCloseable {
     // 只在实时线程里使用的预分配缓冲
     private final float[] inTmp = new float[MAX_FRAMES], mono = new float[MAX_FRAMES], side = new float[MAX_FRAMES];
     private final float[] gains = new float[2];
-    private final JitterGate jitter = new JitterGate();
+    private RingRender render;
     private volatile int underruns, drops, maxInFrames, maxOutFrames;
     private volatile float outPeak;
 
@@ -67,6 +67,7 @@ public final class CoreAudioBackend implements AutoCloseable {
         this.channel = Math.min(channel, inChannels - 1);
         sampleRate = CoreAudioDevices.sampleRate(inDev.id());
         ring = new FloatRing(MAX_FRAMES * 2);  // 至少能装下两次最大的输入块
+        render = new RingRender(sampleRate, MAX_FRAMES);
 
         inUnit = newHalUnit();
         Memory one = intMem(1), zero = intMem(0);
@@ -144,16 +145,12 @@ public final class CoreAudioBackend implements AutoCloseable {
         try {
             int nBuf = ioData.getInt(0);
             if (frames > MAX_FRAMES || nBuf < 1) return 0;
-            // 积压超过两个 I/O 块：丢到只剩一个，延迟不累积（按输入、输出里较大的 I/O 块计算）
-            int drop = RingTrim.framesToDrop(ring.available(), frames, inIo, outIo);
-            if (drop > 0) { ring.skip(drop); drops++; }
+            // 积压超过两个 I/O 块：丢到只剩一个，延迟不累积；时钟漂移每块 ±1 个插值样本慢慢纠正；
+            // 断流/丢弃处保持衰减、交叉淡化（RingRender + Declick），不在波形中间硬切
             if (frames > maxOutFrames) maxOutFrames = frames;
-            if (jitter.canRead(ring.available(), frames, inIo)) {
-                ring.read(mono, frames);
-            } else {
-                underruns++;
-                java.util.Arrays.fill(mono, 0, frames, 0f);   // 还没攒够：这一块静音，下次从完整数据继续
-            }
+            render.render(ring, mono, frames, inIo, outIo);
+            underruns = render.underruns();
+            drops = render.drops();
             RealtimeProcessor p = processor;
             if (p != null) {
                 gains[0] = gains[1] = 1f;   // 处理器没设置增益时按 1 处理
@@ -200,8 +197,8 @@ public final class CoreAudioBackend implements AutoCloseable {
 
     /** 诊断信息（每次调用后输出峰值清零）。 */
     public String diag() {
-        String d = String.format("in=%s(%d) out=%s ioIn=%d ioOut=%d maxCbIn=%d maxCbOut=%d ring=%d underruns=%d drops=%d outPeak=%.3f",
-                inDev.name(), channel, outDev.name(), inIo, outIo, maxInFrames, maxOutFrames, ring.available(), underruns, drops, outPeak);
+        String d = String.format("in=%s(%d) out=%s ioIn=%d ioOut=%d maxCbIn=%d maxCbOut=%d ring=%d underruns=%d drops=%d drift=+%d/-%d outPeak=%.3f",
+                inDev.name(), channel, outDev.name(), inIo, outIo, maxInFrames, maxOutFrames, ring.available(), underruns, drops, render.driftDrops(), render.driftDups(), outPeak);
         outPeak = 0;
         return d;
     }

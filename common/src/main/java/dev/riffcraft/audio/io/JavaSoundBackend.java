@@ -12,6 +12,8 @@ public final class JavaSoundBackend implements AudioBackend {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     private static final float SR = 48000f;
     private final OutputQueuePolicy policy = OutputQueuePolicy.DEFAULT;
+    private final Declick declick = new Declick(SR);
+    private long framesWritten;
 
     private TargetDataLine in;
     private SourceDataLine out;
@@ -111,13 +113,20 @@ public final class JavaSoundBackend implements AudioBackend {
     @Override
     public void writeBlock(float[] mono, float gainL, float gainR) {
         int queuedBlocks = (out.getBufferSize() - out.available()) / outBytes.length;
-        if (policy.shouldDrop(queuedBlocks)) return;
+        if (policy.shouldDrop(queuedBlocks)) {   // 积压：丢掉这一块；下一块和被丢那块的开头交叉淡化，不硬切
+            declick.drop(mono, 0, blockFrames);
+            return;
+        }
+        // 写进去的都已经播完（第一次启动或断流，线路在放静音）：这一块从 0 淡入
+        if (out.available() >= out.getBufferSize() && out.getLongFramePosition() >= framesWritten) declick.gap();
+        declick.clean(mono, blockFrames);
         PcmCodec.toStereo16(mono, gainL, gainR, outShorts, blockFrames);
         for (int i = 0; i < outShorts.length; i++) {
             outBytes[i * 2] = (byte) outShorts[i];
             outBytes[i * 2 + 1] = (byte) (outShorts[i] >> 8);
         }
         out.write(outBytes, 0, outBytes.length);
+        framesWritten += blockFrames;
     }
 
     @Override

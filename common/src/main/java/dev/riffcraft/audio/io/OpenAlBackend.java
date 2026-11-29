@@ -27,6 +27,7 @@ public final class OpenAlBackend implements AudioBackend {
     private static final long READ_TIMEOUT_NS = 200_000_000L;
 
     private final OutputQueuePolicy policy = OutputQueuePolicy.DEFAULT;
+    private final Declick declick = new Declick(SR);
 
     private long capDev, playDev, ctx;
     private ALCapabilities alCaps;
@@ -159,7 +160,14 @@ public final class OpenAlBackend implements AudioBackend {
         int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
         for (int i = 0; i < processed; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
         int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
-        if (policy.shouldDrop(queued) || freeBuffers.isEmpty()) return;  // 积压：丢掉这一块，延迟不累积
+        if (policy.shouldDrop(queued) || freeBuffers.isEmpty()) {   // 积压：丢掉这一块，延迟不累积
+            declick.drop(mono, 0, blockFrames);   // 下一块和被丢那块的开头交叉淡化，不硬切
+            return;
+        }
+        // 声源已经停了（第一次启动，或排队的块全播完、断流成了静音）：这一块从 0 淡入
+        boolean playing = alGetSourcei(source, AL_SOURCE_STATE) == AL_PLAYING;
+        if (!playing) declick.gap();
+        declick.clean(mono, blockFrames);
 
         PcmCodec.toStereo16(mono, gainL, gainR, outArr, blockFrames);
         outBuf.clear();
@@ -169,7 +177,6 @@ public final class OpenAlBackend implements AudioBackend {
         alSourceQueueBuffers(source, buf);
         queued++;
 
-        boolean playing = alGetSourcei(source, AL_SOURCE_STATE) == AL_PLAYING;
         if (policy.needsRestart(playing, queued)) alSourcePlay(source);  // 首次启动或断流后恢复
     }
 
