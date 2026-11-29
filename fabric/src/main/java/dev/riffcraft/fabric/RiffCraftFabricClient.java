@@ -87,6 +87,8 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
             ScreenEvents.beforeRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeBeforeRender(s));
             ScreenEvents.afterRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeAfterRender(s, g));
         });
+        // 模型 JSON 的 neoforge_data 元素发光（LED / 宝石灯）→ Fabric Rendering API emissive 材质
+        EmissiveModels.register();
         // MovementInputUpdateEvent / RegisterItemDecorationsEvent / 手臂姿势 / 第一人称变换：见 mixin 包
     }
 
