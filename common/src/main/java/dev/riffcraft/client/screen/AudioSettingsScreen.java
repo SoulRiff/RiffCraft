@@ -5,8 +5,11 @@ import dev.riffcraft.audio.AudioEngine;
 import dev.riffcraft.audio.io.LatencyEstimate;
 import dev.riffcraft.client.ClientAudio;
 import net.minecraft.client.gui.GuiGraphics;
+import dev.riffcraft.jam.client.HeardPlayers;
+import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
@@ -19,13 +22,17 @@ public class AudioSettingsScreen extends Screen {
             ? new String[]{"auto", "coreaudio", "openal", "javasound"} : new String[]{"auto", "openal", "javasound"};
     private static final int[] BUFFERS = {64, 128, 256, 512};
     private static final int W = 300;
+    /** 多久之内有声音就算"正在听到"。 */
+    private static final long HEARD_WINDOW_NANOS = 3_000_000_000L;
+    private static final int MAX_HEARD_ROWS = 4;
 
     private final Screen parent;
     private List<String> inputs = new ArrayList<>(), outputs = new ArrayList<>();
     private int inputIndex, outputIndex;
     private boolean testing;
     private List<FormattedCharSequence> warnLines = List.of();
-    private int warnTop, meterY, infoY, devY, levelY, pickY;
+    private int warnTop, meterY, infoY, devY, levelY, pickY, othersY, listY;
+    private List<java.util.UUID> shownHeard = List.of();
     private float peakHoldDb = -60f;
     private long peakHoldAt;
 
@@ -104,6 +111,32 @@ public class AudioSettingsScreen extends Screen {
                 .bounds(left, y, W, 20).build());
         y += 24;
 
+        othersY = y;
+        addRenderableWidget(Button.builder(hearLabel(), b -> {
+            ClientConfig.HEAR_OTHERS.set(!ClientConfig.HEAR_OTHERS.get());
+            b.setMessage(hearLabel());
+        }).bounds(left, y, 148, 20).build());
+        addRenderableWidget(new PercentSlider(left + 152, y, 148, Component.translatable("gui.riffcraft.others_volume"),
+                ClientConfig.OTHER_PLAYERS_VOLUME.get() / 2.0, v -> ClientConfig.OTHER_PLAYERS_VOLUME.set(v * 2.0)));
+        y += 24;
+
+        listY = y;
+        List<HeardPlayers.Heard> heard = HeardPlayers.activeWithin(System.nanoTime(), HEARD_WINDOW_NANOS);
+        if (heard.size() > MAX_HEARD_ROWS) heard = heard.subList(0, MAX_HEARD_ROWS);
+        List<java.util.UUID> ids = new ArrayList<>();
+        for (int i = 0; i < heard.size(); i++) {
+            HeardPlayers.Heard h = heard.get(i);
+            ids.add(h.id());
+            int bx = left + (i % 2) * 152 + 148 - 44, by = y + (i / 2) * 14;
+            addRenderableWidget(Button.builder(muteLabel(h.id()), b -> {
+                HeardPlayers.toggleMuted(h.id());
+                b.setMessage(muteLabel(h.id()));
+            }).bounds(bx, by, 44, 12).build());
+        }
+        shownHeard = ids;
+        heardNames = heard;
+        y += 2 * 14 + 4;
+
         addRenderableWidget(Button.builder(testLabel(), b -> {
             if (ClientAudio.isPlaying()) return;
             testing = !testing;
@@ -113,6 +146,28 @@ public class AudioSettingsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(left + 152, y, 148, 20).build());
         infoY = y + 26;
+    }
+
+    private List<HeardPlayers.Heard> heardNames = List.of();
+
+    private Component hearLabel() {
+        return Component.translatable("gui.riffcraft.hear_others",
+                ClientConfig.HEAR_OTHERS.get() ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF);
+    }
+
+    private static Component muteLabel(java.util.UUID id) {
+        return Component.translatable(HeardPlayers.isMuted(id) ? "gui.riffcraft.unmute" : "gui.riffcraft.mute");
+    }
+
+    /** 谁在弹有变化就重排控件（一秒内多次也只重排一次）。 */
+    @Override
+    public void tick() {
+        super.tick();
+        List<java.util.UUID> now = new ArrayList<>();
+        for (HeardPlayers.Heard h : HeardPlayers.activeWithin(System.nanoTime(), HEARD_WINDOW_NANOS)) {
+            if (now.size() < MAX_HEARD_ROWS) now.add(h.id());
+        }
+        if (!now.equals(shownHeard)) rebuildWidgets();
     }
 
     private void reloadDevices() {
@@ -187,6 +242,16 @@ public class AudioSettingsScreen extends Screen {
         heading(g, "gui.riffcraft.group_device", hx, devY + 6);
         heading(g, "gui.riffcraft.group_gain", hx, levelY + 6);
         heading(g, "gui.riffcraft.group_guitar", hx, pickY + 6);
+        heading(g, "gui.riffcraft.group_others", hx, othersY + 6);
+        if (heardNames.isEmpty()) {
+            g.drawCenteredString(font, Component.translatable("gui.riffcraft.nobody_playing"), cx, listY + 8, 0xFF888888);
+        }
+        for (int i = 0; i < heardNames.size(); i++) {
+            HeardPlayers.Heard h = heardNames.get(i);
+            String n = font.plainSubstrByWidth(h.name(), 148 - 44 - 6);
+            g.drawString(font, n, left + (i % 2) * 152 + 2, listY + (i / 2) * 14 + 2,
+                    HeardPlayers.isMuted(h.id()) ? 0xFF808080 : 0xFFFFFFFF);
+        }
 
         // 输入电平表：−60…0 dB，刻度、峰值保持（1.5 秒）、降噪门限（蓝线）
         float peak = ClientAudio.ENGINE.isRunning() ? ClientAudio.ENGINE.inputPeak() : 0;
@@ -252,4 +317,23 @@ public class AudioSettingsScreen extends Screen {
 
     @Override
     public boolean isPauseScreen() { return false; }
+
+    /** 0～200% 的滑条。 */
+    private static final class PercentSlider extends AbstractSliderButton {
+        private final Component label;
+        private final java.util.function.DoubleConsumer onChange;
+
+        PercentSlider(int x, int y, int w, Component label, double value, java.util.function.DoubleConsumer onChange) {
+            super(x, y, w, 20, Component.empty(), Math.max(0, Math.min(1, value)));
+            this.label = label;
+            this.onChange = onChange;
+            updateMessage();
+        }
+
+        @Override
+        protected void updateMessage() { setMessage(label.copy().append(String.format(": %d%%", Math.round(value * 200)))); }
+
+        @Override
+        protected void applyValue() { onChange.accept(value); }
+    }
 }

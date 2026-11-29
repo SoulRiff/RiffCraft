@@ -15,7 +15,7 @@ public final class ServerConfig {
     /** 听得到别人演奏的距离（格）。 */
     public static final Value<Integer> LIVE_AUDIO_RANGE = CONFIG.intRange("liveAudio", "range", 48, 8, 128);
     /** 每个玩家每秒最多上传的音频字节数，超出的包被丢弃。 */
-    public static final Value<Integer> LIVE_AUDIO_MAX_BPS = CONFIG.intRange("liveAudio", "maxBytesPerSecond", 16384, 4096, 65536);
+    public static final Value<Integer> LIVE_AUDIO_MAX_BPS = CONFIG.intRange("liveAudio", "maxBytesPerSecond", 16384, 8192, 65536);
 
     private ServerConfig() {}
 

@@ -172,8 +172,9 @@ public final class LiveAudioRelay {
         return out;
     }
 
-    /** 客户端处理函数：只转交给当前的 {@link LiveAudioSink}。 */
+    /** 客户端处理函数：先登记发送者（K 菜单的"正在听到"列表），再转交给当前的 {@link LiveAudioSink}。 */
     public static void onClientPacket(LiveAudioPayload.LiveAudioDown p) {
+        dev.riffcraft.jam.client.HeardPlayersFeed.note(p);
         LiveAudioSink.current().accept(p);
     }
 }

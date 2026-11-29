@@ -177,7 +177,7 @@ class LiveAudioRelayTest {
         ServerConfig.reloadFrom(dir);
         assertFalse(ServerConfig.LIVE_AUDIO_ENABLED.get());
         assertEquals(128, ServerConfig.LIVE_AUDIO_RANGE.get());
-        assertEquals(4096, ServerConfig.LIVE_AUDIO_MAX_BPS.get());
+        assertEquals(8192, ServerConfig.LIVE_AUDIO_MAX_BPS.get());
         ServerConfig.LIVE_AUDIO_ENABLED.set(true);
         ServerConfig.reloadFrom(dir);
         assertTrue(ServerConfig.LIVE_AUDIO_ENABLED.get());

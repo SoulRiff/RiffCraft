@@ -480,5 +480,11 @@
  "tooltip.riffcraft.t814ce.spec.pickups": "Pickups: magnetic pickup system with preamp",
  "tooltip.riffcraft.t814ce.spec.bridge": "Bridge: ebony",
  "tooltip.riffcraft.t814ce.spec.controls": "Controls: side-mounted volume, treble, bass",
- "tooltip.riffcraft.t814ce.spec.hardware": "Hardware: gold"
+ "tooltip.riffcraft.t814ce.spec.hardware": "Hardware: gold",
+ "gui.riffcraft.group_others": "Other players",
+ "gui.riffcraft.hear_others": "Hear others: %s",
+ "gui.riffcraft.others_volume": "Others' volume",
+ "gui.riffcraft.nobody_playing": "Nobody nearby is playing",
+ "gui.riffcraft.mute": "Mute",
+ "gui.riffcraft.unmute": "Unmute"
 }

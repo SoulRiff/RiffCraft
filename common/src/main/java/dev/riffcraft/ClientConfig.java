@@ -35,6 +35,15 @@ public final class ClientConfig {
     /** 踩钉目标效果器：维度|x|y|z|槽位（在效果器板界面里设置）；空 = 未绑定。 */
     public static final Value<String> FOOTSWITCH_TARGET = CONFIG.string("play", "footswitchTarget", "", v -> true);
 
+    /** 听别人演奏的总开关。 */
+    public static final Value<Boolean> HEAR_OTHERS = CONFIG.bool("play", "hearOthers", true);
+    /** 其他玩家演奏的音量（0～2，1 = 原样）。 */
+    public static final Value<Double> OTHER_PLAYERS_VOLUME = CONFIG.doubleRange("play", "otherPlayersVolume", 1.0, 0.0, 2.0);
+    /** 被你静音的玩家 UUID（字符串）。 */
+    public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", s -> {
+        try { java.util.UUID.fromString(s); return true; } catch (IllegalArgumentException e) { return false; }
+    });
+
     private ClientConfig() {}
 
     public static void save() { CONFIG.save(); }
