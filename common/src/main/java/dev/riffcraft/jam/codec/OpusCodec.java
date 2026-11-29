@@ -7,13 +7,16 @@ import io.github.jaredmdobson.concentus.OpusException;
 
 /**
  * Opus 编解码封装（Concentus，纯 Java）：48 kHz 单声道、20 ms 一帧（960 样本）。
- * 编码器：AUDIO（音乐）模式、复杂度 5、VBR，暂不开 FEC。构造后每次调用不再分配内存。
- * 实例非线程安全。
- * 注意：Concentus 每次调用约分配 100 KB，因此绝不能在音频回调线程上使用本编解码器。
+ * 编码器：AUDIO（音乐）模式、复杂度 5、VBR，暂不开 FEC。包装层本身不分配内存（暂存缓冲在构造时分配），
+ * 但 Concentus 内部每次调用约分配 100 KB，因此绝不能在音频回调线程上使用本编解码器。
+ * <p>线程：实例非线程安全，且带状态——每路发出的流用一个 Encoder，每个远端声音用一个 Decoder，不要共享。
+ * <p>缓冲：输入至少 960 个 float；输出至少 960 个 float；编码输出字节数组建议 1275（Opus 单包上限）。
  */
 public final class OpusCodec {
     public static final int SAMPLE_RATE = 48000;
     public static final int FRAME = 960;
+    /** 编码输出缓冲的最小长度（Opus 单包上限）。 */
+    public static final int MAX_PACKET = 1275;
     private static final int COMPLEXITY = 5;
 
     private OpusCodec() {}
@@ -38,8 +41,12 @@ public final class OpusCodec {
             enc.setUseInbandFEC(false);
         }
 
-        /** 编码一帧（960 个 float，超出 [-1,1] 的被截断）；返回写入 out 的字节数。 */
+        /**
+         * 编码一帧（pcm20ms 至少 960 个 float，超出 [-1,1] 的被截断，NaN 当 0）；返回写入 out 的字节数。
+         * @throws IllegalStateException out 短于 {@link #MAX_PACKET}（1275，Opus 单包上限；更小的缓冲会让 Concentus 悄悄截断码率）或编码器内部出错
+         */
         public int encode(float[] pcm20ms, byte[] out) {
+            if (out.length < MAX_PACKET) throw new IllegalStateException("out buffer must be >= " + MAX_PACKET + " bytes");
             for (int i = 0; i < FRAME; i++) {
                 float v = pcm20ms[i];
                 if (!(v > -1f)) v = v != v ? 0f : -1f;   // NaN -> 0
@@ -66,9 +73,23 @@ public final class OpusCodec {
             }
         }
 
-        /** 解码一个包到 out（至少 960 个 float）；返回样本数。 */
+        private int badPackets;
+
+        /** 累计的坏包数（被丢弃并改走丢包补偿的包）。 */
+        public int badPackets() { return badPackets; }
+
+        /**
+         * 解码一个包到 out（至少 960 个 float）；返回样本数。永不抛异常（包来自网络，不可信）：
+         * pkt 为空、len 不合法或 Concentus 解码失败时，计入 {@link #badPackets()} 并改用 {@link #conceal}。
+         */
         public int decode(byte[] pkt, int len, float[] out) {
-            return run(pkt, len, out);
+            if (pkt == null || len <= 0 || len > pkt.length) { badPackets++; return conceal(out); }
+            try {
+                return run(pkt, len, out);
+            } catch (RuntimeException e) {   // OpusException 在 run 里已转成 IllegalStateException
+                badPackets++;
+                return conceal(out);
+            }
         }
 
         /** 丢包补偿：生成一帧 PLC 输出；返回样本数。 */

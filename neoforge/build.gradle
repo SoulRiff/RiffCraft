@@ -44,6 +44,7 @@ dependencies {
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
     // Opus 编解码：打进 jar 并 relocate（见 shadowJar），避免与其他模组的同名库冲突
     implementation 'io.github.jaredmdobson:concentus:1.0.2'
+    forgeRuntimeLibrary 'io.github.jaredmdobson:concentus:1.0.2'   // 开发运行时让非 mod 库进入模块层
     shadowBundle 'io.github.jaredmdobson:concentus:1.0.2'
     shadowBundle project(path: ':common', configuration: 'transformProductionNeoForge')
 }
@@ -51,6 +52,7 @@ dependencies {
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    exclude 'META-INF/maven/io.github.jaredmdobson/**'
     relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
     // Concentus 的 BSD 许可要求二进制分发附带版权声明与免责声明
     from(rootProject.file('licenses/concentus-LICENSE.txt')) { into 'META-INF/licenses' }

@@ -60,6 +60,7 @@ processResources {
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    exclude 'META-INF/maven/io.github.jaredmdobson/**'
     relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
     // Concentus 的 BSD 许可要求二进制分发附带版权声明与免责声明
     from(rootProject.file('licenses/concentus-LICENSE.txt')) { into 'META-INF/licenses' }

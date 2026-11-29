@@ -98,6 +98,32 @@ class OpusCodecTest {
     }
 
     @Test
+    void garbageAndBadLengthFallBackToConceal() {
+        OpusCodec.Decoder dec = OpusCodec.decoder();
+        float[] out = new float[OpusCodec.FRAME];
+        byte[] garbage = new byte[200];
+        new java.util.Random(7).nextBytes(garbage);
+        int bad = 0;
+        for (byte[] pkt : new byte[][] {garbage, new byte[] {(byte) 0xFF}, new byte[0]}) {
+            dec.decode(pkt, pkt.length, out);
+            for (float v : out) { assertFalse(Float.isNaN(v)); assertTrue(Math.abs(v) <= 1.0f); }
+        }
+        int before = dec.badPackets();
+        assertEquals(OpusCodec.FRAME, dec.decode(garbage, garbage.length + 50, out));   // len > pkt.length
+        assertEquals(before + 1, dec.badPackets());
+        assertEquals(OpusCodec.FRAME, dec.decode(null, 10, out));
+        assertEquals(OpusCodec.FRAME, dec.decode(garbage, -1, out));
+        assertEquals(before + 3, dec.badPackets());
+        for (float v : out) { assertFalse(Float.isNaN(v)); assertTrue(Math.abs(v) <= 1.0f); }
+    }
+
+    @Test
+    void encodeIntoTooSmallBufferThrowsIllegalState() {
+        OpusCodec.Encoder enc = OpusCodec.encoder(48_000);
+        assertThrows(IllegalStateException.class, () -> enc.encode(distortedChord(), new byte[1]));
+    }
+
+    @Test
     void noPerCallAllocation() {
         var mx = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         org.junit.jupiter.api.Assumptions.assumeTrue(mx.isThreadAllocatedMemorySupported());

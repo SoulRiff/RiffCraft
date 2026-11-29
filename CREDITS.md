@@ -32,6 +32,6 @@ Sources for body and other headstock measurements are noted inline in `tools/mod
 联机弹奏（jam）的音频编码使用 [Concentus](https://github.com/lostromb/concentus)（`io.github.jaredmdobson:concentus:1.0.2`，Opus 的纯 Java 移植），随 jar 打包并重定位到 `dev.riffcraft.shaded.concentus`。
 Jam audio is encoded with Concentus 1.0.2, a pure-Java port of Opus, bundled and relocated to `dev.riffcraft.shaded.concentus`.
 
-- 版权 Copyright：Logan Stromberg (lostromb)、Jean-Marc Valin / Xiph.Org Foundation、Skype Limited、Broadcom、Mozilla 等 Opus 贡献者。
+- 版权 Copyright：by various holding parties, including (but not limited to) Skype Limited, Xiph.Org Foundation, CSIRO, Microsoft Corporation, Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry, Logan Stromberg（与许可证文件一致）。
 - 许可证 Licence：BSD-3-Clause 风格；全文见仓库 [licenses/concentus-LICENSE.txt](licenses/concentus-LICENSE.txt)，并随每个发布 jar 打包在 `META-INF/licenses/concentus-LICENSE.txt`。
   Full text: `licenses/concentus-LICENSE.txt`, also bundled in every release jar at `META-INF/licenses/concentus-LICENSE.txt`.
