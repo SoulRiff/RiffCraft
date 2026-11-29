@@ -58,21 +58,61 @@ class RingRenderTest {
         assertTrue(tape.maxJump < MAX_JUMP, "jump " + tape.maxJump);
     }
 
-    @Test void fastInputClockIsCorrectedWithoutTrims() {
+    /** 输入每 every 块多给（sign=+1）或少给（-1）1 个样本；返回后一半里每块是否纠正过的最长连续段，并检查纠正速率。 */
+    void clockOffset(int every, int sign, int blocks) {
         warmUp();
-        for (int k = 0; k < 20_000; k++) { input(k % 4 == 0 ? B + 1 : B); render(B); }   // 输入快约 0.2%
+        int half = blocks / 2, corrected = 0, run = 0, maxRun = 0;
+        for (int k = 0; k < blocks; k++) {
+            int before = rr.driftDrops() + rr.driftDups();
+            input(k % every == 0 ? B + sign : B);
+            render(B);
+            boolean c = rr.driftDrops() + rr.driftDups() != before;
+            run = c ? run + 1 : 0;
+            maxRun = Math.max(maxRun, run);
+            if (k >= half && c) corrected++;
+        }
+        int expected = half / every;   // 稳态时纠正速率应当等于实际漂移
+        assertTrue(corrected > expected * 0.85 && corrected < expected * 1.15, "corrected " + corrected + " expected " + expected);
+        assertTrue(maxRun <= 1, "corrections must never run once per block: " + maxRun);
         assertEquals(0, rr.drops());
-        assertTrue(rr.driftDrops() > 0);
-        assertTrue(ring.available() <= 3 * B);
         assertTrue(tape.maxJump < MAX_JUMP, "jump " + tape.maxJump);
     }
 
-    @Test void slowInputClockIsCorrectedWithoutUnderruns() {
+    @Test void fastInputClockIsCorrectedAtTheDriftRate() {
+        clockOffset(8, +1, 40_000);   // 输入快约 0.1%
+        assertEquals(0, rr.driftDups());
+        assertTrue(ring.available() <= 2 * B);
+    }
+
+    @Test void slowInputClockIsCorrectedAtTheDriftRate() {
         int u0 = warmUp();
-        for (int k = 0; k < 20_000; k++) { input(k % 4 == 0 ? B - 1 : B); render(B); }   // 输入慢约 0.2%
+        clockOffset(8, -1, 40_000);   // 输入慢约 0.1%
         assertEquals(u0, rr.underruns());
-        assertTrue(rr.driftDups() > 0);
-        assertTrue(tape.maxJump < MAX_JUMP, "jump " + tape.maxJump);
+        assertEquals(0, rr.driftDrops());
+    }
+
+    @Test void fasterDriftIsStillCorrectedWithoutTrims() {
+        clockOffset(4, +1, 40_000);   // 约 0.2%
+    }
+
+    @Test void sameClockWithCallbackJitterIsNeverCorrected() {
+        for (double p : new double[]{0.005, 0.05, 0.3}) {
+            RingRender r = new RingRender(48000, 4096);
+            FloatRing q = new FloatRing(8192);
+            java.util.Random rnd = new java.util.Random(42);
+            int owed = 0;
+            for (int k = 0; k < 40_000; k++) {
+                owed += B;
+                if (owed >= 2 * B || rnd.nextDouble() >= p) {   // 输入回调有时晚到一块，之后一次补两块
+                    src.fill(in, 0, owed);
+                    q.write(in, owed);
+                    owed = 0;
+                }
+                r.render(q, out, B, B, B);
+            }
+            assertEquals(0, r.driftDrops() + r.driftDups(), "jitter p=" + p);
+            assertEquals(0, r.drops(), "jitter p=" + p);
+        }
     }
 
     @Test void largeInputBlocksDoNotTriggerDriftCorrection() {

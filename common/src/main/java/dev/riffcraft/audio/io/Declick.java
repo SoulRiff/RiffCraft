@@ -6,7 +6,7 @@ package dev.riffcraft.audio.io;
  *   <li>欠载 {@link #underrun}：把最后一个输出样本保持住，在 FADE 个样本内线性衰减到 0（不在波形中间直接归零），
  *       之后恢复的数据从 0 淡入。</li>
  *   <li>丢弃 {@link #drop}：丢掉的那段数据的开头（= 刚才播放内容的真正延续）先存起来，下一块正常数据和它交叉淡化，
- *       从旧内容平滑过渡到新内容。不增加延迟：丢掉的量不变。</li>
+ *       从旧内容平滑过渡到新内容（淡化中途又丢也接得上）。不增加延迟：丢掉的量不变。</li>
  *   <li>设备那边已经断流（输出变成了静音，比如 OpenAL 声源播完停了）{@link #gap}：下一块从 0 淡入。</li>
  * </ul>
  * 没有任何事件时 {@link #clean} 原样不动（干净的音频与以前逐位相同）。
@@ -66,13 +66,22 @@ public final class Declick {
 
     /**
      * 即将丢掉 skipped[off..off+n) 这一段（它紧接在刚输出的内容后面）：存下开头最多 FADE 个样本，
-     * 下一块正常数据和它交叉淡化。已经有一段在等着淡化时保留原来那段（它才是已播放内容的延续）。
+     * 下一块正常数据和它交叉淡化。上一次的交叉淡化还没走完时，存下的是"正在播放的混合"的延续
+     * （被丢这段按当前进度和旧的延续混合），所以接着淡化也是连续的。
      */
     public void drop(float[] skipped, int off, int n) {
-        if (xLeft > 0) return;
         int k = Math.min(fade, n);
         if (k <= 0) return;
-        System.arraycopy(skipped, off, xbuf, 0, k);
+        if (xLeft > 0) {
+            int i0 = xN - xLeft, m = Math.min(xLeft, k);
+            for (int j = 0; j < m; j++) {   // 往上走：读的位置 i0+j 不小于写的位置 j
+                float g = (i0 + j + 1f) / (xN + 1f);
+                xbuf[j] = skipped[off + j] * g + xbuf[i0 + j] * (1f - g);
+            }
+            if (k > m) System.arraycopy(skipped, off + m, xbuf, m, k - m);
+        } else {
+            System.arraycopy(skipped, off, xbuf, 0, k);
+        }
         xN = xLeft = k;
     }
 

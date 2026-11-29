@@ -110,7 +110,7 @@ class DeclickTest {
         assertFalse(d.transitioning());
     }
 
-    @Test void secondDropKeepsTheFirstContinuation() {
+    @Test void twoDropsBeforeAnyPlaybackStaySmooth() {
         Declick d = new Declick(SR);
         Sine s = new Sine();
         Tape t = new Tape();
@@ -120,6 +120,22 @@ class DeclickTest {
         s.fill(skipped, 0, B); d.drop(skipped, 0, B);
         for (int k = 0; k < 4; k++) { s.fill(b, 0, B); d.clean(b, B); t.add(b, B); }
         assertTrue(t.maxJump < MAX_JUMP, "jump " + t.maxJump);
+    }
+
+    @Test void dropDuringCrossfadeRebuildsTheContinuation() {
+        // 丢 → 播一块（交叉淡化还没走完）→ 再丢 → 播：第二次丢弃也不能跳变
+        Declick d = new Declick(SR);
+        Sine s = new Sine();
+        Tape t = new Tape();
+        float[] b = new float[B], skipped = new float[400];
+        for (int k = 0; k < 7; k++) { s.fill(b, 0, B); d.clean(b, B); t.add(b, B); }
+        s.fill(skipped, 0, 400); d.drop(skipped, 0, 400);
+        s.fill(b, 0, B); d.clean(b, B); t.add(b, B);
+        assertTrue(d.transitioning());   // 192 的淡化只走了 128
+        s.fill(skipped, 0, 300); d.drop(skipped, 0, 300);
+        for (int k = 0; k < 4; k++) { s.fill(b, 0, B); d.clean(b, B); t.add(b, B); }
+        assertTrue(t.maxJump < MAX_JUMP, "jump " + t.maxJump);
+        assertFalse(d.transitioning());
     }
 
     @Test void gapFadesInFromSilence() {

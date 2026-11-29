@@ -4,18 +4,25 @@ package dev.riffcraft.audio.io;
  * 输出回调从环形缓冲取一块（只在输出线程用；零分配、无锁）：硬裁剪（{@link RingTrim}）→ 取数闸门（{@link JitterGate}）
  * → 时钟漂移纠正 → {@link Declick} 去爆音。CoreAudio 输出回调用它；纯逻辑，可单独测试。
  *
- * <p>漂移纠正：输入、输出是两个时钟时积压会慢慢涨或跌。每个窗口（至少 32 块，且盖住输入块的两个周期）统计取数前积压的最小值；
- * 开始播放（或裁剪/欠载）后的第一个窗口的最小值当作正常水位。之后连续两个窗口都比它高出 max(8, frames/4) 以上 →
- * 下一个窗口每块多读 1 个样本，把中间相邻两个合成一个；都比它低这么多 → 每块少读 1 个样本，中间插一个插值样本。
- * 一个样本听不出来，这样多数时候用不着硬裁剪/欠载。积压稳定的干净音频永远不会触发（与以前逐位相同、延迟不变）。
+ * <p>漂移纠正（按比例）：输入、输出是两个时钟时积压会慢慢涨或跌。每个窗口（约 128 块，取输入块周期的整数倍）
+ * 统计取数前积压的<b>平均值</b>（偶尔一个回调晚到只让平均值动一两个样本）。开始播放（或裁剪/欠载）后第一个窗口的平均值
+ * 当作正常水位。之后偏离超过 max(32, frames/4) 时，按 偏离 / {@value #GAIN_BLOCKS} 的速率（每块最多 0.5 个样本）纠正：
+ * 累加到 1 个样本就在那一块多读 1 个、把中间相邻两个合成一个（或少读 1 个、插一个插值样本）。稳态时纠正速率正好等于
+ * 实际漂移（0.1% 的偏差 ≈ 每 8 块纠正 1 个样本），不会连续每块都纠正，音高几乎不动。
+ * 积压稳定的干净音频永远不会触发（与以前逐位相同、延迟不变）。
  */
 public final class RingRender {
-    static final int MIN_WINDOW = 32;
+    static final int WINDOW = 128;
+    /** 偏离多少样本时每块纠正 1 个样本（比例系数的倒数）。 */
+    static final int GAIN_BLOCKS = 256;
+    static final double MAX_RATE = 0.5;
 
     private final Declick declick;
     private final JitterGate jitter = new JitterGate();
     private final float[] tmp;
-    private int winMin = Integer.MAX_VALUE, winCount, mode, streak, lastDir, ref = -1;
+    private long winSum;
+    private int winCount;
+    private double ref = Double.NaN, rate, acc;
     private int underruns, drops, driftDrops, driftDups;
 
     public RingRender(double sampleRate, int maxFrames) {
@@ -41,7 +48,11 @@ public final class RingRender {
             resetWindow();
             return;
         }
-        int dir = drop > 0 || frames < 4 ? 0 : mode;
+        int dir = 0;
+        if (rate != 0 && drop == 0 && frames >= 4) {
+            acc += Math.abs(rate);
+            if (acc >= 1) { acc -= 1; dir = rate > 0 ? 1 : -1; }
+        }
         if (dir > 0 && avail >= frames + 1) {
             ring.read(tmp, frames + 1);   // 多读 1 个，中间两个合成一个
             int k = frames / 2;
@@ -64,24 +75,24 @@ public final class RingRender {
     }
 
     private void track(int avail, int frames, int inIo, int outIo) {
-        if (avail < winMin) winMin = avail;
-        int window = Math.max(MIN_WINDOW, 2 * ((inIo + frames - 1) / frames) + 2);
+        winSum += avail;
+        int cycle = Math.max(1, Math.round((float) inIo / frames));
+        int window = (WINDOW + cycle - 1) / cycle * cycle;
         if (++winCount < window) return;
-        if (ref < 0) ref = winMin;   // 开始（或裁剪/欠载）后第一个完整窗口：记下正常水位
-        int dev = winMin - ref, margin = Math.max(8, frames / 4);
-        int dir = dev > margin ? 1 : dev < -margin ? -1 : 0;
-        streak = dir != 0 && dir == lastDir ? streak + 1 : dir != 0 ? 1 : 0;
-        lastDir = dir;
-        mode = streak >= 2 ? dir : 0;   // 连续两个窗口都偏同一边才纠正（偶尔一个输入回调晚到不算）
-        winMin = Integer.MAX_VALUE;
+        double mean = (double) winSum / winCount;
+        winSum = 0;
         winCount = 0;
+        if (Double.isNaN(ref)) { ref = mean; return; }   // 开始（或裁剪/欠载）后第一个完整窗口：记下正常水位
+        double dev = mean - ref;
+        if (Math.abs(dev) <= Math.max(32, frames / 4)) { rate = 0; acc = 0; return; }
+        rate = Math.max(-MAX_RATE, Math.min(MAX_RATE, dev / GAIN_BLOCKS));
     }
 
     private void resetWindow() {
-        winMin = Integer.MAX_VALUE;
+        winSum = 0;
         winCount = 0;
-        mode = streak = lastDir = 0;
-        ref = -1;
+        ref = Double.NaN;
+        rate = acc = 0;
     }
 
     public int underruns() { return underruns; }
