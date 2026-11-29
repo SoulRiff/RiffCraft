@@ -13,7 +13,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.ShortBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 
 import static org.lwjgl.openal.AL10.*;
 import static org.lwjgl.openal.ALC10.*;
@@ -24,6 +26,7 @@ import static org.lwjgl.openal.ALC10.*;
  * 上下文是线程局部的（ALC_EXT_thread_local_context），不碰游戏自己的当前上下文，也不受游戏重载声音系统影响。
  * 每 10 ms 一块（{@link RemoteMix#BLOCK_FRAMES}），最多排 4 块（≈40 ms）；欠载自动重启播放。
  * 循环里零分配：缓冲 id 用 int 数组，PCM 用预分配的堆外 ShortBuffer。
+ * <p>生命周期（打开/重开/退避/放弃）与设备操作分开：设备是 {@link Device}，测试里用假的。
  */
 public final class RemoteMixOutput {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
@@ -34,22 +37,34 @@ public final class RemoteMixOutput {
     /** 设备断开（不算失败）后重开前的等待。 */
     private static final long REOPEN_NANOS = 1_000_000_000L;
 
+    /** 一个打开的输出设备（只在输出线程里用）。 */
+    interface Device {
+        /** 打开；不可恢复时抛 {@link FatalOutputException}，其他异常按退避重试。返回实际打开的设备名（"" = 默认）。 */
+        String open(String name);
+
+        /** 补满队列一次；返回 false = 设备断开。 */
+        boolean pump(RemoteMix.Bus bus);
+
+        void close();
+    }
+
     private final RemoteMix.Bus bus;
+    private final Supplier<Device> devices;
     private volatile Thread thread;
     private volatile String deviceName = "";
-    /** 设备选项变了：播放中也会关掉当前设备、清零退避、立刻用新设备重开。读的一方用 getAndSet 消费。 */
-    private final java.util.concurrent.atomic.AtomicBoolean deviceChanged = new java.util.concurrent.atomic.AtomicBoolean();
+    /** 线程在跑时设备选项变了：播放中也会关掉当前设备、清零退避、立刻用新设备重开。输出线程用 getAndSet 消费。 */
+    private final AtomicBoolean deviceChanged = new AtomicBoolean();
+    /** 每次设备选项变化加 1（持锁）：输出线程据此判断"放弃"是否针对的还是当前设备。 */
+    private int deviceGen;
     /** 不可恢复的错误（缺 ALC_EXT_thread_local_context）后不再重试，直到换设备或下次登录（{@link #resetForSession}）。 */
     private volatile boolean gaveUp;
     private final OutputStatus status = new OutputStatus();
 
-    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
-    public OutputStatus status() { return status; }
+    public RemoteMixOutput(RemoteMix.Bus bus) { this(bus, OpenAlDevice::new); }
 
-    /** 登录时调：上一会话的"放弃"不带进新会话。 */
-    public synchronized void resetForSession() {
-        gaveUp = false;
-        status.reset();
+    RemoteMixOutput(RemoteMix.Bus bus, Supplier<Device> devices) {
+        this.bus = bus;
+        this.devices = devices;
     }
 
     /** 打不开设备时的退避：5 s → 10 s → 20 s …，最多 60 s。failures 从 1 开始。 */
@@ -64,26 +79,40 @@ public final class RemoteMixOutput {
         FatalOutputException(String m) { super(m); }
     }
 
-    public RemoteMixOutput(RemoteMix.Bus bus) { this.bus = bus; }
+    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
+    public OutputStatus status() { return status; }
 
     public boolean running() { return thread != null; }
 
+    /** 登录时调：上一会话的"放弃"不带进新会话，也重新允许提示一次。 */
+    public synchronized void resetForSession() {
+        gaveUp = false;
+        status.resetSession();
+    }
+
     /**
      * 启动（幂等，可每 tick 调）。device 为空 = 系统默认设备。设备在输出线程里打开，不卡调用者。
-     * device 和上次不同：清零退避并立刻重试（之前放弃了也会重新开始）。
+     * device 和上次不同：清掉"放弃"；线程在跑就让它关掉旧设备、立刻开新设备。
+     * 新建线程时不会带着旧的"换设备"标记（否则第一次打开会马上关掉重开）。
      */
     public synchronized void start(String device) {
         String d = device == null ? "" : device;
-        if (!d.equals(deviceName)) {
+        boolean changed = !d.equals(deviceName);
+        if (changed) {
             deviceName = d;
-            deviceChanged.set(true);
+            deviceGen++;
             gaveUp = false;
-            status.reset();
-            Thread t = thread;
-            if (t != null) LockSupport.unpark(t);
+            status.resetState();
         }
-        if (thread != null) return;
+        if (thread != null) {
+            if (changed) {
+                deviceChanged.set(true);
+                LockSupport.unpark(thread);
+            }
+            return;
+        }
         if (gaveUp) return;
+        deviceChanged.set(false);
         Thread t = new Thread(this::run, "RiffCraft-JamOut");
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY + 2);
@@ -91,9 +120,13 @@ public final class RemoteMixOutput {
         t.start();
     }
 
-    public synchronized void stop() {
-        Thread t = thread;
-        thread = null;
+    /** 停止并等输出线程收尾（最多 1 s）。不持锁等待，免得和线程的"放弃"提交互相卡住。 */
+    public void stop() {
+        Thread t;
+        synchronized (this) {
+            t = thread;
+            thread = null;
+        }
         if (t != null) {
             LockSupport.unpark(t);
             try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -109,16 +142,24 @@ public final class RemoteMixOutput {
         boolean warned = false;
         while (alive(me)) {
             long wait;
+            int gen;
+            synchronized (this) { gen = deviceGen; }
             try {
                 playUntilStoppedOrDisconnected(me);
-                failures = 0;          // 正常结束或设备断开：很快重开
+                failures = 0;          // 正常结束、设备断开或换设备：很快重开
                 wait = REOPEN_NANOS;
             } catch (FatalOutputException e) {
-                LOG.warn("Remote player audio unavailable ({}); other players will not be heard", e.getMessage());
-                gaveUp = true;
-                status.gaveUp(e.getMessage());
-                if (thread == me) thread = null;   // 不拿锁：stop() 可能正拿着锁在 join 我们
-                return;
+                synchronized (this) {
+                    // 只有设备没换过、也没被 stop/重启替换时才放弃；否则这次失败作废，接着用新设备试
+                    if (gen == deviceGen && thread == me) {
+                        LOG.warn("Remote player audio unavailable ({}); other players will not be heard", e.getMessage());
+                        gaveUp = true;
+                        status.gaveUp(e.getMessage());
+                        thread = null;
+                        return;
+                    }
+                }
+                wait = 0;
             } catch (Throwable t) {
                 failures++;
                 wait = backoffNanos(failures);
@@ -137,15 +178,37 @@ public final class RemoteMixOutput {
     }
 
     private void playUntilStoppedOrDisconnected(Thread me) {
-        long dev = 0, ctx = 0;
-        int source = 0;
-        int[] buffers = new int[NUM_BUFFERS];
-        int[] free = new int[NUM_BUFFERS];
-        int freeCount = 0;
-        ShortBuffer pcm = null;
-        boolean ctxSet = false;
+        Device dev = devices.get();
         try {
-            String name = deviceName;
+            String opened = dev.open(deviceName);
+            LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
+            status.opened();
+            while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
+                if (!dev.pump(bus)) {
+                    LOG.warn("Remote player audio device disconnected; reopening");
+                    return;
+                }
+                LockSupport.parkNanos(2_000_000L);
+            }
+        } finally {
+            dev.close();
+        }
+    }
+
+    // ---------------- 真实的 OpenAL 设备
+
+    private static final class OpenAlDevice implements Device {
+        private long dev, ctx;
+        private int source;
+        private final int[] buffers = new int[NUM_BUFFERS];
+        private final int[] free = new int[NUM_BUFFERS];
+        private int freeCount, loops;
+        private ShortBuffer pcm;
+        private final float[] mix = new float[FRAMES * 2];
+        private boolean ctxSet, disconnectExt;
+
+        @Override
+        public String open(String name) {
             dev = name.isEmpty() ? 0 : alcOpenDevice(name);
             if (dev == 0) {
                 if (!name.isEmpty()) LOG.warn("Remote player audio: device '{}' failed, using default", name);
@@ -155,7 +218,7 @@ public final class RemoteMixOutput {
             if (dev == 0) throw new IllegalStateException("OpenAL output open failed");
             ALCCapabilities alcCaps = ALC.createCapabilities(dev);
             if (!alcCaps.ALC_EXT_thread_local_context) throw new FatalOutputException("ALC_EXT_thread_local_context not supported");
-            boolean disconnectExt = alcCaps.ALC_EXT_disconnect;
+            disconnectExt = alcCaps.ALC_EXT_disconnect;
             // 关掉 HRTF：我们送的是已经声像好的立体声，HRTF 会给吉他音色上色
             int[] attrs = alcCaps.ALC_SOFT_HRTF
                     ? new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, SOFTHRTF.ALC_HRTF_SOFT, ALC_FALSE, 0}
@@ -175,44 +238,43 @@ public final class RemoteMixOutput {
             System.arraycopy(buffers, 0, free, 0, NUM_BUFFERS);
             freeCount = NUM_BUFFERS;
             pcm = MemoryUtil.memAllocShort(FRAMES * 2);
-            float[] mix = new float[FRAMES * 2];
-            LOG.info("Remote player audio output open: '{}'", name.isEmpty() ? "default" : name);
+            return name;
+        }
 
-            int loops = 0;
-            status.opened();
-            while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
-                int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
-                for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
-                int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
-                while (freeCount > 0 && queued < NUM_BUFFERS) {
-                    bus.mix(mix, FRAMES);
-                    for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
-                    int b = free[--freeCount];
-                    alBufferData(b, AL_FORMAT_STEREO16, pcm, SR);
-                    alSourceQueueBuffers(source, b);
-                    queued++;
-                }
-                if (queued >= 2 && alGetSourcei(source, AL_SOURCE_STATE) != AL_PLAYING) alSourcePlay(source);   // 首次或欠载后
-                if (disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0) {
-                    LOG.warn("Remote player audio device disconnected; reopening");
-                    return;
-                }
-                LockSupport.parkNanos(2_000_000L);
+        @Override
+        public boolean pump(RemoteMix.Bus bus) {
+            int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
+            for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
+            int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+            while (freeCount > 0 && queued < NUM_BUFFERS) {
+                bus.mix(mix, FRAMES);
+                for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
+                int b = free[--freeCount];
+                alBufferData(b, AL_FORMAT_STEREO16, pcm, SR);
+                alSourceQueueBuffers(source, b);
+                queued++;
             }
-        } finally {
+            if (queued >= 2 && alGetSourcei(source, AL_SOURCE_STATE) != AL_PLAYING) alSourcePlay(source);   // 首次或欠载后
+            return !(disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0);
+        }
+
+        @Override
+        public void close() {
             if (ctxSet) {
                 if (source != 0) {
                     alSourceStop(source);
                     alSourcei(source, AL_BUFFER, 0);
                     alDeleteSources(source);
+                    source = 0;
                 }
                 if (buffers[0] != 0) alDeleteBuffers(buffers);
                 EXTThreadLocalContext.alcSetThreadContext(0);
                 AL.setCurrentThread(null);
+                ctxSet = false;
             }
-            if (ctx != 0) alcDestroyContext(ctx);
-            if (dev != 0) alcCloseDevice(dev);
-            if (pcm != null) MemoryUtil.memFree(pcm);
+            if (ctx != 0) { alcDestroyContext(ctx); ctx = 0; }
+            if (dev != 0) { alcCloseDevice(dev); dev = 0; }
+            if (pcm != null) { MemoryUtil.memFree(pcm); pcm = null; }
         }
     }
 }

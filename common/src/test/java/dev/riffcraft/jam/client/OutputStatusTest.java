@@ -27,7 +27,7 @@ class OutputStatusTest {
         s.stopped();   // 登出时线程停下：放弃状态保留
         assertEquals(GAVE_UP, s.state());
         assertEquals("no ext", s.get().reason());
-        s.reset();     // 新会话 / 换设备
+        s.resetState();   // 换设备
         assertEquals(OFF, s.state());
     }
 
@@ -40,7 +40,7 @@ class OutputStatusTest {
         assertTrue(s.takeGiveUpNotice());
         assertFalse(s.takeGiveUpNotice(), "only once");
         assertFalse(s.takeGiveUpNotice());
-        s.reset();                 // 下次登录
+        s.resetSession();          // 下次登录
         s.gaveUp("no ext");
         assertTrue(s.takeGiveUpNotice(), "again in the next session");
     }
@@ -48,5 +48,15 @@ class OutputStatusTest {
     @Test void langKeys() {
         assertEquals("gui.riffcraft.others_output.gave_up", OutputStatus.key(GAVE_UP));
         assertEquals("gui.riffcraft.others_output.ok", OutputStatus.key(OK));
+    }
+
+    @Test void deviceChangeDoesNotReArmTheNotice() {
+        OutputStatus s = new OutputStatus();
+        s.gaveUp("no ext");
+        assertTrue(s.takeGiveUpNotice());
+        s.resetState();            // 同一会话里换设备
+        s.gaveUp("no ext");        // 又放弃
+        assertEquals(GAVE_UP, s.state());
+        assertFalse(s.takeGiveUpNotice(), "no second notice in the same session");
     }
 }
