@@ -2,7 +2,7 @@
 
 **Plug your real electric guitar into Minecraft.** Play live through your audio interface — pedals, amps and cabinets included — and hear your tone right there in the world.
 
-NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md)
+NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.1 · [中文说明](README.md)
 
 ## Features
 
@@ -16,6 +16,9 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md
 - **Display**: guitar stand, wall hanger and glass display case.
 - **Hardware-style UIs**: amp and pedal screens are the actual front panels, with knobs you drag.
 - **Shaders**: every texture ships LabPBR normal and specular maps; works with shader packs and vanilla-style PBR resource packs.
+- **Live multiplayer audio**: when another player strums, you hear their *processed* guitar in real time if you are nearby (48 blocks by default), with distance fade and left/right panning. Listeners **don't need an audio interface**; ordinary headphones or speakers are enough. The "Other players" group in the **K** menu lets you switch it on or off, set the volume (0-200%), mute individual players, and shows the output status.
+  - Server owners can switch it off or tune it in `config/riffcraft-server.json` (`liveAudio`: `enabled`, `range`, `maxBytesPerSecond`).
+  - Bluetooth tip: don't use a headset's own microphone as the input. That puts it in hands-free "call mode" with poor sound and high latency. Use your interface or the built-in mic as input and keep the headset for output only; the K menu shows a warning when it detects this.
 - Six pick gauges, survival recipes and block drops.
 - **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to the output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
 
@@ -32,8 +35,8 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md
 ./gradlew :neoforge:runClient   # dev client (NeoForge)
 ./gradlew :fabric:runClient     # dev client (Fabric)
 ./gradlew build                 # builds both jars; drop the one for your loader into .minecraft/mods:
-#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar
-#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar
+#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar
+#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar
 ```
 - **NeoForge**: NeoForge 1.21.1. **Fabric**: Fabric Loader 0.16.14 or newer, and Fabric API (nothing else is required).
 - Layout: `common/` (all game code and assets) plus `neoforge/` and `fabric/`; see [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0.

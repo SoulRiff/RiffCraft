@@ -74,6 +74,19 @@ public static final DeferredItem<PedalItem> FLANGER_ITEM =
 RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));   // 音频线程：只拷贝
 ```
 
+**把别的声音混进玩家听到的世界声（`RemoteMix`，客户端）**：联机演奏声就是走这条路。附属模组（比如以后的 Loop 投影、鼓机）实现 `dev.riffcraft.jam.client.RemoteMix.MixSource`，用 `RemoteMix.addSource(src)` 加入、`RemoteMix.removeSource(src)` 移除。混音器按 `position()` 做距离衰减（线性平方、范围 48 格）和左右声像，再输出到独立的 OpenAL 设备，不需要声卡。
+```java
+RemoteMix.addSource(new RemoteMix.MixSource() {
+    private volatile Vec3 pos = Vec3.ZERO;            // 主线程每 tick 换一个新的不可变 Vec3
+    public Vec3 position() { return pos; }             // null = 位置未知，不混入
+    public boolean read(float[] block, int frames) {   // 音频输出线程；frames 通常 480（10 ms @ 48 kHz，单声道）
+        return myLoop.copyNext(block, frames);         // false = 这一块没声音
+    }
+});
+```
+- **线程契约**：`read()` 在音频输出线程里每 10 ms 调一次——**不分配、不加锁、不做 I/O**，也别调 MC 的 API；欠载就返回 false 或补零，不要等。`position()` 同样在音频线程调，只返回已经存好的引用。
+- 来源列表是写时复制的数组，`addSource`/`removeSource` 可在任意线程调用，不阻塞音频线程。
+
 **线程规则**：`Effect`、`AmpProcessor`、`ChainStage` 产生的处理器、`AudioTap` 都在音频线程里调用——不分配、不加锁、不做 I/O；和主线程交换数据用 volatile 或无锁环形缓冲。
 **客户端/服务器**：声音只在本地客户端生成；`ChainStage`/`AudioTap` 只在客户端有意义，注册放在客户端设置里。
 
@@ -357,9 +370,9 @@ public interface JackHost {
 
 后续可考虑（需要时再做，欢迎 PR）：
 1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
-2. 新的信号图节点类型（声源：鼓机、采样器）与多声源混音。
+2. 新的信号图节点类型（声源：鼓机、采样器）。（多声源混音的入口已有：`RemoteMix.addSource`，见 §0。）
 3. 把纯逻辑（`audio.dsp`、`signal`、`ui`、`api`）拆成独立的 `riffcraft-api` 构件发布到 Maven。
-4. 服务器端的"音频转发"接口（多人乐队），可能直接对接语音模组。
+4. 服务器端的"音频转发"接口：J1 已有内置转发（`riffcraft:live_audio_up/down`，见 ARCHITECTURE-AND-PORTING §8）；对接语音模组仍可考虑。
 
 ---
 

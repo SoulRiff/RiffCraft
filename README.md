@@ -3,7 +3,7 @@
 **把你的电吉他接进 Minecraft。** 用声卡（音频接口）实时弹奏，经过效果器、箱头和箱体，在游戏世界里听到处理后的吉他声。
 **Plug your real electric guitar into Minecraft** — play live through your audio interface, pedals, amps and cabinets, and hear it in the world.
 
-NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.en.md)
+NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.1 · [English](README.en.md)
 
 ## 能做什么 / Features
 
@@ -17,6 +17,9 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.e
 - **展示**：三脚架、墙挂、玻璃展示柜。
 - **实物面板界面**：箱头、效果器的界面就是设备本身的面板，旋钮可拖动。
 - **光影**：所有贴图带 LabPBR 法线/高光图；兼容光影包与原版风 PBR 材质包。
+- **联机实时演奏声**：别的玩家弹琴时，附近（默认 48 格内）的你能实时听到他们**处理后**的吉他声，有距离衰减和左右声像。听的人**不需要声卡/音频接口**，普通耳机或扬声器就行。**K** 菜单里的"其他玩家"可开关、调音量（0–200%）、单独屏蔽某个玩家，并显示声音输出状态。
+  - 服主可以在 `config/riffcraft-server.json` 里关掉或调整（`liveAudio`：`enabled`、`range`、`maxBytesPerSecond`）。
+  - 蓝牙耳机提示：别用耳机自带的麦克风做输入，否则会切到"通话模式"，音质差、延迟高；输入用声卡或内置麦克风，耳机只当输出。游戏里检测到时 K 菜单会显示警告。
 - 拨片 6 种厚度、生存模式配方与掉落。
 - **开放 API（v2，两个加载器通用）**：附属模组可以加效果器、音箱、吉他，在信号链里插入处理（Loop、录音），监听输出与演奏事件——见 [docs/EXTENDING.md](docs/EXTENDING.md) §0。
 
@@ -26,8 +29,8 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.e
 ./gradlew :neoforge:runClient   # 开发版游戏（NeoForge）
 ./gradlew :fabric:runClient     # 开发版游戏（Fabric）
 ./gradlew build                 # 产出两个加载器的 jar，放进 .minecraft/mods：
-#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar
-#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar
+#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar
+#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar
 ```
 - **NeoForge**：NeoForge 1.21.1。**Fabric**：Fabric Loader 0.16.14 以上，只需要 Fabric API。
 - 结构：`common/`（全部游戏代码与资源）+ `neoforge/` + `fabric/`，见 [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0。

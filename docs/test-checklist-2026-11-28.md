@@ -1,7 +1,7 @@
 # RiffCraft 试玩清单（2026-11-28）
 
 覆盖 11-27 做完、还没在游戏里确认的内容。每项后面写"预期"，不一致就按 F2 截图并记下编号。
-jar：`build/libs/riffcraft-0.1.0.jar`（11-27 17:30 版）。Mac 上开 `./run-mac.sh runClient`，PC 上把 jar 放进 mods。
+jar：`build/libs/riffcraft-0.1.1.jar`（11-27 17:30 版）。Mac 上开 `./run-mac.sh runClient`，PC 上把 jar 放进 mods。
 
 **已确认、不用再测**：第 5 期界面（Mac 上看过）、Crownwell 新音色（试听文件）、配方全部能加载（日志：1441 个，无报错）。
 
@@ -105,7 +105,7 @@ jar：`build/libs/riffcraft-0.1.0.jar`（11-27 17:30 版）。Mac 上开 `./run-
 ## M. 多加载器游戏内检查（NeoForge 与 Fabric 各做一遍）
 
 覆盖 multiloader 分支。命令行验证只到"两个加载器都进得了标题界面、日志无 RiffCraft 报错"，下面这些需要人在游戏里看。
-jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar`；或 `./gradlew :neoforge:runClient` / `:fabric:runClient`。
+jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar`；或 `./gradlew :neoforge:runClient` / `:fabric:runClient`。
 每项写两个框：NF = NeoForge，FB = Fabric。
 
 - [ ] **M1 创造标签页、物品、贴图**：标签页存在；物品都有贴图，没有紫黑格。 NF [ ] FB [ ]
@@ -124,3 +124,22 @@ jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/
 - [ ] **M14 创造标签页分段标题**：吉他、效果器、音箱等分段标题显示、位置不错。 NF [ ] FB [ ]
 - [ ] **M15 专用服务器**：`runServer`（或把 jar 放进服务端 mods）能启动到 `Done`，客户端能连上。需要接受 EULA。 NF [ ] FB [ ]
   - 2026-11-29：开发服务器启动到 `Done` 已在本机验证（NeoForge 1.4 s、Fabric 4.7 s，日志无 RiffCraft/mixin 错误）；客户端连 `localhost` 也已验证（两个加载器都能进服、停留 40 s 以上不掉线，两边日志无 RiffCraft 错误）。联机下的弹奏/插线/面板同步仍需人工测。
+
+---
+
+## J1. 联机实时演奏声 / Live audio
+
+需要两个客户端（两台电脑，或同一台电脑开两个客户端连局域网/本机服务器）。A 弹琴，B 听。NF = NeoForge，FB = Fabric。服务器设置在 `config/riffcraft-server.json`。
+Needs two clients (two computers, or two clients on one machine against a LAN/local server). A plays, B listens.
+
+- [ ] **J1-1 听得到、随距离变小**：A 弹琴，B 站在 10 格外能听到处理后的吉他声，声音有左右方位；B 走远越来越小，48 格以外完全听不到。 A plays, B hears from 10 blocks; fades with distance; silent at 48+. NF [ ] FB [ ]
+- [ ] **J1-2 5 分钟不断续**：A 连续弹 5 分钟，B 一直听，没有断续、爆音、越来越延迟或越来越卡。 5 minutes with no dropouts or growing lag. NF [ ] FB [ ]
+- [ ] **J1-3 下线即停**：A 弹的时候直接退出游戏（或断网），B 的声音 1 秒内停止，没有残留。 A logs off and B's sound stops within 1 s. NF [ ] FB [ ]
+- [ ] **J1-4 屏蔽/取消屏蔽**：K → 其他玩家，把 A 加入屏蔽，B 听不到 A；取消后又能听到。A 没在弹时，列表里仍然能看到 A（静音/没弹的玩家也在列表里）。 Mute and unmute; silent players are still listed. NF [ ] FB [ ]
+- [ ] **J1-5 音量滑块与开关**：音量 0–200% 实际改变响度（0% 无声，200% 更大不爆）；"听其他玩家"关掉后立刻无声，再打开恢复，不卡顿。 Volume slider and hear-others toggle. NF [ ] FB [ ]
+- [ ] **J1-6 听者没有音频接口**：B 不接声卡、不选输入设备（只有普通耳机/扬声器），仍然能听到 A。 A listener with no audio interface still hears. NF [ ] FB [ ]
+- [ ] **J1-7 中途换声音设备**：B 在游戏里把 MC 的声音设备（选项 → 音乐和声音 → 输出设备）换成另一个，其他玩家的声音在几秒内跟过去，不崩溃；换回也正常。 Change the MC sound device mid-session. NF [ ] FB [ ]
+- [ ] **J1-8 服务器关闭此功能**：服务器 `config/riffcraft-server.json` 里 `liveAudio.enabled` 设为 false 并重启，B 听不到 A；A 自己弹琴不受影响。再改回 true 恢复。可顺便试 `range`（如 16）和 `maxBytesPerSecond`。 Server config disabled. NF [ ] FB [ ]
+- [ ] **J1-9 蓝牙警告**：用蓝牙耳机的麦克风做输入（通话模式）时，K 菜单显示蓝牙通话模式警告行，悬停有说明；换成声卡/内置麦克风后警告消失。 Bluetooth warning line on a BT headset. NF [ ] FB [ ]
+- [ ] **J1-10 有线无爆音**：有线声卡 + 耳机，开 B 听 A 的同时 A、B 都在跑动/加载区块/开着光影，本地吉他声和远端声都没有咔哒声。 No clicks on a wired setup under load. NF [ ] FB [ ]
+- [ ] **J1-11 K 菜单布局**：GUI 缩放 1、2、3、自动下，"其他玩家"分组的按钮、滑块、玩家列表、状态行都不重叠、不被截断、可以滚动或点到。 K menu layout at small GUI scales. NF [ ] FB [ ]
