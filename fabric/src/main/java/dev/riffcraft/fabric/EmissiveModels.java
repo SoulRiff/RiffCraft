@@ -1,5 +1,6 @@
 package dev.riffcraft.fabric;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -67,34 +68,53 @@ final class EmissiveModels {
     /** 模型 id（如 riffcraft:item/pedal_halo_rv_on）→ 只由发光元素使用的贴图。 */
     private static CompletableFuture<Map<ResourceLocation, Set<ResourceLocation>>> scan(ResourceManager rm, Executor ex) {
         return CompletableFuture.supplyAsync(() -> {
-            Map<ResourceLocation, Set<ResourceLocation>> out = new HashMap<>();
+            // 先读入全部非原版模型（子模型可能只有 parent，发光元素在父模型里）；原版模型不会带 neoforge_data
+            Map<ResourceLocation, JsonObject> models = new HashMap<>();
             Map<ResourceLocation, Resource> files = rm.listResources("models",
                     rl -> !rl.getNamespace().equals("minecraft") && rl.getPath().endsWith(".json"));
             for (var e : files.entrySet()) {
                 try (Reader r = e.getValue().openAsReader()) {
-                    StringBuilder sb = new StringBuilder();
-                    char[] buf = new char[8192];
-                    for (int n; (n = r.read(buf)) > 0; ) sb.append(buf, 0, n);
-                    String s = sb.toString();
-                    if (!s.contains("neoforge_data")) continue;
-                    Set<ResourceLocation> tex = emissiveTextures(JsonParser.parseString(s).getAsJsonObject());
-                    if (tex.isEmpty()) continue;
                     String p = e.getKey().getPath();
-                    out.put(ResourceLocation.fromNamespaceAndPath(e.getKey().getNamespace(),
-                            p.substring("models/".length(), p.length() - ".json".length())), tex);
+                    models.put(ResourceLocation.fromNamespaceAndPath(e.getKey().getNamespace(),
+                            p.substring("models/".length(), p.length() - ".json".length())),
+                            JsonParser.parseReader(r).getAsJsonObject());
                 } catch (Exception err) {
                     RiffCraft.LOG.warn("Emissive scan skipped {}: {}", e.getKey(), err.toString());
                 }
             }
-            RiffCraft.LOG.info("Emissive model elements (neoforge_data) mapped for Fabric: {} models", out.size());
+            Map<ResourceLocation, Set<ResourceLocation>> out = new HashMap<>();
+            for (var id : models.keySet()) {
+                try {
+                    Set<ResourceLocation> tex = emissiveTextures(id, models);
+                    if (!tex.isEmpty()) out.put(id, tex);
+                } catch (Exception err) {
+                    RiffCraft.LOG.warn("Emissive scan skipped {}: {}", id, err.toString());
+                }
+            }
+            RiffCraft.LOG.info("Emissive model elements (neoforge_data) mapped for Fabric: {} models {}", out.size(), new java.util.TreeSet<>(out.keySet().stream().map(ResourceLocation::getPath).toList()));
             return out;
         }, ex);
     }
 
-    static Set<ResourceLocation> emissiveTextures(JsonObject model) {
+    /**
+     * 沿 parent 链（最多 8 层）解析：元素取最近一个带 elements 的祖先，贴图变量子覆盖父合并；
+     * 返回只被发光元素（neoforge_data.block_light > 0）用到的贴图。
+     */
+    static Set<ResourceLocation> emissiveTextures(ResourceLocation id, Map<ResourceLocation, JsonObject> models) {
+        JsonArray elements = null;
+        JsonObject vars = new JsonObject();
+        JsonObject m = models.get(id);
+        for (int hop = 0; m != null && hop < 8; hop++) {
+            if (elements == null && m.has("elements")) elements = m.getAsJsonArray("elements");
+            if (m.has("textures")) {
+                for (var t : m.getAsJsonObject("textures").entrySet()) if (!vars.has(t.getKey())) vars.add(t.getKey(), t.getValue());
+            }
+            if (!m.has("parent")) break;
+            m = models.get(ResourceLocation.parse(m.get("parent").getAsString()));
+        }
+        if (elements == null) return Set.of();
         Set<String> lit = new HashSet<>(), unlit = new HashSet<>();
-        if (!model.has("elements")) return Set.of();
-        for (JsonElement el : model.getAsJsonArray("elements")) {
+        for (JsonElement el : elements) {
             JsonObject o = el.getAsJsonObject();
             boolean glows = o.has("neoforge_data") && o.getAsJsonObject("neoforge_data").has("block_light")
                     && o.getAsJsonObject("neoforge_data").get("block_light").getAsInt() > 0;
@@ -105,14 +125,12 @@ final class EmissiveModels {
             }
         }
         lit.removeAll(unlit);
-        JsonObject vars = model.has("textures") ? model.getAsJsonObject("textures") : new JsonObject();
         Set<ResourceLocation> out = new HashSet<>();
         for (String t : lit) {
             String v = t;
-            for (int i = 0; i < 8 && v.startsWith("#"); i++) {
+            for (int i = 0; i < 8 && v != null && v.startsWith("#"); i++) {
                 String key = v.substring(1);
                 v = vars.has(key) ? vars.get(key).getAsString() : null;
-                if (v == null) break;
             }
             if (v != null && !v.startsWith("#")) out.add(ResourceLocation.parse(v));
         }
