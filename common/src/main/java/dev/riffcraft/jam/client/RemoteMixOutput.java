@@ -51,6 +51,8 @@ public final class RemoteMixOutput {
     private final RemoteMix.Bus bus;
     private final Supplier<Device> devices;
     private volatile Thread thread;
+    /** stop() 等不到它结束的旧线程（比如 Windows 上关设备很慢）：它还活着时不开新线程，免得两个线程同时碰设备。 */
+    private volatile Thread retiring;
     private volatile String deviceName = "";
     /** 线程在跑时设备选项变了：播放中也会关掉当前设备、清零退避、立刻用新设备重开。输出线程用 getAndSet 消费。 */
     private final AtomicBoolean deviceChanged = new AtomicBoolean();
@@ -112,6 +114,11 @@ public final class RemoteMixOutput {
             return;
         }
         if (gaveUp) return;
+        Thread old = retiring;
+        if (old != null) {
+            if (old.isAlive()) return;   // 每 tick 都会再调，旧线程结束后就能开
+            retiring = null;
+        }
         deviceChanged.set(false);
         Thread t = new Thread(this::run, "RiffCraft-JamOut");
         t.setDaemon(true);
@@ -130,6 +137,7 @@ public final class RemoteMixOutput {
         if (t != null) {
             LockSupport.unpark(t);
             try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            if (t.isAlive()) retiring = t;
         }
         status.stopped();
     }
@@ -163,7 +171,7 @@ public final class RemoteMixOutput {
             } catch (Throwable t) {
                 failures++;
                 wait = backoffNanos(failures);
-                status.failed(String.valueOf(t.getMessage()));
+                synchronized (this) { if (thread == me) status.failed(String.valueOf(t.getMessage())); }   // 已被替换的旧线程不改状态
                 if (!warned) {
                     warned = true;
                     LOG.warn("Remote player audio output failed; retrying with backoff", t);
@@ -173,7 +181,9 @@ public final class RemoteMixOutput {
             }
             long until = System.nanoTime() + wait;
             while (alive(me) && !deviceChanged.get() && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
-            if (deviceChanged.getAndSet(false)) { failures = 0; warned = false; }   // 读到再清：换设备不会丢
+            boolean changed;
+            synchronized (this) { changed = thread == me && deviceChanged.getAndSet(false); }   // 读到再清；旧线程不能偷走新线程的标记
+            if (changed) { failures = 0; warned = false; }
         }
     }
 
@@ -182,7 +192,7 @@ public final class RemoteMixOutput {
         try {
             String opened = dev.open(deviceName);
             LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
-            status.opened();
+            synchronized (this) { if (thread == me) status.opened(); }
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 if (!dev.pump(bus)) {
                     LOG.warn("Remote player audio device disconnected; reopening");

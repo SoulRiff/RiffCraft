@@ -85,15 +85,34 @@ class RemoteMixOutputTest {
         out.start("A");
         assertTrue(inPump.await(2, TimeUnit.SECONDS));   // 旧线程卡在 pump 里，消费不了标记
         out.start("B");   // 置了"换设备"标记
-        out.stop();       // join 超时返回；标记还留着
-        out.start("C");   // 新线程不能带着旧标记：打开一次就该一直开着
-        try {
-            waitFor(() -> count("open:C") >= 1);
-            Thread.sleep(150);
-            assertEquals(1, count("open:C"), "opened C more than once: " + events());
-        } finally {
-            release.countDown();
-        }
+        out.stop();       // join 超时返回；旧线程还活着，标记还留着
+        out.start("C");
+        assertFalse(out.running(), "start refused while the stale thread is alive");
+        Thread.sleep(100);
+        assertEquals(0, count("open:C"));
+        release.countDown();
+        // start 每 tick 都会调：旧线程结束后就能开
+        waitFor(() -> { out.start("C"); return out.running(); });
+        waitFor(() -> count("open:C") >= 1);
+        Thread.sleep(150);
+        assertEquals(1, count("open:C"), "opened C more than once: " + events());
+        assertEquals(OutputStatus.State.OK, out.status().state());
+    }
+
+    @Test void staleThreadCannotOverwriteStatus() throws Exception {
+        CountDownLatch inOpen = new CountDownLatch(1), release = new CountDownLatch(1);
+        onOpen.put("A", () -> {
+            inOpen.countDown();
+            try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        });
+        out.start("A");
+        assertTrue(inOpen.await(2, TimeUnit.SECONDS));
+        out.stop();                    // join 超时：线程还卡在 open 里
+        assertEquals(OutputStatus.State.OFF, out.status().state());
+        release.countDown();           // 旧线程的 open 现在才成功
+        waitFor(() -> count("close") >= 1);   // 旧线程收尾完毕
+        Thread.sleep(50);
+        assertEquals(OutputStatus.State.OFF, out.status().state(), "stale thread must not report OK");
     }
 
     @Test void fatalErrorGivesUpUntilDeviceChanges() throws Exception {
