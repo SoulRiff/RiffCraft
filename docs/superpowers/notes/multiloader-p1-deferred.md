@@ -1,0 +1,22 @@
+# 多加载器 P1：留待以后的小问题（来自审查记录，2026-11-29）
+
+- Task 1: open ⚠️ ServiceLoader (TCCL) lookup from a built jar under FML module layers not exercised → verify in T5/T7 with production jar (CurseForge-style mods dir launch or run from built jar).
+- Task 1: minor (deferred): RegTest only tests a fake; CatalogItems calls Platform.get().registry() per item; Platform.Holder findFirst silently picks one impl; import order; RiffCraftApi javadoc mentions DeferredBlock.
+- Task 2: minor (deferred): TomlLite \uXXXX parse unguarded (whole migration lost, retried each launch); non-atomic json write; write-to-disk on every set (slider drag); PedalboardMenu duplicates PedalItem place rule; unused ModContainer param + test-only ClientConfig.reloadFrom; weak corrupt-json test, no corrupt-toml test.
+- Task 2: minor (deferred): RiffConfig.reload() resets values before clearing loaded flag (test-only path).
+- Task 3: minor (deferred): stray indent in CreativeSections.afterRender; inline FQNs in ClientHooks; StringWear.state() exposes mutable int[]; CommonHooks.onPlayerTick untested; EventHolder.post public + API pkg references RiffCraft.LOG.
+- Task 4: minor (deferred): unused 4-arg firstPersonGuitar overload drops equip progress (Fabric mixin must call 5-arg); helper javadoc lacks Fabric call-order contract (apply after vanilla setupAnim).
+- Task 4: open: runClient not run (no monitor) → enum extension load unverified at runtime; must smoke-test in T5/T7.
+- Task 5: minor (deferred): docs/EXTENDING.md:70,86,87 stale src/main paths (Task 7 docs); NeoForge in-game paths only checked to load.
+- Task 5: minor (deferred): no guard test that NeoForge-extension overrides keep their erased signatures.
+- Task 6: minor (deferred): fabric.mod.json fabricloader >=0.16 (should be >=0.16.14); docs must say rebinding footswitch to Space breaks jump or footswitch (one mapping per key); setRenderOffScreen(true) skips frustum culling for all displays on Fabric (perf note).
+- Task 6: minor (deferred): HumanoidModelMixin also poses mobs holding guitar/pick (NeoForge: players only); emissive popTransform not in finally; runClient predates BLOCK_ATLAS swap.
+- Task 6: minor (deferred): empty elements[] blocks parent inheritance; all model JSON held in memory during scan; INFO log of 24 mapped models (move to debug).
+- Task 7: minor (deferred): EXTENDING.md:202,219,261 stale src/test paths; docs don't name package dev.riffcraft.api.event for RiffEvents; ARCHITECTURE layout block lacks package names; checklist M15 runServer task existence unverified.
+- Task 7: open: dedicated server to Done on Fabric needs EULA (user not asked); ServiceLoader from production jar not exercised.
+- Final: Ruling: Fabric HUD vs hideGui not verified — covered by checklist row M — cost: HUD shows with F1 on Fabric until fixed.
+- Final: Ruling: Fabric client entrypoint timing vs Options load taken as standard — keymappings registered via KeyBindingHelper as documented — cost: low.
+- Final: Ruling: ModRegistry.ITEMS/DeferredItem handles removed — outside dev.riffcraft.api, EXTENDING says use API only — cost: an addon using them breaks (none known).
+- Final: Ruling: cross-loader joins (Fabric client ↔ NeoForge server) are a non-goal per spec — cost: none.
+- Final: minor (deferred): Platform ServiceLoader uses TCCL (harden to Platform.class.getClassLoader()); GuitarArmPoses javadoc + unused 4-arg overload; EmissiveModels popTransform finally / empty elements; PedalboardBlock unchecked ServerPlayer cast; EventHolder.post public; EXTENDING stale src/test paths + api.event package name.
+- Final: minor (deferred): stale "Sodium without Indium" comment in EmissiveModels:54; EXTENDING Fabric snippet should tell addons to depend on riffcraft; sealAmpBlocks() public; AddonBootstrap supplier-throws path untested; DeferredBlock mentioned once as example in addAmpBlock javadoc.
