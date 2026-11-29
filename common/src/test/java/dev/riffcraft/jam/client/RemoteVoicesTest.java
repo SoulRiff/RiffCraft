@@ -195,28 +195,46 @@ class RemoteVoicesTest {
         assertEquals(0.5f, block[RemoteVoices.FADE + 10], 1e-6f);    // 淡入后原样
     }
 
+    private static float sv(int i) { return (float) (0.5 * Math.sin(2 * Math.PI * 440 * i / 48000.0)); }
+
     @Test void driftAboveHighWaterDropsOneSamplePerBlock() {
         RemoteVoices.Voice v = bare();
         v.audible = true;
-        fill(v, RemoteVoices.HIGH_WATER + 200, 0.3f);
+        sine(v, RemoteVoices.HIGH_WATER + 200, 0);
         float[] block = new float[480];
         assertTrue(v.read(block, 480));
         assertEquals(RemoteVoices.HIGH_WATER + 200 - 481, v.buffered());
         assertEquals(1, v.drops);
         assertEquals(0, v.trims);
+        int k = 240;
+        // 中间两个样本合成它们的平均（插值，不是直接跳过一个）
+        for (int i = RemoteVoices.FADE; i < 480; i++) {
+            float want = i < k ? sv(i) : i == k ? 0.5f * (sv(k) + sv(k + 1)) : sv(i + 1);
+            assertEquals(want, block[i], 1e-5f, "sample " + i);
+        }
+        assertTrue(maxJump(block, 480) < 0.045f, "max jump " + maxJump(block, 480));
     }
 
-    @Test void driftBelowLowWaterDuplicatesOneSample() {
+    @Test void driftBelowLowWaterInsertsAnInterpolatedSample() {
         RemoteVoices.Voice v = bare();
         v.audible = true;
-        fill(v, 2000, 0.3f);
+        sine(v, 2000, 0);
         float[] block = new float[480];
         for (int i = 0; i < 3; i++) assertTrue(v.read(block, 480));   // 2000 → 560
+        float prevLast = block[479];
         assertEquals(560, v.buffered());
         assertTrue(v.read(block, 480));
         assertEquals(560 - 479, v.buffered());
         assertEquals(1, v.dups);
-        assertEquals(0.3f, block[240], 1e-6f);    // 插的样本是相邻两个的平均
+        int base = 1440, k = 240;
+        for (int i = 0; i < 480; i++) {
+            float want = i < k ? sv(base + i) : i == k ? 0.5f * (sv(base + k - 1) + sv(base + k)) : sv(base + i - 1);
+            assertEquals(want, block[i], 1e-5f, "sample " + i);
+        }
+        assertNotEquals(block[k - 1], block[k], "inserted sample is interpolated, not a repeat");
+        assertNotEquals(block[k + 1], block[k]);
+        assertTrue(Math.abs(block[0] - prevLast) < 0.035f);
+        assertTrue(maxJump(block, 480) < 0.035f, "max jump " + maxJump(block, 480));
     }
 
     @Test void lastResortTrimFadesAcrossTheCut() {
