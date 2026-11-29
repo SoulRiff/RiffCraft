@@ -26,6 +26,9 @@ public interface Platform {
     /** 本加载器推荐的创造模式物品栏 builder。 */
     CreativeModeTab.Builder creativeTabBuilder();
 
+    /** 加载器是否支持按键冲突上下文（同键多绑定、按情境生效）。决定踩钉键的默认按键。 */
+    boolean keyConflictContextSupported();
+
     static Platform get() {
         return Holder.INSTANCE;
     }

@@ -1,6 +1,9 @@
 accessWidener v2 named
 # common 按原版 Minecraft 编译；下面这些在 NeoForge 上已由 NeoForge 自带的 AT 公开（所以 NeoForge jar 不带本文件），
-# Fabric 端由 fabric.mod.json 引用本文件在运行时加宽。
+# Fabric 端由 fabric.mod.json 引用本文件在运行时加宽（fabric 模块 loom.accessWidenerPath 指向本文件，打包时重映射为 intermediary）。
+# 规则：这里每一条都必须在 NeoForge 自带的 META-INF/accesstransformer.cfg 里已经是 public；
+# 否则 NeoForge 运行时会 IllegalAccessError，必须同时给 NeoForge 加一条等价的 AT（AW→AT 转换）。
+# 只有 Fabric 需要的访问请用 fabric 模块里的 mixin @Accessor/@Invoker，不要加到这里。
 accessible class net/minecraft/world/level/block/entity/BlockEntityType$BlockEntitySupplier
 accessible field net/minecraft/client/gui/screens/Screen renderables Ljava/util/List;
 accessible class net/minecraft/client/gui/screens/MenuScreens$ScreenConstructor

@@ -30,44 +30,91 @@ public final class CreativeSections {
     private static final String[] KEYS = {"electric", "acoustic", "pedals", "boards", "amps", "accessories"};
     private static final int COLUMNS = 9, VISIBLE_ROWS = 5;
 
-    private static Field selectedTab, scrollOffs;
-    /** 原版 AbstractContainerScreen 的 leftPos/topPos 是 protected（NeoForge 另加了 getGuiLeft/Top，common 里用不到），这里反射读取。 */
-    private static Field leftPos, topPos;
     private static List<Integer> lastSizes = List.of();
 
-    static {
-        try {
-            selectedTab = CreativeModeInventoryScreen.class.getDeclaredField("selectedTab");
-            selectedTab.setAccessible(true);
-            scrollOffs = CreativeModeInventoryScreen.class.getDeclaredField("scrollOffs");
-            scrollOffs.setAccessible(true);
-        } catch (ReflectiveOperationException e) {
-            RiffCraft.LOG.warn("Creative tab sections disabled: {}", e.toString());
-        }
-        try {
-            leftPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("leftPos");
-            leftPos.setAccessible(true);
-            topPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("topPos");
-            topPos.setAccessible(true);
-        } catch (ReflectiveOperationException e) {
-            leftPos = topPos = null;
-        }
+    /**
+     * 读取创造模式界面的非公开状态。默认实现按 mojmap 字段名反射（NeoForge 运行时就是 mojmap 名）；
+     * Fabric 生产环境是 intermediary 名，反射找不到，由 Fabric 端用 mixin @Accessor 换掉（{@link #setAccess}）。
+     */
+    public interface Access {
+        /** 当前选中的标签页；读不到时 null（不分段）。 */
+        CreativeModeTab selectedTab();
+
+        /** 滚动位置 0..1。 */
+        float scrollOffs(CreativeModeInventoryScreen screen);
+
+        int leftPos(CreativeModeInventoryScreen screen);
+
+        int topPos(CreativeModeInventoryScreen screen);
     }
 
-    private static int guiPos(Field f, CreativeModeInventoryScreen screen, int fallback) {
-        try {
-            return f == null ? fallback : f.getInt(screen);
-        } catch (IllegalAccessException e) {
-            return fallback;
+    private static Access access;
+
+    /** 由加载器在客户端初始化时调用；不调用则首次使用时退回反射实现。 */
+    public static void setAccess(Access a) { access = a; }
+
+    private static Access access() {
+        if (access == null) access = new ReflectionAccess();
+        return access;
+    }
+
+    /** 拆模块前的反射读取方式，原样保留（NeoForge 用它）。 */
+    private static final class ReflectionAccess implements Access {
+        private Field selectedTab, scrollOffs;
+        /** 原版 AbstractContainerScreen 的 leftPos/topPos 是 protected（NeoForge 另加了 getGuiLeft/Top，common 里用不到），这里反射读取。 */
+        private Field leftPos, topPos;
+
+        ReflectionAccess() {
+            try {
+                selectedTab = CreativeModeInventoryScreen.class.getDeclaredField("selectedTab");
+                selectedTab.setAccessible(true);
+                scrollOffs = CreativeModeInventoryScreen.class.getDeclaredField("scrollOffs");
+                scrollOffs.setAccessible(true);
+            } catch (ReflectiveOperationException e) {
+                selectedTab = scrollOffs = null;
+                RiffCraft.LOG.warn("Creative tab sections disabled: {}", e.toString());
+            }
+            try {
+                leftPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("leftPos");
+                leftPos.setAccessible(true);
+                topPos = net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class.getDeclaredField("topPos");
+                topPos.setAccessible(true);
+            } catch (ReflectiveOperationException e) {
+                leftPos = topPos = null;
+            }
+        }
+
+        @Override public CreativeModeTab selectedTab() {
+            try {
+                return selectedTab == null ? null : (CreativeModeTab) selectedTab.get(null);
+            } catch (IllegalAccessException e) {
+                return null;
+            }
+        }
+
+        @Override public float scrollOffs(CreativeModeInventoryScreen screen) {
+            try {
+                return scrollOffs == null ? 0f : (float) scrollOffs.get(screen);
+            } catch (IllegalAccessException e) {
+                return 0f;
+            }
+        }
+
+        @Override public int leftPos(CreativeModeInventoryScreen screen) { return guiPos(leftPos, screen, (screen.width - 195) / 2); }
+
+        @Override public int topPos(CreativeModeInventoryScreen screen) { return guiPos(topPos, screen, (screen.height - 136) / 2); }
+
+        private static int guiPos(Field f, CreativeModeInventoryScreen screen, int fallback) {
+            try {
+                return f == null ? fallback : f.getInt(screen);
+            } catch (IllegalAccessException e) {
+                return fallback;
+            }
         }
     }
 
     private static boolean ourTab() {
-        try {
-            return selectedTab != null && selectedTab.get(null) == ModRegistry.TAB.get();
-        } catch (IllegalAccessException e) {
-            return false;
-        }
+        return access().selectedTab() == ModRegistry.TAB.get();
     }
 
     static int section(ItemStack s) {
@@ -94,11 +141,7 @@ public final class CreativeSections {
         items.clear();
         for (int idx : SectionLayout.layout(sizes, COLUMNS)) items.add(idx >= 0 ? flat.get(idx) : ItemStack.EMPTY);
         lastSizes = sizes;
-        try {
-            screen.getMenu().scrollTo(scrollOffs == null ? 0f : (float) scrollOffs.get(screen));
-        } catch (IllegalAccessException ignored) {
-            screen.getMenu().scrollTo(0f);
-        }
+        screen.getMenu().scrollTo(access().scrollOffs(screen));
     }
 
     /** 绘制后：在可见的标题行上画分类名。 */
@@ -107,15 +150,10 @@ public final class CreativeSections {
         var items = screen.getMenu().items;
         if (items.isEmpty() || !items.get(0).isEmpty()) return;
         int totalRows = (items.size() + COLUMNS - 1) / COLUMNS;
-        float scroll;
-        try {
-            scroll = scrollOffs == null ? 0f : (float) scrollOffs.get(screen);
-        } catch (IllegalAccessException ex) {
-            scroll = 0f;
-        }
+        float scroll = access().scrollOffs(screen);
         int firstRow = Math.max(0, (int) (scroll * (totalRows - VISIBLE_ROWS) + 0.5f));
-                var font = net.minecraft.client.Minecraft.getInstance().font;
-        int left = guiPos(leftPos, screen, (screen.width - 195) / 2), top = guiPos(topPos, screen, (screen.height - 136) / 2);
+        var font = net.minecraft.client.Minecraft.getInstance().font;
+        int left = access().leftPos(screen), top = access().topPos(screen);
         for (int[] h : SectionLayout.headerRows(lastSizes, COLUMNS)) {
             int r = h[0] - firstRow;
             if (r < 0 || r >= VISIBLE_ROWS) continue;

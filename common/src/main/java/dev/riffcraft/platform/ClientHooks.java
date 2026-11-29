@@ -53,9 +53,12 @@ public final class ClientHooks {
     /**
      * 踩钉：只在演奏时生效，平时空格照常跳跃。"仅演奏时生效、允许同键多绑定"需要加载器的按键冲突上下文，
      * 由加载器在注册按键时用 {@link #footswitchActive()} 设置（NeoForge：IKeyConflictContext）。
+     * 没有冲突上下文的加载器（Fabric）默认键改为 G，见 {@link dev.riffcraft.client.FootswitchKey}。
      */
     public static final KeyMapping FOOTSWITCH = new KeyMapping("key.riffcraft.footswitch",
-            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_SPACE, "key.categories.riffcraft");
+            InputConstants.Type.KEYSYM,
+            dev.riffcraft.client.FootswitchKey.defaultKey(Platform.get().keyConflictContextSupported()),
+            "key.categories.riffcraft");
 
     /** 踩钉键当前是否生效（正在演奏）。 */
     public static boolean footswitchActive() { return ClientAudio.isPlaying(); }

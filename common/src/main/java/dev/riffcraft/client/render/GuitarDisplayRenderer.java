@@ -48,6 +48,19 @@ public class GuitarDisplayRenderer implements BlockEntityRenderer<GuitarDisplayB
         pose.popPose();
     }
 
+    private static boolean renderOffScreen;
+
+    /**
+     * Fabric 没有 NeoForge 的 getRenderBoundingBox，原版按方块实体所在的区块段剔除，两格高的展示琴上半截会被提前剔掉；
+     * Fabric 客户端初始化时打开这个开关，让展示柜进全局方块实体列表。NeoForge 不调用，保持原版默认 false。
+     */
+    public static void setRenderOffScreen(boolean value) { renderOffScreen = value; }
+
+    @Override
+    public boolean shouldRenderOffScreen(GuitarDisplayBlockEntity be) {
+        return renderOffScreen;
+    }
+
     // 不加 @Override：common 按原版编译，原版没有这个方法。NeoForge 的 IBlockEntityRendererExtension<T>.getRenderBoundingBox(T)
     // 擦除后是 (BlockEntity)AABB，这里必须直接写擦除后的签名才能在运行时覆盖它（按原版编译时 javac 不会生成桥方法）。
     public AABB getRenderBoundingBox(net.minecraft.world.level.block.entity.BlockEntity be) {

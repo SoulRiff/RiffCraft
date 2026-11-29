@@ -41,6 +41,8 @@ public final class NeoForgePlatform implements Platform {
 
     @Override public CreativeModeTab.Builder creativeTabBuilder() { return CreativeModeTab.builder(); }
 
+    @Override public boolean keyConflictContextSupported() { return true; }
+
     /** 把已登记的所有 DeferredRegister 挂到模组总线。 */
     void bind(IEventBus modBus) { registry.bind(modBus); }
 
