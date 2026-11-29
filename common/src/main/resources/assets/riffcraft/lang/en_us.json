@@ -493,5 +493,6 @@
  "gui.riffcraft.others_output.ok": "working",
  "gui.riffcraft.others_output.retrying": "can't open, retrying",
  "gui.riffcraft.others_output.gave_up": "unavailable (change Options › Sound › Device to retry)",
- "message.riffcraft.remote_output_gave_up": "RiffCraft: can't open a second audio output for hearing other players — change Options › Sound › Device to retry"
+ "message.riffcraft.remote_output_gave_up": "RiffCraft: can't open a second audio output for hearing other players — change Options › Sound › Device to retry",
+ "gui.riffcraft.bt_handsfree": "This is a Bluetooth headset's call mode: poor sound and high latency. Use a wired device, or pick only the headphones' \"Stereo\" entry as output."
 }

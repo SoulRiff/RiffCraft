@@ -320,11 +320,25 @@ public class AudioSettingsScreen extends Screen {
         String st = ClientAudio.ENGINE.status();
         if (!warn.isEmpty()) { g.drawCenteredString(font, ClientAudio.text(warn), cx, y, 0xFF6060); y += 11; }
         else if (!st.isEmpty() && !"OK".equals(st)) { g.drawCenteredString(font, ClientAudio.text(st), cx, y, 0xFF6060); y += 11; }
+        if (bluetoothHandsFree()) {   // 蓝牙耳机通话模式：一行（放不下就截断，悬停看全文）
+            Component bt = Component.translatable("gui.riffcraft.bt_handsfree");
+            int bw = Math.min(font.width(bt), width - 8);
+            g.drawString(font, net.minecraft.locale.Language.getInstance().getVisualOrder(font.substrByWidth(bt, bw)), cx - bw / 2, y, 0xFFFFFF55);
+            if (font.width(bt) > bw && mouseY >= y && mouseY < y + 10) g.renderTooltip(font, font.split(bt, 280), mouseX, mouseY);
+            y += 11;
+        }
         if (ClientAudio.timeBasedEffectsActive()) {
             g.drawCenteredString(font, Component.translatable("gui.riffcraft.echo_from_fx"), cx, y, 0xFFA040);
             y += 11;
         }
         g.drawCenteredString(font, Component.translatable(MAC ? "gui.riffcraft.mac_hint" : "gui.riffcraft.win_hint"), cx, y, 0x888888);
+    }
+
+    /** 选中的（或正在用的）输入/输出是蓝牙耳机的通话模式。 */
+    private boolean bluetoothHandsFree() {
+        if (dev.riffcraft.audio.io.DeviceHints.isBluetoothMic(inputs.get(inputIndex))
+                || dev.riffcraft.audio.io.DeviceHints.isBluetoothHandsFree(outputs.get(outputIndex))) return true;
+        return ClientAudio.ENGINE.isRunning() && ClientAudio.usingBluetoothHandsFree();
     }
 
     private static float frac(double db) {

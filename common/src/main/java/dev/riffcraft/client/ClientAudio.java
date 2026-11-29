@@ -3,6 +3,7 @@ package dev.riffcraft.client;
 import dev.riffcraft.ClientConfig;
 import dev.riffcraft.audio.AudioEngine;
 import dev.riffcraft.audio.ChainConfig;
+import dev.riffcraft.audio.io.DeviceHints;
 import dev.riffcraft.audio.io.DeviceNames;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.block.PedalboardBlockEntity;
@@ -80,6 +81,13 @@ public final class ClientAudio {
     }
 
     private static boolean announced;
+    private static String btWarned = "";
+
+    /** 引擎实际用的（或设定里的）输入/输出是蓝牙耳机的通话模式。 */
+    public static boolean usingBluetoothHandsFree() {
+        return DeviceHints.isBluetoothMic(ENGINE.actualInput()) || DeviceHints.isBluetoothHandsFree(ENGINE.actualOutput())
+                || DeviceHints.isBluetoothMic(ClientConfig.INPUT_DEVICE.get()) || DeviceHints.isBluetoothHandsFree(ClientConfig.OUTPUT_DEVICE.get());
+    }
 
     private static PlayRules.Verdict verdict(Player p) {
         return PlayRules.check(p.getMainHandItem().getItem() instanceof PickItem,
@@ -170,6 +178,12 @@ public final class ClientAudio {
             String w = ENGINE.warning();
             player.displayClientMessage(w.startsWith("gui.riffcraft.input_fallback") ? text(w).copy().withStyle(ChatFormatting.YELLOW)
                     : Component.translatable("message.riffcraft.start", dev), true);
+            // 蓝牙耳机通话模式：在聊天栏提醒一次（同一组设备本次游戏只提醒一次）
+            String pair = in + "|" + ENGINE.actualOutput();
+            if (usingBluetoothHandsFree() && !pair.equals(btWarned)) {
+                btWarned = pair;
+                player.displayClientMessage(Component.translatable("gui.riffcraft.bt_handsfree").withStyle(ChatFormatting.YELLOW), false);
+            }
         }
         lastConfig = build(mc, player, guitar).withPickups(
                 dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar));
