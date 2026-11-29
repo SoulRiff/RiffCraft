@@ -6,6 +6,8 @@ import org.lwjgl.openal.ALCCapabilities;
 import org.lwjgl.openal.ALCapabilities;
 import org.lwjgl.openal.EXTDisconnect;
 import org.lwjgl.openal.EXTThreadLocalContext;
+import org.lwjgl.openal.SOFTDirectChannels;
+import org.lwjgl.openal.SOFTHRTF;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,20 +30,49 @@ public final class RemoteMixOutput {
     private static final int SR = 48000;
     private static final int FRAMES = RemoteMix.BLOCK_FRAMES;
     private static final int NUM_BUFFERS = 4;
-    private static final long RETRY_NANOS = 5_000_000_000L;
+    private static final long BASE_RETRY_NANOS = 5_000_000_000L, MAX_RETRY_NANOS = 60_000_000_000L;
+    /** 设备断开（不算失败）后重开前的等待。 */
+    private static final long REOPEN_NANOS = 1_000_000_000L;
 
     private final RemoteMix.Bus bus;
     private volatile Thread thread;
     private volatile String deviceName = "";
+    /** 设备选项变了：退避清零、立刻重试。 */
+    private volatile boolean deviceChanged;
+    /** 遇到不可恢复的错误（缺扩展/建不了上下文）后不再重试，直到设备选项变化。 */
+    private volatile boolean gaveUp;
+
+    /** 打不开设备时的退避：5 s → 10 s → 20 s …，最多 60 s。failures 从 1 开始。 */
+    static long backoffNanos(int failures) {
+        if (failures <= 1) return BASE_RETRY_NANOS;
+        int shift = Math.min(failures - 1, 4);
+        return Math.min(MAX_RETRY_NANOS, BASE_RETRY_NANOS << shift);
+    }
+
+    /** 不可恢复的输出错误（重试也没用）。 */
+    static final class FatalOutputException extends RuntimeException {
+        FatalOutputException(String m) { super(m); }
+    }
 
     public RemoteMixOutput(RemoteMix.Bus bus) { this.bus = bus; }
 
     public boolean running() { return thread != null; }
 
-    /** 启动（幂等）。device 为空 = 系统默认设备。设备在输出线程里打开，不卡调用者。 */
+    /**
+     * 启动（幂等，可每 tick 调）。device 为空 = 系统默认设备。设备在输出线程里打开，不卡调用者。
+     * device 和上次不同：清零退避并立刻重试（之前放弃了也会重新开始）。
+     */
     public synchronized void start(String device) {
-        deviceName = device == null ? "" : device;
+        String d = device == null ? "" : device;
+        if (!d.equals(deviceName)) {
+            deviceName = d;
+            deviceChanged = true;
+            gaveUp = false;
+            Thread t = thread;
+            if (t != null) LockSupport.unpark(t);
+        }
         if (thread != null) return;
+        if (gaveUp) return;
         Thread t = new Thread(this::run, "RiffCraft-JamOut");
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY + 2);
@@ -62,14 +93,33 @@ public final class RemoteMixOutput {
 
     private void run() {
         Thread me = Thread.currentThread();
+        int failures = 0;
+        boolean warned = false;
         while (alive(me)) {
+            deviceChanged = false;
+            long wait;
             try {
                 playUntilStoppedOrDisconnected(me);
+                failures = 0;          // 正常结束或设备断开：很快重开
+                wait = REOPEN_NANOS;
+            } catch (FatalOutputException e) {
+                LOG.warn("Remote player audio unavailable ({}); other players will not be heard", e.getMessage());
+                gaveUp = true;
+                if (thread == me) thread = null;   // 不拿锁：stop() 可能正拿着锁在 join 我们
+                return;
             } catch (Throwable t) {
-                LOG.warn("Remote player audio output failed; retrying in 5 s", t);
+                failures++;
+                wait = backoffNanos(failures);
+                if (!warned) {
+                    warned = true;
+                    LOG.warn("Remote player audio output failed; retrying with backoff", t);
+                } else {
+                    LOG.debug("Remote player audio output failed again (attempt {}); next try in {} s", failures, wait / 1_000_000_000L, t);
+                }
             }
-            long until = System.nanoTime() + RETRY_NANOS;
-            while (alive(me) && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
+            long until = System.nanoTime() + wait;
+            while (alive(me) && !deviceChanged && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
+            if (deviceChanged) { failures = 0; warned = false; }
         }
     }
 
@@ -90,10 +140,14 @@ public final class RemoteMixOutput {
             }
             if (dev == 0) throw new IllegalStateException("OpenAL output open failed");
             ALCCapabilities alcCaps = ALC.createCapabilities(dev);
-            if (!alcCaps.ALC_EXT_thread_local_context) throw new IllegalStateException("ALC_EXT_thread_local_context not supported");
+            if (!alcCaps.ALC_EXT_thread_local_context) throw new FatalOutputException("ALC_EXT_thread_local_context not supported");
             boolean disconnectExt = alcCaps.ALC_EXT_disconnect;
-            ctx = alcCreateContext(dev, new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, 0});
-            if (ctx == 0) throw new IllegalStateException("OpenAL context creation failed");
+            // 关掉 HRTF：我们送的是已经声像好的立体声，HRTF 会给吉他音色上色
+            int[] attrs = alcCaps.ALC_SOFT_HRTF
+                    ? new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, SOFTHRTF.ALC_HRTF_SOFT, ALC_FALSE, 0}
+                    : new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, 0};
+            ctx = alcCreateContext(dev, attrs);
+            if (ctx == 0) throw new FatalOutputException("OpenAL context creation failed");
             EXTThreadLocalContext.alcSetThreadContext(ctx);
             ctxSet = true;
             ALCapabilities caps = AL.createCapabilities(alcCaps);
@@ -102,6 +156,7 @@ public final class RemoteMixOutput {
             source = alGenSources();
             alSourcef(source, AL_GAIN, 1f);
             alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+            if (caps.AL_SOFT_direct_channels) alSourcei(source, SOFTDirectChannels.AL_DIRECT_CHANNELS_SOFT, AL_TRUE);   // 立体声原样送到左右声道
             alGenBuffers(buffers);
             System.arraycopy(buffers, 0, free, 0, NUM_BUFFERS);
             freeCount = NUM_BUFFERS;
