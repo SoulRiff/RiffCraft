@@ -40,8 +40,15 @@ public final class RemoteVoices {
     public static final int JITTER_TARGET_MS = 60;
     private static final long FRAME_NANOS = JitterBuffer.FRAME_MS * 1_000_000L;
     private static final int FRAME = OpusCodec.FRAME;
-    /** 输出端开始读之前先攒 2 帧（40 ms）；超过 6 帧就丢到 3 帧，防止时钟漂移让延迟越积越多。 */
-    private static final int PRIME = 2 * FRAME, HIGH_WATER = 6 * FRAME, LOW_WATER = 3 * FRAME;
+    /**
+     * 输出端的缓冲水位（样本数）：先攒 PRIME（40 ms）再放；平时保持在 [LOW_WATER, HIGH_WATER]，
+     * 越界时每块只多丢/多补 1 个样本（插值，听不出来；最多纠正约 0.2% 的时钟偏差）；
+     * 超过 HARD_WATER（漂移纠正跟不上，比如线程被卡后一下涌进来）才淡出 → 跳到 TRIM_TARGET → 淡入。
+     */
+    static final int PRIME = 2 * FRAME, LOW_WATER = FRAME, HIGH_WATER = 4 * FRAME,
+            HARD_WATER = 6 * FRAME, TRIM_TARGET = 2 * FRAME + FRAME / 2;
+    /** 淡入/淡出长度：4 ms。 */
+    static final int FADE = 192;
 
     /** 实体 id → 玩家 UUID；不是玩家（或不在当前世界）返回 null。主线程调用。 */
     @FunctionalInterface
@@ -244,7 +251,12 @@ public final class RemoteVoices {
         // 解码线程写、输出线程读
         final PcmRing ring = new PcmRing(8192);
         // 仅输出线程
-        private boolean primed;
+        private boolean primed, wasAudible;
+        private int fadeIn;            // 还剩多少个样本的淡入
+        private int tailLeft;          // 欠载后"保持并衰减"的尾巴还剩多少样本
+        private float tailHold, lastOut;
+        private final float[] tmp = new float[4097];
+        int drops, dups, trims, underruns;   // 计数（输出线程写，测试/诊断读）
 
         Voice(int entityId, UUID uuid, int epoch, long now) {
             this.entityId = entityId;
@@ -275,26 +287,100 @@ public final class RemoteVoices {
             }
         }
 
+        /**
+         * 输出线程：零分配、无锁。不可听时清空环（重新可听时不会放旧声音），从可听变不可听的那一块淡出。
+         * 欠载时把最后一个样本保持并在 {@value #FADE} 个样本内线性衰减到 0（不会在波形中间直接归零）。
+         */
         @Override
         public boolean read(float[] block, int frames) {
             if (!audible) {
-                ring.skip(frames);   // 听不到也按时消耗，重新可听时不会放出一段旧声音
-                primed = false;
-                return false;
+                boolean out = false;
+                if (wasAudible && primed) {   // 刚变成不可听：这一块淡出
+                    int got = ring.read(block, 0, frames);
+                    int n = Math.min(FADE, got);
+                    for (int i = 0; i < n; i++) block[i] *= 1f - (i + 1f) / n;
+                    Arrays.fill(block, n, frames, 0f);
+                    out = got > 0;
+                }
+                ring.clear();
+                wasAudible = primed = false;
+                fadeIn = tailLeft = 0;
+                lastOut = 0f;
+                return out;
             }
+            wasAudible = true;
             int avail = ring.available();
             if (!primed) {
-                if (avail < PRIME) return false;
+                if (avail < PRIME) {
+                    if (tailLeft > 0) { decay(block, 0, frames); return true; }
+                    return false;
+                }
                 primed = true;
-            } else if (avail > HIGH_WATER) {
-                ring.skip(avail - LOW_WATER);
+                fadeIn = FADE;
+                tailLeft = 0;
             }
-            int got = ring.read(block, 0, frames);
-            if (got < frames) {
-                Arrays.fill(block, got, frames, 0f);
-                primed = false;   // 欠载：重新攒够再放
+            if (avail > HARD_WATER) {
+                trim(block, frames);
+                lastOut = block[frames - 1];
+                return true;
+            } else if (avail < frames) {
+                int got = ring.read(block, 0, avail);
+                applyFadeIn(block, 0, got);
+                tailHold = got > 0 ? block[got - 1] : lastOut;
+                tailLeft = FADE;
+                decay(block, got, frames);
+                primed = false;
+                underruns++;
+                lastOut = 0f;
+                return true;
+            } else if (avail > HIGH_WATER && frames >= 2 && frames + 1 <= tmp.length) {
+                // 多读 1 个样本，在块中间把相邻两个合成一个
+                ring.read(tmp, 0, frames + 1);
+                int k = frames / 2;
+                System.arraycopy(tmp, 0, block, 0, k);
+                block[k] = 0.5f * (tmp[k] + tmp[k + 1]);
+                System.arraycopy(tmp, k + 2, block, k + 1, frames - k - 1);
+                drops++;
+            } else if (avail < LOW_WATER && frames >= 2) {
+                // 少读 1 个样本，在块中间插一个插值样本
+                ring.read(tmp, 0, frames - 1);
+                int k = frames / 2;
+                System.arraycopy(tmp, 0, block, 0, k);
+                block[k] = 0.5f * (tmp[k - 1] + tmp[k]);
+                System.arraycopy(tmp, k, block, k + 1, frames - 1 - k);
+                dups++;
+            } else {
+                ring.read(block, 0, frames);
             }
-            return got > 0;
+            applyFadeIn(block, 0, frames);
+            lastOut = block[frames - 1];
+            return true;
+        }
+
+        /** 最后手段：前 FADE 个样本淡出到 0，跳到 TRIM_TARGET，再从 0 淡入。 */
+        private void trim(float[] block, int frames) {
+            int n1 = Math.min(FADE, frames);
+            ring.read(block, 0, n1);
+            applyFadeIn(block, 0, n1);
+            for (int i = 0; i < n1; i++) block[i] *= 1f - (i + 1f) / n1;
+            ring.skip(ring.available() - TRIM_TARGET);
+            int rest = frames - n1;
+            int got = ring.read(block, n1, rest);
+            if (got < rest) Arrays.fill(block, n1 + got, frames, 0f);
+            fadeIn = FADE;
+            applyFadeIn(block, n1, frames);   // 剩下的淡入（块太小时下一块接着淡）
+            trims++;
+        }
+
+        private void applyFadeIn(float[] block, int from, int to) {
+            for (int i = from; i < to && fadeIn > 0; i++, fadeIn--) block[i] *= (float) (FADE - fadeIn) / FADE;
+        }
+
+        private void decay(float[] block, int from, int frames) {
+            for (int i = from; i < frames; i++) {
+                if (tailLeft > 0) block[i] = tailHold * (--tailLeft) / FADE;
+                else block[i] = 0f;
+            }
         }
 
         @Override

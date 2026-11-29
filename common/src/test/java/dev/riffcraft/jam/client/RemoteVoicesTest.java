@@ -134,10 +134,176 @@ class RemoteVoicesTest {
         player(5);
         stream(5, 1, 0, 10, 0);
         RemoteVoices.Voice v = voices.voice(5);
+        int before = v.buffered();
+        assertTrue(before > 0);
         float[] block = new float[256];
         assertFalse(v.read(block, 256), "no position yet → inaudible");
-        int after = v.buffered();
-        assertTrue(after >= 0);
+        assertEquals(0, v.buffered(), "inaudible read drops what was buffered");
+    }
+
+    @Test void noOldAudioAfterBecomingAudible() {
+        RemoteVoices.Voice v = bare();
+        fill(v, 3000, 0.9f);            // 不可听期间攒下的"旧"声音
+        float[] block = new float[480];
+        assertFalse(v.read(block, 480));
+        assertEquals(0, v.buffered());
+        fill(v, 2000, 0.1f);            // 新声音
+        v.audible = true;
+        for (int r = 0; r < 3; r++) {
+            assertTrue(v.read(block, 480));
+            for (float x : block) assertTrue(Math.abs(x) <= 0.1f + 1e-6f, "old audio leaked: " + x);
+        }
+    }
+
+    // ---------------- Voice.read：起播、漂移纠正、最后手段的裁剪、欠载
+
+    private static final UUID U = new UUID(0, 77);
+
+    private static RemoteVoices.Voice bare() { return new RemoteVoices.Voice(77, U, 1, 0); }
+
+    private static void fill(RemoteVoices.Voice v, int n, float value) {
+        float[] b = new float[n];
+        java.util.Arrays.fill(b, value);
+        assertEquals(n, v.ring.write(b, 0, n));
+    }
+
+    /** 连续相位的正弦写进环（440 Hz，幅度 0.5）。 */
+    private static int sine(RemoteVoices.Voice v, int n, int phase) {
+        float[] b = new float[n];
+        for (int i = 0; i < n; i++) b[i] = (float) (0.5 * Math.sin(2 * Math.PI * 440 * (phase + i) / 48000.0));
+        assertEquals(n, v.ring.write(b, 0, n));
+        return phase + n;
+    }
+
+    private static float maxJump(float[] all, int n) {
+        float m = 0;
+        for (int i = 1; i < n; i++) m = Math.max(m, Math.abs(all[i] - all[i - 1]));
+        return m;
+    }
+
+    @Test void primingWaitsForTwoFramesThenFadesIn() {
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        float[] block = new float[480];
+        fill(v, RemoteVoices.PRIME - 1, 0.5f);
+        assertFalse(v.read(block, 480), "not primed yet");
+        assertEquals(RemoteVoices.PRIME - 1, v.buffered(), "waiting does not consume");
+        fill(v, 1, 0.5f);
+        assertTrue(v.read(block, 480));
+        assertEquals(0f, block[0], 1e-6f);                          // 淡入从 0 开始
+        assertTrue(block[RemoteVoices.FADE / 2] < 0.5f);
+        assertEquals(0.5f, block[RemoteVoices.FADE + 10], 1e-6f);    // 淡入后原样
+    }
+
+    @Test void driftAboveHighWaterDropsOneSamplePerBlock() {
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        fill(v, RemoteVoices.HIGH_WATER + 200, 0.3f);
+        float[] block = new float[480];
+        assertTrue(v.read(block, 480));
+        assertEquals(RemoteVoices.HIGH_WATER + 200 - 481, v.buffered());
+        assertEquals(1, v.drops);
+        assertEquals(0, v.trims);
+    }
+
+    @Test void driftBelowLowWaterDuplicatesOneSample() {
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        fill(v, 2000, 0.3f);
+        float[] block = new float[480];
+        for (int i = 0; i < 3; i++) assertTrue(v.read(block, 480));   // 2000 → 560
+        assertEquals(560, v.buffered());
+        assertTrue(v.read(block, 480));
+        assertEquals(560 - 479, v.buffered());
+        assertEquals(1, v.dups);
+        assertEquals(0.3f, block[240], 1e-6f);    // 插的样本是相邻两个的平均
+    }
+
+    @Test void lastResortTrimFadesAcrossTheCut() {
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        float[] all = new float[960], block = new float[480];
+        int ph = sine(v, 2000, 0);
+        assertTrue(v.read(block, 480));
+        System.arraycopy(block, 0, all, 0, 480);
+        sine(v, 5000, ph);                       // 一下涌进来：超过 HARD_WATER
+        assertTrue(v.buffered() > RemoteVoices.HARD_WATER);
+        assertTrue(v.read(block, 480));
+        System.arraycopy(block, 0, all, 480, 480);
+        assertEquals(1, v.trims);
+        assertEquals(RemoteVoices.TRIM_TARGET - (480 - RemoteVoices.FADE), v.buffered());
+        assertTrue(maxJump(all, 960) < 0.05f, "click at trim: max jump " + maxJump(all, 960));
+    }
+
+    @Test void underrunFadesOutInsteadOfHardZero() {
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        // 用常数 0.5：硬归零会是 0.5 的跳变
+        fill(v, 2000, 0.5f);
+        float[] all = new float[5 * 480], block = new float[480];
+        for (int r = 0; r < 5; r++) {
+            assertTrue(v.read(block, 480), "read " + r);
+            System.arraycopy(block, 0, all, r * 480, 480);
+        }
+        assertEquals(1, v.underruns);
+        assertEquals(0f, all[all.length - 1], 0f);
+        assertTrue(maxJump(all, all.length) < 0.01f, "click at underrun: max jump " + maxJump(all, all.length));
+        assertFalse(v.read(block, 480), "unprimed after underrun");
+    }
+
+    @Test void readPathAllocatesNothing() {
+        var mx = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        LiveCaptureRingTest.assumeAllocCounting(mx);
+        RemoteVoices.Voice v = bare();
+        v.audible = true;
+        float[] src = new float[480], block = new float[480];
+        long tid = Thread.currentThread().getId();
+        Runnable cycle = () -> {
+            int a = v.buffered();
+            int n = a > 5000 ? 0 : a < 1500 ? 1500 : 480;   // 让水位来回扫过各个分支
+            v.ring.write(src, 0, Math.min(n, 480));
+            if (n > 480) v.ring.write(src, 0, 480);
+            v.read(block, 480);
+        };
+        for (int i = 0; i < 20_000; i++) cycle.run();
+        long before = mx.getThreadAllocatedBytes(tid);
+        for (int i = 0; i < 50_000; i++) cycle.run();
+        assertTrue(mx.getThreadAllocatedBytes(tid) - before <= 1024);
+    }
+
+    @Test void realOpusRoundTripIsAudible() {
+        UUID u = player(5);
+        positions.put(5, Vec3.ZERO);
+        java.util.List<dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp> up = new java.util.ArrayList<>();
+        LiveCapture.Packetizer pk = new LiveCapture.Packetizer(dev.riffcraft.jam.codec.OpusCodec.encoder(LiveCapture.BITRATE)::encode, up::add);
+        pk.startStream(3);
+        float[] f = new float[960];
+        int ph = 0;
+        double sumSq = 0;
+        int counted = 0;
+        float[] block = new float[480];
+        long t = 0;
+        for (int pkt = 0; pkt < 50; pkt++) {
+            for (int k = 0; k < 2; k++) {
+                for (int i = 0; i < 960; i++, ph++) f[i] = (float) (0.5 * Math.sin(2 * Math.PI * 440 * ph / 48000.0));
+                pk.frame(f);
+            }
+            var u2 = up.remove(up.size() - 1);
+            voices.offer(new LiveAudioDown(5, u2.seq(), u2.streamEpoch(), u2.frames()), t);
+            for (int half = 0; half < 2; half++) {
+                voices.decodeTick(t + half * 20 * MS);
+                voices.updatePositions(positions::get, Vec3.ZERO);
+                for (int b = 0; b < 2; b++) {
+                    boolean has = voices.voice(5).read(block, 480);
+                    if (pkt >= 25 && has) for (float x : block) { sumSq += x * x; counted++; }
+                }
+            }
+            t += 40 * MS;
+        }
+        assertEquals(u, voices.voice(5).uuid());
+        assertTrue(counted > 10_000, "too little audio: " + counted);
+        double rms = Math.sqrt(sumSq / counted);
+        assertTrue(rms > 0.25 && rms < 0.45, "rms " + rms + " (sine rms 0.354)");
     }
 
     @Test void audibleVoiceReadsAfterPriming() {
