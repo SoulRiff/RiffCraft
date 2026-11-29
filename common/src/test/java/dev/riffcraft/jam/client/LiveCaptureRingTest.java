@@ -213,6 +213,48 @@ class LiveCaptureRingTest {
         assertEquals(1, LiveCapture.nextEpoch(0));
     }
 
+    @Test void encoderThreadHonoursArmAndEpochHandshake() throws Exception {
+        LiveCapture cap = new LiveCapture(new PcmRing(1 << 14));
+        var sent = new java.util.concurrent.CopyOnWriteArrayList<LiveAudioPayload.LiveAudioUp>();
+        cap.startEncoder(() -> fakeEncoder(100), sent::add);
+        try {
+            float[] block = new float[960];
+            // 没开始流：写不进环，也不发
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            Thread.sleep(60);
+            assertTrue(sent.isEmpty(), "nothing sent before streamStarted");
+
+            cap.streamStarted();
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            waitFor(() -> sent.size() >= 1);
+            int e1 = sent.get(0).streamEpoch();
+
+            cap.streamStopped();
+            int n = sent.size();
+            for (int i = 0; i < 4; i++) cap.onBlock(block, 960, 1f, 1f, 48000f);
+            Thread.sleep(60);
+            assertEquals(n, sent.size(), "no packets after disarm");
+
+            cap.streamStarted();
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            cap.onBlock(block, 960, 1f, 1f, 48000f);
+            waitFor(() -> sent.size() > n);
+            assertEquals(LiveCapture.nextEpoch(e1), sent.get(sent.size() - 1).streamEpoch(), "epoch bumped on re-arm");
+        } finally {
+            cap.stopEncoder();
+        }
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier c) throws InterruptedException {
+        long end = System.nanoTime() + 2_000_000_000L;
+        while (!c.getAsBoolean()) {
+            assertTrue(System.nanoTime() < end, "timed out");
+            Thread.sleep(5);
+        }
+    }
+
     static void assumeAllocCounting(ThreadMXBean mx) {
         org.junit.jupiter.api.Assumptions.assumeTrue(mx.isThreadAllocatedMemorySupported());
         mx.setThreadAllocatedMemoryEnabled(true);

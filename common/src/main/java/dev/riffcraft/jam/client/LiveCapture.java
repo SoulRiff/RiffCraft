@@ -158,9 +158,14 @@ public final class LiveCapture implements AudioTap {
     public void streamStopped() { armed = false; }
 
     /** 启动编码线程（幂等）。sender 在编码线程里调用，必须线程安全。 */
-    public synchronized void startEncoder(Consumer<LiveAudioPayload.LiveAudioUp> sender) {
+    public void startEncoder(Consumer<LiveAudioPayload.LiveAudioUp> sender) {
+        startEncoder(() -> OpusCodec.encoder(BITRATE)::encode, sender);
+    }
+
+    /** 同上，编码器可替换（测试用）。工厂在编码线程里调用（Concentus 的分配不落在调用者线程）。 */
+    public synchronized void startEncoder(java.util.function.Supplier<FrameEncoder> encoderFactory, Consumer<LiveAudioPayload.LiveAudioUp> sender) {
         if (encoderThread != null) return;
-        Thread t = new Thread(() -> encodeLoop(sender), "RiffCraft-JamEncode");
+        Thread t = new Thread(() -> encodeLoop(encoderFactory, sender), "RiffCraft-JamEncode");
         t.setDaemon(true);
         encoderThread = t;
         t.start();
@@ -176,16 +181,16 @@ public final class LiveCapture implements AudioTap {
         }
     }
 
-    private void encodeLoop(Consumer<LiveAudioPayload.LiveAudioUp> sender) {
+    private void encodeLoop(java.util.function.Supplier<FrameEncoder> encoderFactory, Consumer<LiveAudioPayload.LiveAudioUp> sender) {
         Thread me = Thread.currentThread();
-        OpusCodec.Encoder encoder;
+        FrameEncoder encoder;
         try {
-            encoder = OpusCodec.encoder(BITRATE);
+            encoder = encoderFactory.get();
         } catch (Throwable t) {
             LOG.error("Live audio encoder unavailable; your playing will not be sent", t);
             return;
         }
-        Packetizer pk = new Packetizer(encoder::encode, p -> {
+        Packetizer pk = new Packetizer(encoder, p -> {
             try { sender.accept(p); } catch (Throwable t) { LOG.debug("Live audio send failed", t); }
         });
         float[] frame = new float[FRAME];

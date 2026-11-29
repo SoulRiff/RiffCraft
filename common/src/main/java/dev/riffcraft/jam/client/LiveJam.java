@@ -32,6 +32,8 @@ public final class LiveJam {
     private static final RemoteVoices VOICES = new RemoteVoices(LiveJam::resolvePlayer, HeardPlayers::mutedSet, RemoteMix.global());
     private static final RemoteMixOutput OUTPUT = new RemoteMixOutput(RemoteMix.global());
     private static boolean tapAdded;
+    /** 登录后到登出前为 true。1.21.1 的 Minecraft.disconnect 会在清空世界前再跑一次 tick，靠它防止登出后又把输出打开。 */
+    private static volatile boolean session;
     private static ClientLevel lastLevel;
 
     /** 主线程：实体 id → 远程玩家 UUID（不是玩家、是自己、没有世界都返回 null）。 */
@@ -43,6 +45,7 @@ public final class LiveJam {
     }
 
     public static void onLogin() {
+        session = true;
         try {
             if (!tapAdded) {
                 RiffCraftApi.addOutputTap(CAPTURE);
@@ -51,7 +54,8 @@ public final class LiveJam {
             CAPTURE.startEncoder(p -> Platform.get().network().sendToServer(p));
             VOICES.start();
             LiveAudioSink.install(p -> VOICES.offer(p, System.nanoTime()));
-            if (ClientConfig.HEAR_OTHERS.get()) OUTPUT.start(soundDevice());
+            if (outputAction(session, Minecraft.getInstance().level != null, ClientConfig.HEAR_OTHERS.get(), OUTPUT.running()) == OutputAction.START)
+                OUTPUT.start(soundDevice());
             lastLevel = Minecraft.getInstance().level;
         } catch (Throwable t) {
             LOG.error("Live audio client setup failed", t);
@@ -59,6 +63,7 @@ public final class LiveJam {
     }
 
     public static void onLogout() {
+        session = false;
         LiveAudioSink.install(null);
         CAPTURE.stopEncoder();
         VOICES.stop();
@@ -76,12 +81,16 @@ public final class LiveJam {
             VOICES.clearAll();
         }
         Player me = mc.player;
+        boolean hear = ClientConfig.HEAR_OTHERS.get();
+        switch (outputAction(session, level != null, hear, OUTPUT.running())) {
+            case START -> OUTPUT.start(soundDevice());
+            case STOP -> OUTPUT.stop();
+            case NONE -> { if (OUTPUT.running()) OUTPUT.start(soundDevice()); }   // 设备选项变了会重开
+        }
         if (level == null || me == null) {
             RemoteMix.global().setListener(RemoteMix.Listener.SILENT);
             return;
         }
-        boolean hear = ClientConfig.HEAR_OTHERS.get();
-        if (hear && !OUTPUT.running()) OUTPUT.start(soundDevice());
         float gain = RemoteMix.listenerGain(hear,
                 mc.options.getSoundSourceVolume(SoundSource.MASTER),
                 mc.options.getSoundSourceVolume(SoundSource.RECORDS),
@@ -92,6 +101,17 @@ public final class LiveJam {
             Entity e = level.getEntity(id);
             return e instanceof Player p ? p.getEyePosition() : null;
         }, eye);
+    }
+
+    public enum OutputAction { START, STOP, NONE }
+
+    /**
+     * 输出设备该开还是该关（纯逻辑）：只有在会话中、有世界、开了"听见其他玩家"时才开；
+     * 不在会话中或没有世界时，开着的要关。关掉"听见其他玩家"时不关设备（增益为 0），避免反复开关设备卡画面。
+     */
+    public static OutputAction outputAction(boolean session, boolean hasLevel, boolean hearOthers, boolean running) {
+        if (!session || !hasLevel) return running ? OutputAction.STOP : OutputAction.NONE;
+        return hearOthers && !running ? OutputAction.START : OutputAction.NONE;
     }
 
     /** 在发 PlayState 之前调：停止弹奏时先停采集，这样 PlayState(false) 之后不会再有音频包。 */
