@@ -4,6 +4,10 @@ package dev.riffcraft.jam.net;
  * 抖动缓冲：按 20 ms 一帧存放 Opus 包（不透明 byte[]），不分配、不依赖加载器。
  * <p>单线程使用（由解码线程独占）。{@code seq} 按"帧"计数，16 位无符号、回绕；
  * 一个 2 帧的网络包就是两次 {@link #push}（seq、seq+1，同一个 arrivalNanos）。
+ * <p><b>线程：</b>本类完全不线程安全，必须由解码线程独占。J1 Task 4 的集成必须在网络线程与
+ * 解码线程之间放一个无锁 SPSC 交接（队列），由解码线程取出后再调用 push/pull。
+ * <p><b>流停止判定：</b>欠载（缓冲空）期间最多容忍 1000 ms 无新包（当作网络抖动，输出 CONCEAL
+ * 且不移动播放点，迟到帧仍可播）；超过 1000 ms 判定流已停止，输出 SILENCE 并重新缓冲/重新定基。
  * <p>自适应：用 RFC3550 风格的到达间隔偏差 EWMA（J）估计抖动，目标深度
  * = clamp(3*J, targetMs, 200ms)；深度持续高于 目标+1 帧 时每 2 次 pull 丢 1 帧追回目标。
  */
@@ -15,20 +19,27 @@ public final class JitterBuffer {
     private static final int SLOTS = 64;
     private static final int MASK = SLOTS - 1;
     /** 欠载超过这么久没有新包，就认为流已停止 -> SILENCE 并重新缓冲。 */
-    private static final long STOP_NANOS = 400_000_000L;
+    private static final long STOP_NANOS = 1_000_000_000L;
     private static final long FRAME_NANOS = FRAME_MS * 1_000_000L;
     /** 深度超出（目标+1帧）连续这么多次 pull（=100ms）才开始丢帧。 */
     private static final int OVER_PULLS_BEFORE_DROP = 5;
 
     public enum Kind { FRAME, CONCEAL, SILENCE }
 
-    /** pull 的结果视图，整个缓冲只有一个实例复用；data() 在下一次 push/pull 前有效。 */
+    /**
+     * pull 的结果视图，整个缓冲只有一个实例复用（每次 pull 都会改写它）。
+     * <ul>
+     * <li>{@code data()} 直接返回内部槽位数组，仅在<b>下一次 push 或 pull 之前</b>有效；
+     *     调用方必须在此之前解码或自行拷贝，且只有前 {@code length()} 字节有效。</li>
+     * <li>{@code data()} 在 CONCEAL 与 SILENCE 时为 null，{@code length()} 为 0。</li>
+     * </ul>
+     */
     public static final class Pull {
         private Kind kind = Kind.SILENCE;
         private byte[] data;
         private int length;
         public Kind kind() { return kind; }
-        /** 仅 FRAME 时有意义；注意数组容量 ≥ length，只有前 length 字节有效。 */
+        /** 仅 FRAME 非 null：内部槽位，下次 push/pull 前有效；数组容量 ≥ length。 */
         public byte[] data() { return data; }
         public int length() { return length; }
     }
