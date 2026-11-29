@@ -37,10 +37,20 @@ public final class RemoteMixOutput {
     private final RemoteMix.Bus bus;
     private volatile Thread thread;
     private volatile String deviceName = "";
-    /** 设备选项变了：退避清零、立刻重试。 */
-    private volatile boolean deviceChanged;
-    /** 遇到不可恢复的错误（缺扩展/建不了上下文）后不再重试，直到设备选项变化。 */
+    /** 设备选项变了：播放中也会关掉当前设备、清零退避、立刻用新设备重开。读的一方用 getAndSet 消费。 */
+    private final java.util.concurrent.atomic.AtomicBoolean deviceChanged = new java.util.concurrent.atomic.AtomicBoolean();
+    /** 不可恢复的错误（缺 ALC_EXT_thread_local_context）后不再重试，直到换设备或下次登录（{@link #resetForSession}）。 */
     private volatile boolean gaveUp;
+    private final OutputStatus status = new OutputStatus();
+
+    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
+    public OutputStatus status() { return status; }
+
+    /** 登录时调：上一会话的"放弃"不带进新会话。 */
+    public synchronized void resetForSession() {
+        gaveUp = false;
+        status.reset();
+    }
 
     /** 打不开设备时的退避：5 s → 10 s → 20 s …，最多 60 s。failures 从 1 开始。 */
     static long backoffNanos(int failures) {
@@ -66,8 +76,9 @@ public final class RemoteMixOutput {
         String d = device == null ? "" : device;
         if (!d.equals(deviceName)) {
             deviceName = d;
-            deviceChanged = true;
+            deviceChanged.set(true);
             gaveUp = false;
+            status.reset();
             Thread t = thread;
             if (t != null) LockSupport.unpark(t);
         }
@@ -87,6 +98,7 @@ public final class RemoteMixOutput {
             LockSupport.unpark(t);
             try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
+        status.stopped();
     }
 
     private boolean alive(Thread me) { return thread == me; }
@@ -96,7 +108,6 @@ public final class RemoteMixOutput {
         int failures = 0;
         boolean warned = false;
         while (alive(me)) {
-            deviceChanged = false;
             long wait;
             try {
                 playUntilStoppedOrDisconnected(me);
@@ -105,11 +116,13 @@ public final class RemoteMixOutput {
             } catch (FatalOutputException e) {
                 LOG.warn("Remote player audio unavailable ({}); other players will not be heard", e.getMessage());
                 gaveUp = true;
+                status.gaveUp(e.getMessage());
                 if (thread == me) thread = null;   // 不拿锁：stop() 可能正拿着锁在 join 我们
                 return;
             } catch (Throwable t) {
                 failures++;
                 wait = backoffNanos(failures);
+                status.failed(String.valueOf(t.getMessage()));
                 if (!warned) {
                     warned = true;
                     LOG.warn("Remote player audio output failed; retrying with backoff", t);
@@ -118,8 +131,8 @@ public final class RemoteMixOutput {
                 }
             }
             long until = System.nanoTime() + wait;
-            while (alive(me) && !deviceChanged && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
-            if (deviceChanged) { failures = 0; warned = false; }
+            while (alive(me) && !deviceChanged.get() && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
+            if (deviceChanged.getAndSet(false)) { failures = 0; warned = false; }   // 读到再清：换设备不会丢
         }
     }
 
@@ -137,6 +150,7 @@ public final class RemoteMixOutput {
             if (dev == 0) {
                 if (!name.isEmpty()) LOG.warn("Remote player audio: device '{}' failed, using default", name);
                 dev = alcOpenDevice((CharSequence) null);
+                name = "";
             }
             if (dev == 0) throw new IllegalStateException("OpenAL output open failed");
             ALCCapabilities alcCaps = ALC.createCapabilities(dev);
@@ -147,7 +161,7 @@ public final class RemoteMixOutput {
                     ? new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, SOFTHRTF.ALC_HRTF_SOFT, ALC_FALSE, 0}
                     : new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, 0};
             ctx = alcCreateContext(dev, attrs);
-            if (ctx == 0) throw new FatalOutputException("OpenAL context creation failed");
+            if (ctx == 0) throw new IllegalStateException("OpenAL context creation failed");   // 设备忙/独占模式时可能是暂时的：照常退避重试
             EXTThreadLocalContext.alcSetThreadContext(ctx);
             ctxSet = true;
             ALCapabilities caps = AL.createCapabilities(alcCaps);
@@ -165,7 +179,8 @@ public final class RemoteMixOutput {
             LOG.info("Remote player audio output open: '{}'", name.isEmpty() ? "default" : name);
 
             int loops = 0;
-            while (alive(me)) {
+            status.opened();
+            while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
                 for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
                 int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
