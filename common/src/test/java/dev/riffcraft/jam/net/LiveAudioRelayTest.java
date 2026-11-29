@@ -98,8 +98,34 @@ class LiveAudioRelayTest {
             if (admit(s, t, 400, true, true, false, bps) == null) sent += 400;
         }
         assertTrue(sent <= bps, "admitted " + sent + " bytes in 1 s");
-        assertTrue(sent >= bps - 400, "should use most of the budget, got " + sent);
+        assertTrue(sent >= bps - 2 * (400 + LiveAudioRelay.PACKET_OVERHEAD), "should use most of the budget, got " + sent);
         assertEquals(Drop.RATE_LIMITED, admit(s, t - 20, 400, true, true, false, bps));
+    }
+
+    @Test
+    void tinyFrameSpamIsCappedAtSixtyPacketsPerSecond() {
+        var s = new LiveAudioRelay.State();
+        int ok = 0;
+        // 1-byte frames, 1000 packets in one second, huge byte budget
+        for (int i = 0; i < 1000; i++) if (admit(s, i, 1, true, true, false, 65536) == null) ok++;
+        assertEquals(LiveAudioRelay.MAX_PACKETS_PER_SECOND, ok);
+    }
+
+    @Test
+    void perPacketOverheadIsCharged() {
+        var s = new LiveAudioRelay.State();
+        int ok = 0;
+        for (int i = 0; i < 60; i++) if (admit(s, i, 1, true, true, false, 1000) == null) ok++;
+        assertEquals(1000 / (1 + LiveAudioRelay.PACKET_OVERHEAD), ok);   // 60 would fit without overhead
+    }
+
+    @Test
+    void heldItemRuleMatchesPlayRules() {
+        assertTrue(LiveAudioRelay.heldOk(true, false, true, true));
+        assertFalse(LiveAudioRelay.heldOk(true, false, true, false));    // not strung
+        assertFalse(LiveAudioRelay.heldOk(false, false, true, true));    // no pick
+        assertFalse(LiveAudioRelay.heldOk(false, true, false, true));    // guitar in main hand
+        assertFalse(LiveAudioRelay.heldOk(true, false, false, true));    // no guitar
     }
 
     @Test
