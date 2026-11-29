@@ -1,0 +1,148 @@
+package dev.riffcraft.jam.client;
+
+import org.lwjgl.openal.AL;
+import org.lwjgl.openal.ALC;
+import org.lwjgl.openal.ALCCapabilities;
+import org.lwjgl.openal.ALCapabilities;
+import org.lwjgl.openal.EXTDisconnect;
+import org.lwjgl.openal.EXTThreadLocalContext;
+import org.lwjgl.system.MemoryUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.ShortBuffer;
+import java.util.concurrent.locks.LockSupport;
+
+import static org.lwjgl.openal.AL10.*;
+import static org.lwjgl.openal.ALC10.*;
+
+/**
+ * 远程混音的输出线程（RiffCraft-JamOut）：独立于本地音频引擎，没开声卡、没在弹也能听到别人。
+ * <p>用 Minecraft 自带的 OpenAL Soft 另开一个播放设备（默认跟随游戏的"设备"选项，失败退回系统默认），
+ * 上下文是线程局部的（ALC_EXT_thread_local_context），不碰游戏自己的当前上下文，也不受游戏重载声音系统影响。
+ * 每 10 ms 一块（{@link RemoteMix#BLOCK_FRAMES}），最多排 4 块（≈40 ms）；欠载自动重启播放。
+ * 循环里零分配：缓冲 id 用 int 数组，PCM 用预分配的堆外 ShortBuffer。
+ */
+public final class RemoteMixOutput {
+    private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
+    private static final int SR = 48000;
+    private static final int FRAMES = RemoteMix.BLOCK_FRAMES;
+    private static final int NUM_BUFFERS = 4;
+    private static final long RETRY_NANOS = 5_000_000_000L;
+
+    private final RemoteMix.Bus bus;
+    private volatile Thread thread;
+    private volatile String deviceName = "";
+
+    public RemoteMixOutput(RemoteMix.Bus bus) { this.bus = bus; }
+
+    public boolean running() { return thread != null; }
+
+    /** 启动（幂等）。device 为空 = 系统默认设备。设备在输出线程里打开，不卡调用者。 */
+    public synchronized void start(String device) {
+        deviceName = device == null ? "" : device;
+        if (thread != null) return;
+        Thread t = new Thread(this::run, "RiffCraft-JamOut");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY + 2);
+        thread = t;
+        t.start();
+    }
+
+    public synchronized void stop() {
+        Thread t = thread;
+        thread = null;
+        if (t != null) {
+            LockSupport.unpark(t);
+            try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+    }
+
+    private boolean alive(Thread me) { return thread == me; }
+
+    private void run() {
+        Thread me = Thread.currentThread();
+        while (alive(me)) {
+            try {
+                playUntilStoppedOrDisconnected(me);
+            } catch (Throwable t) {
+                LOG.warn("Remote player audio output failed; retrying in 5 s", t);
+            }
+            long until = System.nanoTime() + RETRY_NANOS;
+            while (alive(me) && System.nanoTime() < until) LockSupport.parkNanos(100_000_000L);
+        }
+    }
+
+    private void playUntilStoppedOrDisconnected(Thread me) {
+        long dev = 0, ctx = 0;
+        int source = 0;
+        int[] buffers = new int[NUM_BUFFERS];
+        int[] free = new int[NUM_BUFFERS];
+        int freeCount = 0;
+        ShortBuffer pcm = null;
+        boolean ctxSet = false;
+        try {
+            String name = deviceName;
+            dev = name.isEmpty() ? 0 : alcOpenDevice(name);
+            if (dev == 0) {
+                if (!name.isEmpty()) LOG.warn("Remote player audio: device '{}' failed, using default", name);
+                dev = alcOpenDevice((CharSequence) null);
+            }
+            if (dev == 0) throw new IllegalStateException("OpenAL output open failed");
+            ALCCapabilities alcCaps = ALC.createCapabilities(dev);
+            if (!alcCaps.ALC_EXT_thread_local_context) throw new IllegalStateException("ALC_EXT_thread_local_context not supported");
+            boolean disconnectExt = alcCaps.ALC_EXT_disconnect;
+            ctx = alcCreateContext(dev, new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, SR / FRAMES, 0});
+            if (ctx == 0) throw new IllegalStateException("OpenAL context creation failed");
+            EXTThreadLocalContext.alcSetThreadContext(ctx);
+            ctxSet = true;
+            ALCapabilities caps = AL.createCapabilities(alcCaps);
+            AL.setCurrentThread(caps);
+
+            source = alGenSources();
+            alSourcef(source, AL_GAIN, 1f);
+            alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+            alGenBuffers(buffers);
+            System.arraycopy(buffers, 0, free, 0, NUM_BUFFERS);
+            freeCount = NUM_BUFFERS;
+            pcm = MemoryUtil.memAllocShort(FRAMES * 2);
+            float[] mix = new float[FRAMES * 2];
+            LOG.info("Remote player audio output open: '{}'", name.isEmpty() ? "default" : name);
+
+            int loops = 0;
+            while (alive(me)) {
+                int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
+                for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
+                int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+                while (freeCount > 0 && queued < NUM_BUFFERS) {
+                    bus.mix(mix, FRAMES);
+                    for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
+                    int b = free[--freeCount];
+                    alBufferData(b, AL_FORMAT_STEREO16, pcm, SR);
+                    alSourceQueueBuffers(source, b);
+                    queued++;
+                }
+                if (queued >= 2 && alGetSourcei(source, AL_SOURCE_STATE) != AL_PLAYING) alSourcePlay(source);   // 首次或欠载后
+                if (disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0) {
+                    LOG.warn("Remote player audio device disconnected; reopening");
+                    return;
+                }
+                LockSupport.parkNanos(2_000_000L);
+            }
+        } finally {
+            if (ctxSet) {
+                if (source != 0) {
+                    alSourceStop(source);
+                    alSourcei(source, AL_BUFFER, 0);
+                    alDeleteSources(source);
+                }
+                if (buffers[0] != 0) alDeleteBuffers(buffers);
+                EXTThreadLocalContext.alcSetThreadContext(0);
+                AL.setCurrentThread(null);
+            }
+            if (ctx != 0) alcDestroyContext(ctx);
+            if (dev != 0) alcCloseDevice(dev);
+            if (pcm != null) MemoryUtil.memFree(pcm);
+        }
+    }
+}
