@@ -123,3 +123,4 @@ jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/
 - [ ] **M13 LED 发光（不开光影）**：方块和音箱物品上的 LED/宝石灯发光。Fabric 需要实现 Fabric Rendering API 的渲染器（原版 Indigo，或 Sodium 0.6+）。 NF [ ] FB [ ]
 - [ ] **M14 创造标签页分段标题**：吉他、效果器、音箱等分段标题显示、位置不错。 NF [ ] FB [ ]
 - [ ] **M15 专用服务器**：`runServer`（或把 jar 放进服务端 mods）能启动到 `Done`，客户端能连上。需要接受 EULA。 NF [ ] FB [ ]
+  - 2026-11-29：开发服务器启动到 `Done` 已在本机验证（NeoForge 1.4 s、Fabric 4.7 s，日志无 RiffCraft/mixin 错误）；"客户端能连上"还待测。
