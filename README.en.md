@@ -17,7 +17,9 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.1 · [中文说明](README.md
 - **Hardware-style UIs**: amp and pedal screens are the actual front panels, with knobs you drag.
 - **Shaders**: every texture ships LabPBR normal and specular maps; works with shader packs and vanilla-style PBR resource packs.
 - **Live multiplayer audio**: when another player strums, you hear their *processed* guitar in real time if you are nearby (48 blocks by default), with distance fade and left/right panning. Listeners **don't need an audio interface**; ordinary headphones or speakers are enough. The "Other players" group in the **K** menu lets you switch it on or off, set the volume (0-200%), mute individual players, and shows the output status.
-  - Server owners can switch it off or tune it in `config/riffcraft-server.json` (`liveAudio`: `enabled`, `range`, `maxBytesPerSecond`).
+  - Nearby players hear you too while you play. The first time your playing is sent on a server, a chat message tells you once; to stop it, turn off "Let nearby players hear me" under **K** → Other players (nothing is encoded or uploaded then). A singleplayer world that isn't open to LAN never encodes or uploads.
+  - Server owners can switch it off or tune it in `config/riffcraft-server.json` (`liveAudio`: `enabled`, `range`, `maxBytesPerSecond`). `range` is 8-48 blocks (values outside are clamped, because the client's distance fade reaches zero at 48). Each player receives at most the 8 nearest players at once.
+  - 0.1.0 and 0.1.1 can join each other (on both NeoForge and Fabric); live audio only works when both have 0.1.1.
   - Bluetooth tip: don't use a headset's own microphone as the input. That puts it in hands-free "call mode" with poor sound and high latency. Use your interface or the built-in mic as input and keep the headset for output only; the K menu shows a warning when it detects this.
 - Six pick gauges, survival recipes and block drops.
 - **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to the output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.

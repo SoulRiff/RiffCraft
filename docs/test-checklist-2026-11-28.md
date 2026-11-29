@@ -1,7 +1,7 @@
 # RiffCraft 试玩清单（2026-11-28）
 
 覆盖 11-27 做完、还没在游戏里确认的内容。每项后面写"预期"，不一致就按 F2 截图并记下编号。
-jar：`build/libs/riffcraft-0.1.1.jar`（11-27 17:30 版）。Mac 上开 `./run-mac.sh runClient`，PC 上把 jar 放进 mods。
+jar：`build/libs/riffcraft-0.1.0.jar`（11-27 17:30 版）。Mac 上开 `./run-mac.sh runClient`，PC 上把 jar 放进 mods。
 
 **已确认、不用再测**：第 5 期界面（Mac 上看过）、Crownwell 新音色（试听文件）、配方全部能加载（日志：1441 个，无报错）。
 
@@ -142,4 +142,10 @@ Needs two clients (two computers, or two clients on one machine against a LAN/lo
 - [ ] **J1-8 服务器关闭此功能**：服务器 `config/riffcraft-server.json` 里 `liveAudio.enabled` 设为 false 并重启，B 听不到 A；A 自己弹琴不受影响。再改回 true 恢复。可顺便试 `range`（如 16）和 `maxBytesPerSecond`。 Server config disabled. NF [ ] FB [ ]
 - [ ] **J1-9 蓝牙警告**：用蓝牙耳机的麦克风做输入（通话模式）时，K 菜单显示蓝牙通话模式警告行，悬停有说明；换成声卡/内置麦克风后警告消失。 Bluetooth warning line on a BT headset. NF [ ] FB [ ]
 - [ ] **J1-10 有线无爆音**：有线声卡 + 耳机，开 B 听 A 的同时 A、B 都在跑动/加载区块/开着光影，本地吉他声和远端声都没有咔哒声。 No clicks on a wired setup under load. NF [ ] FB [ ]
-- [ ] **J1-11 K 菜单布局**：GUI 缩放 1、2、3、自动下，"其他玩家"分组的按钮、滑块、玩家列表、状态行都不重叠、不被截断、可以滚动或点到。 K menu layout at small GUI scales. NF [ ] FB [ ]
+- [ ] **J1-11 K 菜单布局**：GUI 缩放 1、2、3、自动下，"其他玩家"分组的按钮（含"让附近玩家听到我"）、滑块、玩家列表、状态行都不重叠、不被截断、都能点到。 K menu layout at small GUI scales. NF [ ] FB [ ]
+- [ ] **J1-12 0.1.0 客户端进 0.1.1 服务器**：A 用 0.1.0 的 jar 进 0.1.1 服务器（同一加载器），能正常进服、正常玩（不被踢、没有"缺少频道"之类的提示）；A 听不到别人的实时演奏声，B（0.1.1）也听不到 A，但 A 弹琴的姿势/状态 B 照样看得到。 0.1.0 client joins a 0.1.1 server: connects fine, no live audio either way. NF [ ] FB [ ]
+- [ ] **J1-13 0.1.1 客户端进 0.1.0 服务器**：B 用 0.1.1 进 0.1.0 服务器，能正常进服、正常弹琴；K → 其他玩家 的状态行显示"空闲"，日志里没有实时音频发包或报错（客户端不编码、不上传）。 0.1.1 client joins a 0.1.0 server: connects fine, nothing is encoded or sent. NF [ ] FB [ ]
+- [ ] **J1-14 让附近玩家听到我**：A 第一次在这个服务器上开始弹，聊天栏出现一次"附近的玩家能听到你的演奏……"；停了再弹、重进服务器都不再出现，换一个服务器会再出现一次。A 在 K → 其他玩家 关掉"让附近玩家听到我"后，B 立刻听不到 A，A 本地照常；再打开（不用停弹）B 又能听到。 One-time notice per server; the share toggle works mid-play. NF [ ] FB [ ]
+- [ ] **J1-15 单人世界不花力气**：单人世界（没开局域网）弹琴时没有 RiffCraft-JamEncode 线程（可用 `jstack`/F3 看 CPU），K 菜单状态行显示"空闲"；对局域网开放后再弹，编码线程出现。 Solo singleplayer runs no encoder until opened to LAN. NF [ ] FB [ ]
+- [ ] **J1-16 输出懒打开**：附近没人弹时状态行是"空闲"；A 开始弹后几秒内变成"正常"；A 停下约 30 秒后回到"空闲"。 JamOut opens on the first voice and closes ~30 s after the last. NF [ ] FB [ ]
+- [ ] **J1-17 本地音量不影响别人**：A 把 K 菜单的"输出音量"拉到 0（自己听不到），B 照样听得到 A。 A's local output volume at 0 doesn't silence what B hears. NF [ ] FB [ ]

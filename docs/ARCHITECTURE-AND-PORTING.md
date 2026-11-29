@@ -159,8 +159,9 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 
 ## 8. J1 联机实时演奏声 / Live audio (J1)
 
-数据通路：本地处理后的单声道 → Opus（Concentus，内置并重定位到 `dev.riffcraft.shaded.concentus`，48 kbps，20 ms 一帧，两帧一包）→ 服务器转发（范围 48 格，限速，按 PlayRules 过滤）→ 听者抖动缓冲 → 独立 OpenAL 输出（距离衰减 + 声像）。
-包（两个加载器共用，走原版自定义载荷）：`riffcraft:live_audio_up`（客户端→服务器：seq u16、epoch u8、帧数 1–2、帧）、`riffcraft:live_audio_down`（服务器→客户端：同上加发送者实体 id）。服务器设置 `config/riffcraft-server.json`（`liveAudio.enabled/range/maxBytesPerSecond`）。
+数据通路：本地处理后的单声道（不含本地输出音量）→ Opus（Concentus，内置并重定位到 `dev.riffcraft.shaded.concentus`，48 kbps，20 ms 一帧，两帧一包）→ 服务器转发（范围 8–48 格、默认 48，限速，按 PlayRules 过滤，每个听者只转最近的 8 个活跃发送者）→ 听者抖动缓冲 → 独立 OpenAL 输出（距离衰减 + 声像）。
+包（两个加载器共用，走原版自定义载荷）：`riffcraft:live_audio_up`（客户端→服务器：seq u16、epoch u8、帧数 1–2、帧）、`riffcraft:live_audio_down`（服务器→客户端：同上加发送者实体 id）、`riffcraft:live_audio_config`（服务器→客户端，登录时发一次：enabled、range）。服务器设置 `config/riffcraft-server.json`（`liveAudio.enabled/range/maxBytesPerSecond`，启动时读取）。
+跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
 
 ```
 CAPTURE
@@ -169,6 +170,7 @@ CAPTURE
      -> PcmRing (SPSC, 16384 floats, 约 340 ms)
  RiffCraft-JamEncode 线程
    读 960 采样帧 -> OpusCodec.Encoder -> Packetizer (2 帧/包) -> Platform.network().sendToServer
+   只在 LiveJam.uploadAllowed 时存在（每 tick 判定；关掉就停线程）
  主线程 (ClientHooks.sendPlayState)
    发 PlayState 前 disarm；发后 epoch+1 并 arm
 
@@ -176,13 +178,15 @@ RECEIVE
  主线程: LiveAudioRelay.onClientPacket -> HeardPlayersFeed.note（静音玩家也记）
    -> RemoteVoices.offer：实体 id -> 远端玩家 UUID -> 静音集合过滤 -> SpscQueue(512)
  RiffCraft-JamDecode 线程（约 5 ms 一轮），持有全部 JitterBuffer(60 ms) 与 Decoder
-   每 20 ms 每路：pull -> 解码/丢包补偿 -> 每路 PcmRing(8192)；1 s 无包则释放
+   只有可听的路（最多 8 路）每 20 ms：pull -> 解码/丢包补偿 -> 每路 PcmRing(8192)
+   不可听的路只 push 不解码、不持有解码器；变可听时积压超过 60 ms 就清空抖动缓冲重新起播；1 s 无包则释放
  主线程 tick (LiveJam.onTick)：听者位置/朝向换成新的不可变快照；最近 8 路标为可听
 
 PLAYBACK
  RiffCraft-JamOut 线程：独立 OpenAL 设备 + 线程本地上下文（跟随 MC 声音设备选项）
+   懒打开：总线上第一次有声源（远端玩家或附属模组的声源）时开，总线空了约 30 s 后关
    每 2 ms 补 4x10 ms 缓冲队列，来自 RemoteMix.Bus.mix() -> 立体声 16 位
-   Voice.read：只读环形缓冲；预填 40 ms，漂移 ±1 采样/块修正，过高裁到 60 ms，欠载淡出
+   Voice.read：只读环形缓冲；预填 40 ms，漂移 ±1 采样/块修正，超过 120 ms（HARD_WATER 6 帧）时淡出裁到 50 ms（TRIM_TARGET 2.5 帧）再淡入，欠载淡出
 ```
 
 要点：远端声音**不进** `AudioEngine`（它由输入采集驱动，无法只输出），所以听者不需要声卡；附属模组混音入口是 `RemoteMix.addSource`（见 EXTENDING §0）。

@@ -49,6 +49,12 @@ dependencies {
     shadowBundle project(path: ':common', configuration: 'transformProductionNeoForge')
 }
 
+// mods.toml 的版本号取自 gradle.properties 的 mod_version（与 Fabric 的 fabric.mod.json 一样），发版只改一处
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand version: project.version }
+}
+
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
