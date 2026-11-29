@@ -52,6 +52,8 @@ shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
     relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
+    // Concentus 的 BSD 许可要求二进制分发附带版权声明与免责声明
+    from(rootProject.file('licenses/concentus-LICENSE.txt')) { into 'META-INF/licenses' }
     exclude 'riffcraft.accesswidener'   // 仅供 common 编译 / Fabric 使用；NeoForge 自带的 AT 已公开这些成员
 }
 

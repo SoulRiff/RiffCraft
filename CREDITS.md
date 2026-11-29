@@ -33,4 +33,5 @@ Sources for body and other headstock measurements are noted inline in `tools/mod
 Jam audio is encoded with Concentus 1.0.2, a pure-Java port of Opus, bundled and relocated to `dev.riffcraft.shaded.concentus`.
 
 - 版权 Copyright：Logan Stromberg (lostromb)、Jean-Marc Valin / Xiph.Org Foundation、Skype Limited、Broadcom、Mozilla 等 Opus 贡献者。
-- 许可证 Licence：BSD-3-Clause 风格（Concentus 与 Opus 参考实现同款条款）；许可证全文见 <https://github.com/lostromb/concentus/blob/master/LICENSE> 与 <https://opus-codec.org/license/>，使用时须保留版权声明与免责声明。
+- 许可证 Licence：BSD-3-Clause 风格；全文见仓库 [licenses/concentus-LICENSE.txt](licenses/concentus-LICENSE.txt)，并随每个发布 jar 打包在 `META-INF/licenses/concentus-LICENSE.txt`。
+  Full text: `licenses/concentus-LICENSE.txt`, also bundled in every release jar at `META-INF/licenses/concentus-LICENSE.txt`.

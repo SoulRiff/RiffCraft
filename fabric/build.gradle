@@ -61,6 +61,8 @@ shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
     relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
+    // Concentus 的 BSD 许可要求二进制分发附带版权声明与免责声明
+    from(rootProject.file('licenses/concentus-LICENSE.txt')) { into 'META-INF/licenses' }
     // accessWidener 两份（fabric resources 复制的 + common 带的）内容相同，只留一份
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }

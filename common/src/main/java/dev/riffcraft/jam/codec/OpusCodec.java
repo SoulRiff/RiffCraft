@@ -9,6 +9,7 @@ import io.github.jaredmdobson.concentus.OpusException;
  * Opus 编解码封装（Concentus，纯 Java）：48 kHz 单声道、20 ms 一帧（960 样本）。
  * 编码器：AUDIO（音乐）模式、复杂度 5、VBR，暂不开 FEC。构造后每次调用不再分配内存。
  * 实例非线程安全。
+ * 注意：Concentus 每次调用约分配 100 KB，因此绝不能在音频回调线程上使用本编解码器。
  */
 public final class OpusCodec {
     public static final int SAMPLE_RATE = 48000;
