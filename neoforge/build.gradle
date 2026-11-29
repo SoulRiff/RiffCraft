@@ -42,12 +42,16 @@ dependencies {
     neoForge "net.neoforged:neoforge:${neo_version}"
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
+    // Opus 编解码：打进 jar 并 relocate（见 shadowJar），避免与其他模组的同名库冲突
+    implementation 'io.github.jaredmdobson:concentus:1.0.2'
+    shadowBundle 'io.github.jaredmdobson:concentus:1.0.2'
     shadowBundle project(path: ':common', configuration: 'transformProductionNeoForge')
 }
 
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
     exclude 'riffcraft.accesswidener'   // 仅供 common 编译 / Fabric 使用；NeoForge 自带的 AT 已公开这些成员
 }
 

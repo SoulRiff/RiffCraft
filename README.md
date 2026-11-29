@@ -59,3 +59,5 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.0 · [English](README.e
 
 [MIT](LICENSE)。例外：琴头轮廓数据中来自 CC BY-SA 素材的部分按 CC BY-SA 发布，见 [CREDITS.md](CREDITS.md)。
 MIT, except headstock outline data derived from CC BY-SA sources (see CREDITS.md), which stays CC BY-SA.
+
+联机音频内置 Concentus（Opus 的纯 Java 移植，BSD-3 风格许可），见 [CREDITS.md](CREDITS.md)。

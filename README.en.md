@@ -60,3 +60,5 @@ Assets (models, textures, language files, recipes) are produced by the Python ge
 ## License
 
 [MIT](LICENSE), except headstock outline data derived from CC BY-SA sources (see [CREDITS.md](CREDITS.md)), which stays CC BY-SA.
+
+Live jam audio bundles Concentus (a pure-Java Opus port, BSD-3-style licence); see [CREDITS.md](CREDITS.md).

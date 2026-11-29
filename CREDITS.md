@@ -27,3 +27,10 @@ Outline data derived from these files is shared under the same licence (CC BY-SA
 ## 其他轮廓 / Other outlines
 琴身与部分琴头的照片测量来源写在 `tools/models/outlines.py` 各条目的注释里（维基共享资源上的照片与矢量图，作者与文件名见注释）。
 Sources for body and other headstock measurements are noted inline in `tools/models/outlines.py`.
+
+## Opus 编解码 / Opus codec (Concentus)
+联机弹奏（jam）的音频编码使用 [Concentus](https://github.com/lostromb/concentus)（`io.github.jaredmdobson:concentus:1.0.2`，Opus 的纯 Java 移植），随 jar 打包并重定位到 `dev.riffcraft.shaded.concentus`。
+Jam audio is encoded with Concentus 1.0.2, a pure-Java port of Opus, bundled and relocated to `dev.riffcraft.shaded.concentus`.
+
+- 版权 Copyright：Logan Stromberg (lostromb)、Jean-Marc Valin / Xiph.Org Foundation、Skype Limited、Broadcom、Mozilla 等 Opus 贡献者。
+- 许可证 Licence：BSD-3-Clause 风格（Concentus 与 Opus 参考实现同款条款）；许可证全文见 <https://github.com/lostromb/concentus/blob/master/LICENSE> 与 <https://opus-codec.org/license/>，使用时须保留版权声明与免责声明。

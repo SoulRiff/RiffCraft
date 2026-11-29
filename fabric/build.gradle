@@ -44,6 +44,9 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
+    // Opus 编解码：打进 jar 并 relocate（见 shadowJar），避免与其他模组的同名库冲突
+    implementation 'io.github.jaredmdobson:concentus:1.0.2'
+    shadowBundle 'io.github.jaredmdobson:concentus:1.0.2'
     shadowBundle project(path: ':common', configuration: 'transformProductionFabric')
 }
 
@@ -57,6 +60,7 @@ processResources {
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    relocate 'io.github.jaredmdobson.concentus', 'dev.riffcraft.shaded.concentus'
     // accessWidener 两份（fabric resources 复制的 + common 带的）内容相同，只留一份
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
