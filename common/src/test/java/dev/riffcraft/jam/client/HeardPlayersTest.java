@@ -95,4 +95,18 @@ class HeardPlayersTest {
         ClientConfig.reloadFrom(dir);
         assertEquals("NewName", HeardPlayers.rows(100 * SEC, 3 * SEC).get(0).name());
     }
+
+    @Test
+    void mutedSetIsCachedAndInvalidatedOnSetAndReload() {
+        java.util.Set<UUID> s1 = HeardPlayers.mutedSet();
+        assertSame(s1, HeardPlayers.mutedSet(), "cached until config changes");
+        assertFalse(s1.contains(a));
+        HeardPlayers.setMuted(a, "Ann", true);
+        assertTrue(HeardPlayers.mutedSet().contains(a));
+        ClientConfig.MUTED_PLAYERS.set(List.of(b + "|Bob"));   // 直接改配置（如 K 菜单外部改动）
+        assertEquals(java.util.Set.of(b), HeardPlayers.mutedSet());
+        ClientConfig.reloadFrom(dir);
+        assertEquals(java.util.Set.of(b), HeardPlayers.mutedSet());
+        assertThrows(UnsupportedOperationException.class, () -> HeardPlayers.mutedSet().add(a));
+    }
 }

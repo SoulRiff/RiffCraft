@@ -1,0 +1,155 @@
+package dev.riffcraft.jam.client;
+
+import com.sun.management.ThreadMXBean;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+import java.lang.management.ManagementFactory;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RemoteMixTest {
+
+    /** 输出恒定值的测试源。 */
+    private static final class Const implements RemoteMix.MixSource {
+        final float v;
+        volatile Vec3 pos;
+        Const(float v, Vec3 pos) { this.v = v; this.pos = pos; }
+        @Override public boolean read(float[] block, int frames) {
+            for (int i = 0; i < frames; i++) block[i] = v;
+            return true;
+        }
+        @Override public Vec3 position() { return pos; }
+    }
+
+    private static RemoteMix.Listener at(double x, double y, double z, float yaw, float gain) {
+        return new RemoteMix.Listener(x, y, z, yaw, gain);
+    }
+
+    @Test void attenuationEndpointsAndMonotonic() {
+        assertEquals(1.0, RemoteMix.attenuation(0), 1e-12);
+        assertEquals(0.0, RemoteMix.attenuation(48), 1e-12);
+        assertEquals(0.0, RemoteMix.attenuation(100), 1e-12);
+        assertEquals(1.0, RemoteMix.attenuation(-1), 1e-12);
+        double prev = 1.0;
+        for (double d = 0.05; d <= 48.0; d += 0.05) {
+            double a = RemoteMix.attenuation(d);
+            assertTrue(a <= prev, "not monotonic at " + d);
+            assertTrue(a >= 0 && a <= 1);
+            prev = a;
+        }
+        assertTrue(RemoteMix.attenuation(24) > 0 && RemoteMix.attenuation(24) < 1);
+    }
+
+    @Test void listenerGainCombinesVolumesAndHonoursHearOthers() {
+        assertEquals(0.5f * 0.8f * 1.5f, RemoteMix.listenerGain(true, 0.5, 0.8, 1.5), 1e-6f);
+        assertEquals(0f, RemoteMix.listenerGain(false, 1, 1, 2), 0f);
+        assertEquals(0f, RemoteMix.listenerGain(true, 0, 1, 1), 0f);
+    }
+
+    @Test void gainIsZeroWhenHearOthersOff() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(256);
+        bus.add(new Const(0.5f, new Vec3(1, 0, 0)));
+        bus.setListener(at(0, 0, 0, 0, RemoteMix.listenerGain(false, 1, 1, 1)));
+        float[] out = new float[2 * 128];
+        bus.mix(out, 128);
+        for (float v : out) assertEquals(0f, v, 0f);
+    }
+
+    @Test void panFollowsListenerYaw() {
+        // yaw 0 = 面朝 +Z（南）：右手边是 -X（西）
+        RemoteMix.Bus bus = new RemoteMix.Bus(64);
+        bus.add(new Const(0.2f, new Vec3(-5, 0, 0)));
+        float[] out = new float[2 * 64];
+        bus.setListener(at(0, 0, 0, 0f, 1f));
+        bus.mix(out, 64);
+        assertTrue(out[1] > out[0] * 4, "west source should be on the right when facing south: L=" + out[0] + " R=" + out[1]);
+        // yaw 180 = 面朝 -Z（北）：西边在左手
+        bus.setListener(at(0, 0, 0, 180f, 1f));
+        bus.mix(out, 64);
+        assertTrue(out[0] > out[1] * 4, "west source should be on the left when facing north: L=" + out[0] + " R=" + out[1]);
+        // yaw 90 = 面朝 -X（西）：正前方，左右相等
+        bus.setListener(at(0, 0, 0, 90f, 1f));
+        bus.mix(out, 64);
+        assertEquals(out[0], out[1], 1e-5f);
+    }
+
+    @Test void panValues() {
+        assertEquals(1.0, RemoteMix.pan(-1, 0, 0f), 1e-9);    // 面南，西 = 右
+        assertEquals(-1.0, RemoteMix.pan(1, 0, 0f), 1e-9);    // 面南，东 = 左
+        assertEquals(0.0, RemoteMix.pan(0, 1, 0f), 1e-9);     // 正前方
+        assertEquals(0.0, RemoteMix.pan(0, 0, 0f), 1e-9);     // 重合
+    }
+
+    @Test void twoSourcesSumAndClipSafely() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(32);
+        Vec3 here = new Vec3(0, 0, 0);
+        Const a = new Const(0.3f, here), b = new Const(0.25f, here);
+        bus.add(a);
+        bus.add(b);
+        bus.setListener(at(0, 0, 0, 0f, 1f));
+        float[] out = new float[64];
+        bus.mix(out, 32);
+        for (float v : out) assertEquals(0.55f, v, 1e-5f);   // 居中：两路各 ×1，相加
+
+        bus.add(new Const(0.9f, here));
+        bus.mix(out, 32);
+        for (float v : out) assertTrue(v <= 1f && v >= -1f, "clipped " + v);
+        assertEquals(1f, out[0], 0f);
+
+        bus.remove(a);
+        bus.remove(b);
+        bus.add(new Const(Float.NaN, here));
+        bus.mix(out, 32);
+        for (float v : out) assertFalse(Float.isNaN(v));
+    }
+
+    @Test void sourcesBeyondRangeOrWithoutPositionAreSilent() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(32);
+        bus.add(new Const(0.5f, new Vec3(60, 0, 0)));
+        bus.add(new Const(0.5f, null));
+        bus.setListener(at(0, 0, 0, 0f, 1f));
+        float[] out = new float[64];
+        java.util.Arrays.fill(out, 7f);   // mix 覆盖写，不是累加
+        bus.mix(out, 32);
+        for (float v : out) assertEquals(0f, v, 0f);
+    }
+
+    @Test void blocksLargerThanScratchAreChunked() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(16);
+        bus.add(new Const(0.25f, new Vec3(0, 0, 0)));
+        bus.setListener(at(0, 0, 0, 0f, 1f));
+        float[] out = new float[2 * 100];
+        bus.mix(out, 100);
+        for (float v : out) assertEquals(0.25f, v, 1e-6f);
+    }
+
+    @Test void addRemoveIsCopyOnWrite() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(16);
+        Const a = new Const(0.1f, Vec3.ZERO);
+        bus.add(a);
+        RemoteMix.MixSource[] snap = bus.sources();
+        bus.add(new Const(0.2f, Vec3.ZERO));
+        assertEquals(1, snap.length);
+        assertEquals(2, bus.sources().length);
+        bus.add(a);   // 重复添加无效
+        assertEquals(2, bus.sources().length);
+        bus.remove(a);
+        assertEquals(1, bus.sources().length);
+    }
+
+    @Test void mixAllocatesNothing() {
+        ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        LiveCaptureRingTest.assumeAllocCounting(mx);
+        long tid = Thread.currentThread().getId();
+        RemoteMix.Bus bus = new RemoteMix.Bus(512);
+        for (int i = 0; i < 8; i++) bus.add(new Const(0.05f, new Vec3(i * 3 - 10, 1, i)));
+        bus.setListener(at(0, 0, 0, 37f, 0.8f));
+        float[] out = new float[2 * 480];
+        for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
+        long before = mx.getThreadAllocatedBytes(tid);
+        for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
+        long used = mx.getThreadAllocatedBytes(tid) - before;
+        assertTrue(used <= 1024, "allocated " + used + " bytes");
+    }
+}

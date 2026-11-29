@@ -69,10 +69,26 @@ public final class HeardPlayers {
         return out;
     }
 
-    public static boolean isMuted(UUID id) {
-        for (String e : ClientConfig.MUTED_PLAYERS.get()) if (id.equals(uuidOf(e))) return true;
-        return false;
+    public static boolean isMuted(UUID id) { return mutedSet().contains(id); }
+
+    /** 缓存的静音名单：配置的列表对象没换（没 set、没重新加载）就直接返回同一个不可变 Set，不重新解析。任意线程可调。 */
+    public static java.util.Set<UUID> mutedSet() {
+        List<String> src = ClientConfig.MUTED_PLAYERS.get();
+        MutedCache c = mutedCache;
+        if (c.src() != src) {
+            java.util.Set<UUID> s = new java.util.HashSet<>();
+            for (String e : src) {
+                UUID id = uuidOf(e);
+                if (id != null) s.add(id);
+            }
+            c = new MutedCache(src, java.util.Set.copyOf(s));
+            mutedCache = c;
+        }
+        return c.set();
     }
+
+    private record MutedCache(List<String> src, java.util.Set<UUID> set) {}
+    private static volatile MutedCache mutedCache = new MutedCache(null, java.util.Set.of());
 
     private static String mutedName(UUID id) {
         for (String e : ClientConfig.MUTED_PLAYERS.get()) if (id.equals(uuidOf(e))) return nameOf(e);
