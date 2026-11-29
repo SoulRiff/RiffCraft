@@ -5,7 +5,9 @@ Contributions are welcome — start with [docs/EXTENDING.md](docs/EXTENDING.md).
 
 ## 环境
 - JDK 21、Python 3 + Pillow。
-- `./gradlew :neoforge:runClient` 启动开发版游戏（NeoForge）；`./gradlew build` 打包（Windows 上用 `gradlew.bat`）。
+- 结构：`common/`（游戏代码、资源、测试）+ `neoforge/` + `fabric/`。加载器无关的东西放 `common/`，只有向加载器注册/订阅的胶水才放加载器模块（经 `dev.riffcraft.platform` 接缝）。
+- `./gradlew :neoforge:runClient` / `./gradlew :fabric:runClient` 启动开发版游戏；`./gradlew build` 打包，得到 `neoforge/build/libs/riffcraft-neoforge-1.21.1-<版本>.jar` 和 `fabric/build/libs/riffcraft-fabric-1.21.1-<版本>.jar`（Windows 上用 `gradlew.bat`）。
+- 改动要两个加载器都能启动；加载器相关的差异写进 README 的“已知差异”。
 
 ## 规则
 1. **致敬名**：品牌、型号、配色不使用真实商标；不复制原厂 logo 图形。
@@ -19,7 +21,7 @@ Contributions are welcome — start with [docs/EXTENDING.md](docs/EXTENDING.md).
 ```bash
 ./gradlew :common:test
 cd tools && python3 -m unittest models.test_outlines models.test_raster models.test_models models.test_pbr \
-  models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants
+  models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants test_lang
 ./gradlew build
 ```
 PR 说明里写：做了什么、怎么测的、新素材来源；有界面/模型改动请附游戏内截图，有音色改动请附试听 WAV（`DemoRenderTest`）。

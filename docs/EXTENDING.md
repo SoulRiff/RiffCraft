@@ -27,7 +27,18 @@
 
 ## 0. 附属模组 API 速查
 
-API 版本：`RiffCraftApi.API_VERSION = 1`（有不兼容变化时加 1）。测试 `src/test/java/dev/riffcraft/api/AddonApiTest.java` 就是一个"模拟附属模组"，可以当示例看。
+API 版本：`RiffCraftApi.API_VERSION = 2`（有不兼容变化时加 1）。测试 `common/src/test/java/dev/riffcraft/api/AddonApiTest.java` 就是一个"模拟附属模组"，可以当示例看。
+
+**加载器**：同一份 API 在 NeoForge 1.21.1 和 Fabric 1.21.1 上都可用。附属模组如果只依赖 `dev.riffcraft.api.*`，可以写在 `common` 里再分别打包。
+
+**v1 → v2 迁移**：事件不再走 `NeoForge.EVENT_BUS`，改为 `RiffEvents` 里的注册表，两个加载器写法一样；类名和访问器（`getEntity`/`getGuitar`/`getAmount`/`setAmount`/`isCanceled`/`setCanceled` 等）没变。
+```java
+// v1（NeoForge 专用）
+NeoForge.EVENT_BUS.addListener(GuitarStringWearEvent.class, e -> e.setAmount(e.getAmount() / 2));
+// v2（NeoForge / Fabric 通用）
+RiffEvents.STRING_WEAR.register(e -> e.setAmount(e.getAmount() / 2));
+RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
+```
 
 | 想做什么 | 用什么 | 要点 |
 |---|---|---|
@@ -38,8 +49,8 @@ API 版本：`RiffCraftApi.API_VERSION = 1`（有不兼容变化时加 1）。�
 | 自己的方块串进信号链 | 方块实现 `dev.riffcraft.block.JackHost`（节点 `PEDAL`），方块实体实现 `PedalHost` | `chainPedals()` 按信号顺序返回效果器物品 |
 | 新吉他 | `new GuitarItem(props, new GuitarEntry(...))` + 4 个模型变体（见 §2.4） | 演奏姿势、上弦/背带模型切换、背带染色、没上弦标记、耐久条对**所有** `GuitarItem` 自动生效；模型可用本仓库生成器生成到你的命名空间（§2.5） |
 | 新拨片 | `new PickItem(props, 厚度mm)` | 拨弦姿势自动生效；厚度影响拨弦动作 |
-| 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（NeoForge.EVENT_BUS，服务器） | 可取消、可改磨损量 |
-| 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（服务器） | 开始/停止、电平 0–15，已限速 |
+| 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（`RiffEvents.STRING_WEAR.register(...)`，服务器） | 可取消、可改磨损量 |
+| 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（`RiffEvents.PLAY_STATE.register(...)`，服务器） | 开始/停止、电平 0–15，已限速 |
 | 读/写物品状态 | 数据组件（§8）：`ModRegistry.STRINGS`、`STRAP`、`PEDAL_SETTINGS`、`GUITAR_SPEC`… | 用 `StringsItem.restring(stack)` 上满弦 |
 
 示例（附属模组里的效果器）：
@@ -67,15 +78,17 @@ RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));
 ## 1. 项目结构速览
 
 ```
-src/main/java/dev/riffcraft/
-  RiffCraft.java / ModRegistry.java      模组入口；所有方块、物品、方块实体、数据组件、菜单、创造标签页的注册
-  ClientConfig.java                       客户端设置（声卡、缓冲、拾音器类型…）
+common/src/main/java/dev/riffcraft/       与加载器无关的全部游戏代码（下面是它的子目录）
+  RiffCraft.java / ModRegistry.java      模组公共初始化；所有方块、物品、方块实体、数据组件、菜单、创造标签页的注册（经 `platform.Reg`）
+  platform/                               加载器接缝：Platform、Reg、RegistryHelper、Network、ClientHooks、CommonHooks；common 只依赖这些接口
+  config/                                 JSON 配置（config/riffcraft-client.json）与旧 toml 迁移
+  ClientConfig.java                       客户端设置（声卡、缓冲、拾音器类型…），保存在 config/riffcraft-client.json
   audio/  AudioEngine, ChainConfig        音频线程与"信号链快照"
   audio/dsp/                              所有 DSP（Effect 接口、AmpSim、各效果器、调音、拾音器换声…）——纯 Java，可单元测试
   audio/io/                               声卡后端：CoreAudio（macOS）、OpenAL（Windows/Linux 默认）、Java Sound（兜底）
   block/                                  箱头、箱体、二合一、效果器板、地上的效果器、接收器、展示方块
   catalog/                                GeneratedCatalog（由生成器写，勿手改）、GuitarEntry、SpecLines
-  client/                                 演奏状态机 ClientAudio、事件注册 ClientEvents、信号扫描 SignalScan
+  client/                                 演奏状态机 ClientAudio、客户端钩子 platform.ClientHooks（各加载器在自己的客户端入口里接线）、信号扫描 SignalScan
   client/render/                          手臂姿势、背带、线缆、展示架、调音 HUD 等渲染
   client/screen/                          面板界面（PanelView/PanelKnob）、K 菜单、效果器板界面
   entity/                                 CableEntity（连线实体）
@@ -83,8 +96,10 @@ src/main/java/dev/riffcraft/
   net/                                    网络包（ModNetwork）与服务端规则（踩钉、限速、琴弦磨损）
   signal/                                 插口、线材、信号图（纯逻辑）
   ui/                                     面板布局解析与旋钮手感（纯逻辑）
-src/main/resources/assets/riffcraft/      模型、贴图（含 LabPBR _n/_s）、语言、面板布局 panels/*.txt —— 大多由 tools/ 生成
-src/main/resources/data/riffcraft/        配方、掉落表 —— 由 tools/gen_data.py 生成
+common/src/main/resources/assets/riffcraft/      模型、贴图（含 LabPBR _n/_s）、语言、面板布局 panels/*.txt —— 大多由 tools/ 生成
+common/src/main/resources/data/riffcraft/        配方、掉落表 —— 由 tools/gen_data.py 生成
+neoforge/src/main/java/dev/riffcraft/platform/neoforge/   NeoForge 入口与接缝实现、事件接线；`META-INF/` 里有 neoforge.mods.toml、enumextensions.json、服务注册
+fabric/src/main/java/dev/riffcraft/fabric/                Fabric 入口与接缝实现、Rendering API 发光、`mixin/`（手臂姿势、物品栏装饰、创造标签页等）
 tools/                                    Python 生成器（模型/贴图/语言/目录/配方）与测试
 docs/                                     设计文档、本文档、架构与移植说明
 ```
@@ -151,7 +166,7 @@ python3 -m unittest models.test_models test_gen_catalog test_gen_data test_guita
 ### 2.4 吉他物品的状态与模型变体
 
 每把吉他有 4 个物品模型：`guitar_x`（没上弦、没背带，带 overrides）、`_strung`、`_strap`、`_strung_strap`。
-状态来自物品数据组件（见第 8 节），由 `ClientEvents` 注册的物品属性 `riffcraft:strung`、`riffcraft:strap` 切换；背带颜色由物品颜色处理器按 `tintindex 0` 染色。
+状态来自物品数据组件（见第 8 节），由各加载器客户端入口（`NeoForgeClientEvents` / `RiffCraftFabricClient`）经 `ClientHooks` 注册的物品属性 `riffcraft:strung`、`riffcraft:strap` 切换；背带颜色由物品颜色处理器按 `tintindex 0` 染色。
 **任何显示吉他的地方都用 `ItemRenderer.renderStatic(stack, …)`**，状态就会自动一致（手上、物品栏、展示方块都是这样做的）。
 
 ### 2.5 附属模组用生成器做模型
@@ -202,7 +217,7 @@ MY_FLANGER("pedal_brand_fl", new String[]{"rate", "depth", "feedback"}, new floa
 2. `tools/gen_data.py` 的 `PEDAL_SIGNATURE` 给它一个唯一的标志物（配方：石头按钮 / 铁锭 + 标志物 + 铁锭 / 铁锭 + 红石 + 铁锭）。
 3. 语言：`item.riffcraft.<id>`、新旋钮名 `knob.riffcraft.<名>`（中英各一份）。
 4. 试听：在 `src/test/java/dev/riffcraft/audio/DemoRenderTest.java` 加一个 Demo，运行
-   `RIFF_DEMO=1 ./gradlew test --tests '*DemoRenderTest' --rerun`，在 `audio-demos/` 里听。
+   `RIFF_DEMO=1 ./gradlew :common:test --tests '*DemoRenderTest' --rerun`，在 `audio-demos/` 里听。
 
 ---
 
@@ -334,7 +349,7 @@ public interface JackHost {
 
 ## 11. 附属模组 API：已有与后续
 
-已有（API 版本 1）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
+已有（API 版本 2）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
 
 后续可考虑（需要时再做，欢迎 PR）：
 1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
@@ -347,10 +362,11 @@ public interface JackHost {
 ## 12. 测试与提交
 
 ```bash
-./gradlew test        # Java（JUnit 5；测试类路径没有 Minecraft 类，所以逻辑要放在纯类里）
+./gradlew :common:test  # Java（JUnit 5；测试类路径没有 Minecraft 类，所以逻辑要放在纯类里）
 cd tools && python3 -m unittest models.test_outlines models.test_raster models.test_models models.test_pbr \
-  models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants
-./gradlew build       # build/libs/riffcraft-<版本>.jar
+  models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants test_lang
+./gradlew build       # neoforge/build/libs/riffcraft-neoforge-1.21.1-<版本>.jar 与 fabric/build/libs/riffcraft-fabric-1.21.1-<版本>.jar
+./gradlew :neoforge:runClient   # 或 :fabric:runClient
 ```
 （需要 JDK 21；Windows 上用 `gradlew.bat`。）
 提交前：所有测试通过；新增内容有测试；新素材写进 `CREDITS.md`；见 `CONTRIBUTING.md`。

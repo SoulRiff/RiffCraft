@@ -1,7 +1,33 @@
 # RiffCraft 技术总结与移植指南 / Architecture & Porting Notes
 
 > 目的：把这次制作里的技术细节集中记下来，以后把模组移植到**其他 Minecraft 版本**或**其他加载器（Fabric / Forge / Quilt）**时，照这份文档就能知道哪些可以原样搬、哪些要重写。
-> 当前目标：**NeoForge 21.1.77 / Minecraft 1.21.1 / Java 21**，mod 版本 0.1.0。
+> 当前目标：**Minecraft 1.21.1 / Java 21**，mod 版本 0.1.0；同一份代码出两个加载器的 jar：**NeoForge 21.1.77** 和 **Fabric（Loader 0.16.14 + Fabric API 0.116.18）**。
+
+---
+
+## 0. 多加载器结构（Architectury Loom）
+
+```
+common/      全部游戏代码、资源（assets/data）、JUnit 测试；不依赖任何加载器 API
+neoforge/    NeoForge 入口 + 接缝实现 + 事件接线；neoforge.mods.toml、enumextensions.json
+fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装饰、移动输入、创造标签页访问器）+ Rendering API 发光；fabric.mod.json；共用的 `riffcraft.accesswidener` 在 common
+```
+- **接缝 `dev.riffcraft.platform`**（common 里的接口，由各加载器模块用 `ServiceLoader` 提供实现）：
+  - `Platform`：加载器入口与各子接缝的总门面；
+  - `Reg` / `RegistryHelper`：注册（方块、物品、方块实体、数据组件、菜单、实体、创造标签页），物品 id 与旧存档一致；
+  - `Network`：网络包收发（包结构和 `StreamCodec` 在 common，通道注册在各加载器）；
+  - `ClientHooks`：客户端接线（按键、物品属性、颜色、渲染器、HUD、手臂姿势、物品栏装饰、移动输入）；
+  - `CommonHooks`：服务器侧事件（玩家 tick 琴弦磨损、放置/使用规则等）。
+- **加载器胶水放哪**：只有"向加载器注册/订阅"的代码放 `neoforge/` 或 `fabric/`；任何能放进 common 的逻辑都放 common，由接缝回调进去。
+- **API 事件**：`RiffEvents`（common，自带的简单注册表）取代 `NeoForge.EVENT_BUS`，两个加载器行为一致（API v2）。
+- **配置**：`config/riffcraft-client.json`（common 自己读写，不依赖 `ModConfigSpec`）；旧的 `riffcraft-client.toml` 首次启动时迁移一次，原文件不动。
+- **构建**：`./gradlew build` 产出 `neoforge/build/libs/riffcraft-neoforge-1.21.1-<版本>.jar` 和 `fabric/build/libs/riffcraft-fabric-1.21.1-<版本>.jar`（不是 `-dev-shadow`）；common 被合并进两个 jar。
+- **已知差异（Fabric 与 NeoForge）**：
+  - 踩钉默认键 G（Fabric 没有按键冲突上下文；NeoForge 是 Space，只在演奏时生效）。同一个键只能有一个映射，Fabric 上把它改成 Space 会让跳跃或踩钉失效。
+  - LED/宝石灯靠 Fabric Rendering API 发光；装了 Sodium 但没有 Indium 时不发光。
+  - 展示方块在 Fabric 上跳过视锥剔除（距离限制照旧）。
+  - Fabric 上手臂姿势也会作用于拿着吉他/拨片的生物，NeoForge 只作用于玩家。
+  - 光影：NeoForge 用 Sodium/Iris 的 NeoForge 版；Fabric 用 Sodium + Iris（+ Indium 才有 LED 发光）。
 
 ---
 
@@ -12,11 +38,12 @@
 | DSP | `audio/dsp` | 否（纯 Java） | 原样复制 |
 | 声卡 I/O | `audio/io`、`audio/io/coreaudio` | 只依赖 LWJGL OpenAL、JNA、Java Sound（MC 自带 LWJGL 与 JNA） | 原样复制；确认目标版本仍自带 LWJGL OpenAL 与 JNA |
 | 音频引擎 | `audio/AudioEngine`（设备、线程）、`audio/ChainRunner`（信号链实时处理，可测）、`ChainConfig` | 否（通过 API 接口引用效果器/音箱） | 原样复制 |
-| 公开 API | `api/*`（`PedalDefinition`、`AmpModel`、`ChainStage`、`AudioTap`、`RiffCraftApi`）；`api/PedalHost`、`api/event/*` 依赖 MC/NeoForge | 大部分否 | 事件类按目标加载器的事件系统改写 |
+| 公开 API | `api/*`（`PedalDefinition`、`AmpModel`、`ChainStage`、`AudioTap`、`RiffCraftApi`、`RiffEvents`）；`api/PedalHost` 依赖 MC | 大部分否 | 事件是自带注册表，不需要改写 |
 | 规则/布局（纯逻辑） | `signal/*`、`ui/*`、`block/*Rules`、`item/*Rules`、`PickGauges`、`StrapSwap`、`client/play/*Rules` 等 | 否 | 原样复制（都有 JUnit 测试） |
 | 目录数据 | `catalog/*`（`GeneratedCatalog` 由生成器写） | 否 | 原样复制 |
 | 资源生成器 | `tools/*.py` | 输出 MC 模型 JSON 格式 | 见第 5 节（模型 JSON 格式随版本变） |
-| 游戏接入 | `ModRegistry`、`block/*Block*`、`item/*Item`、`net/*`、`client/*` | 是 | 按第 4 节逐项改 |
+| 游戏接入 | `ModRegistry`、`block/*Block*`、`item/*Item`、`net/*`、`client/*`（在 `common/`，经 `platform` 接缝） | 是 | 按第 4 节逐项改 |
+| 加载器胶水 | `neoforge/`、`fabric/` | 是 | 新加载器照这两个模块写一个 |
 
 **经验**：一开始就把"能测的逻辑"从 MC 类里拆出来（JUnit 的测试类路径里没有 MC 类，不拆根本没法测）。移植时这部分最省事。
 
@@ -56,6 +83,8 @@
 ---
 
 ## 4. 加载器/版本相关的接触点（移植清单）
+
+现状：NeoForge 和 Fabric 两列都已实现（见第 0 节）；"Fabric 对应"列记录的是当初的方案，实际用法以 `fabric/` 模块为准。Forge/Quilt 照这张表写新的接缝实现即可。
 
 | 功能 | NeoForge 1.21.1 用法 | Fabric 对应 | 备注 |
 |---|---|---|---|

@@ -2,12 +2,12 @@
 
 **Plug your real electric guitar into Minecraft.** Play live through your audio interface — pedals, amps and cabinets included — and hear your tone right there in the world.
 
-NeoForge 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md)
+NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md)
 
 ## Features
 
 - **77 guitars** (23 models in their factory finishes), electric and acoustic. Every brand and model is a tribute name, and the shapes are measured from real photos and openly licensed outlines. Hover for a quick summary, hold Shift for the full spec sheet.
-- **Playing**: guitar in your off hand, pick in your main hand, right-click to play. Proper playing poses and strumming in first and third person; press Space to stomp a footswitch; press **K** for audio settings (device, channel, buffer, level meter, latency estimate and "My guitar's pickup").
+- **Playing**: guitar in your off hand, pick in your main hand, right-click to play. Proper playing poses and strumming in first and third person; press the footswitch key to stomp a pedal (Space on NeoForge, G on Fabric); press **K** for audio settings (device, channel, buffer, level meter, latency estimate and "My guitar's pickup").
 - **12 pedals**: overdrive, two distortions, fuzz, compressor, chorus, phaser, auto-wah, delay, reverb, noise gate and a tuner (mutes your output and shows the note on screen).
 - **5 amps**: a British head in the JCM800 spirit, an American clean combo (Twin-style), a class-A combo (AC30-style), a high-gain head (Rectifier-style) and a thick British head (Rockerverb-style), plus 4x12 cabinets. The tube modelling runs 4x oversampled for a smooth, non-digital breakup.
 - **Pickup matching**: tell the game what pickups your real guitar has, and each in-game model gets its own pickup character.
@@ -17,21 +17,34 @@ NeoForge 1.21.1 · Java 21 · v0.1.0 · [中文说明](README.md)
 - **Hardware-style UIs**: amp and pedal screens are the actual front panels, with knobs you drag.
 - **Shaders**: every texture ships LabPBR normal and specular maps; works with shader packs and vanilla-style PBR resource packs.
 - Six pick gauges, survival recipes and block drops.
-- **Open API**: addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to the output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
+- **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to the output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
 
 ## What you need
 
 - An audio interface (or any input your computer sees) and a guitar.
 - **Avoid echo**: turn off Direct Monitor on your interface, don't run external amp sims or IRs, send a clean DI signal, and use headphones if you can.
 - macOS asks for microphone permission the first time (System Settings → Privacy & Security → Microphone). On Windows, turn on "Let desktop apps access your microphone".
-- For shaders: Sodium + Iris (NeoForge builds) and any LabPBR shader pack.
+- For shaders: Sodium + Iris and any LabPBR shader pack (use the NeoForge builds on NeoForge; on Fabric add Indium too if you want the LEDs to glow).
 
 ## Build
 
 ```bash
-./gradlew runClient      # dev client
-./gradlew build          # build/libs/riffcraft-0.1.0.jar → put it in .minecraft/mods
+./gradlew :neoforge:runClient   # dev client (NeoForge)
+./gradlew :fabric:runClient     # dev client (Fabric)
+./gradlew build                 # builds both jars; drop the one for your loader into .minecraft/mods:
+#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar
+#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar
 ```
+- **NeoForge**: NeoForge 1.21.1. **Fabric**: Fabric Loader 0.16.14 or newer, and Fabric API (nothing else is required).
+- Layout: `common/` (all game code and assets) plus `neoforge/` and `fabric/`; see [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0.
+- Settings live in `config/riffcraft-client.json`. An old `riffcraft-client.toml` is migrated once on first launch and left untouched.
+
+### Known differences on Fabric
+- The footswitch key defaults to **G**, because Fabric has no key-conflict context. If you rebind it to Space, either jumping or the footswitch will stop working, since only one mapping per key fires.
+- LEDs and gem lights glow through the Fabric Rendering API. With Sodium but without Indium they don't glow.
+- Guitar displays skip frustum culling on Fabric (the distance limit still applies).
+- The playing arm poses on Fabric also apply to mobs holding a guitar or pick.
+
 Assets (models, textures, language files, recipes) are produced by the Python generators in `tools/` (Python 3 + Pillow).
 
 ## Docs

@@ -99,3 +99,27 @@ jar：`build/libs/riffcraft-0.1.0.jar`（11-27 17:30 版）。Mac 上开 `./run-
 | **Pacifico** | 已下载的那张太斜，不能用 | [Yamaha PAC1511MS head](https://commons.wikimedia.org/wiki/File:Yamaha_PAC1511MS_head.jpg)（76 KB，CC BY 2.0，分辨率低、角度未知） |
 | **J-200**（GJ200） | Commons 没有正面琴头照 | 只有 J-50 的琴头照（不同型号）；或你提供图片/链接 |
 | **Taylor**（T814ce） | Commons 没有琴头照 | 需要你提供图片/链接 |
+
+---
+
+## M. 多加载器游戏内检查（NeoForge 与 Fabric 各做一遍）
+
+覆盖 multiloader 分支。命令行验证只到"两个加载器都进得了标题界面、日志无 RiffCraft 报错"，下面这些需要人在游戏里看。
+jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar`；或 `./gradlew :neoforge:runClient` / `:fabric:runClient`。
+每项写两个框：NF = NeoForge，FB = Fabric。
+
+- [ ] **M1 创造标签页、物品、贴图**：标签页存在；物品都有贴图，没有紫黑格。 NF [ ] FB [ ]
+- [ ] **M2 配方加载**：合成书里能搜到吉他/效果器/箱头，造一把试试。 NF [ ] FB [ ]
+- [ ] **M3 演奏**：副手吉他 + 主手拨片右键，有声音；第一/第三人称手臂姿势正确，蹲下、攻击挥臂时姿势不乱。 NF [ ] FB [ ]
+- [ ] **M4 踩钉**：NeoForge 用 Space；Fabric 用 G（改绑成 Space 会让跳跃或踩钉失效，属已知差异）。 NF [ ] FB [ ]
+- [ ] **M5 K 设置**：改设置，退出重进后还在（`config/riffcraft-client.json`）；放一个旧的 `riffcraft-client.toml` 再启动，设置被迁移且 toml 原文件不变。 NF [ ] FB [ ]
+- [ ] **M6 插线**：线材插进插口、断开、提示断在哪；右键方块插线在 Fabric 上同样可用。 NF [ ] FB [ ]
+- [ ] **M7 箱头/效果器界面**：面板和旋钮显示正确、可拖动，设置保存。 NF [ ] FB [ ]
+- [ ] **M8 效果器板**：界面能开、能放取效果器；老存档里板子上的效果器还在。 NF [ ] FB [ ]
+- [ ] **M9 调音表 HUD**：开调音效果器后屏幕上显示音名和指针。 NF [ ] FB [ ]
+- [ ] **M10 琴弦磨损与换弦**：弹久了磨损，换弦后恢复；没上弦的吉他图标有斜杠标记。 NF [ ] FB [ ]
+- [ ] **M11 背带颜色**：16 色背带装上后颜色正确，在琴上可见。 NF [ ] FB [ ]
+- [ ] **M12 展示方块**：三脚架、墙挂、展示柜里放吉他；很高的吉他在屏幕边缘不会突然消失（Fabric 不做视锥剔除）。 NF [ ] FB [ ]
+- [ ] **M13 LED 发光（不开光影）**：方块和音箱物品上的 LED/宝石灯发光。Fabric 装 Sodium 时要加 Indium，否则不发光（已知差异）。 NF [ ] FB [ ]
+- [ ] **M14 创造标签页分段标题**：吉他、效果器、音箱等分段标题显示、位置不错。 NF [ ] FB [ ]
+- [ ] **M15 专用服务器**：`runServer`（或把 jar 放进服务端 mods）能启动到 `Done`，客户端能连上。需要接受 EULA。 NF [ ] FB [ ]
