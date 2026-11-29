@@ -38,5 +38,6 @@ public final class CommonHooks {
 
     public static void onPlayerLogout(Player p) {
         StringWear.forget(p.getUUID());
+        dev.riffcraft.jam.net.LiveAudioRelay.forget(p.getUUID());
     }
 }

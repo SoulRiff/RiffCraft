@@ -43,6 +43,12 @@ public final class RiffConfig {
                 v -> valid.test(v) ? v : null));
     }
 
+    public Value<Boolean> bool(String section, String key, boolean def) {
+        return add(new Value<>(this, section, key, def,
+                e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean() ? e.getAsBoolean() : null,
+                v -> v));
+    }
+
     public Value<Integer> intRange(String section, String key, int def, int min, int max) {
         return add(new Value<>(this, section, key, def, e -> {
             Double d = number(e);
@@ -196,6 +202,7 @@ public final class RiffConfig {
         private JsonElement toJson() {
             T v = value;
             if (v instanceof Number n) return new JsonPrimitive(n);
+            if (v instanceof Boolean b) return new JsonPrimitive(b);
             return new JsonPrimitive(String.valueOf(v));
         }
     }

@@ -1,6 +1,7 @@
 package dev.riffcraft.net;
 
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.jam.net.LiveAudioPayload;
 import dev.riffcraft.platform.Network;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -41,6 +42,73 @@ class PayloadRoundTripTest {
         roundTrip(ModNetwork.PedalParam.CODEC, new ModNetwork.PedalParam(true, 1, 0.5f));
     }
 
+    private static byte[] bytes(int n, int fill) {
+        byte[] b = new byte[n];
+        java.util.Arrays.fill(b, (byte) fill);
+        return b;
+    }
+
+    private static ByteBuf encoded(int seq, int epoch, int frames, int... frameLens) {
+        ByteBuf b = Unpooled.buffer();
+        b.writeShort(seq);
+        b.writeByte(epoch);
+        b.writeByte(frames);
+        for (int len : frameLens) {
+            net.minecraft.network.VarInt.write(b, len);
+            b.writeBytes(new byte[len]);
+        }
+        return b;
+    }
+
+    @Test
+    void liveAudioPacketsRoundTrip() {
+        roundTrip(LiveAudioPayload.LiveAudioUp.CODEC, new LiveAudioPayload.LiveAudioUp(1234, 7, new byte[][]{bytes(80, 1)}));
+        roundTrip(LiveAudioPayload.LiveAudioUp.CODEC, new LiveAudioPayload.LiveAudioUp(0, 0, new byte[][]{bytes(1, 2), bytes(400, 3)}));
+        roundTrip(LiveAudioPayload.LiveAudioDown.CODEC, new LiveAudioPayload.LiveAudioDown(99999, 3, 200, new byte[][]{bytes(60, 9), bytes(61, 8)}));
+    }
+
+    @Test
+    void liveAudioSeqWrapAndEpochRoundTrip() {
+        var up = new LiveAudioPayload.LiveAudioUp(65535, 255, new byte[][]{bytes(10, 5), bytes(10, 6)});
+        ByteBuf buf = Unpooled.buffer();
+        LiveAudioPayload.LiveAudioUp.CODEC.encode(buf, up);
+        var back = LiveAudioPayload.LiveAudioUp.CODEC.decode(buf);
+        assertEquals(65535, back.seq());
+        assertEquals(255, back.streamEpoch());
+        assertEquals(2, back.frameCount());
+        assertEquals(up, back);
+        roundTrip(LiveAudioPayload.LiveAudioDown.CODEC, new LiveAudioPayload.LiveAudioDown(0, 65535, 1, new byte[][]{bytes(5, 5)}));
+    }
+
+    @Test
+    void liveAudioDecoderRejectsBadFrameCountAndSizes() {
+        var c = LiveAudioPayload.LiveAudioUp.CODEC;
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> c.decode(encoded(1, 0, 0)));
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> c.decode(encoded(1, 0, 3, 10, 10, 10)));
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> c.decode(encoded(1, 0, 1, 401)));
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> c.decode(encoded(1, 0, 1, 0)));
+        assertDoesNotThrow(() -> c.decode(encoded(1, 0, 2, 400, 1)));
+    }
+
+    @Test
+    void liveAudioOversizeIsRejectedBeforeAllocating() {
+        // a hostile length of 2^28 with almost no bytes behind it must fail fast, not try to read/allocate
+        ByteBuf b = Unpooled.buffer();
+        b.writeShort(1);
+        b.writeByte(0);
+        b.writeByte(1);
+        net.minecraft.network.VarInt.write(b, 1 << 28);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> LiveAudioPayload.LiveAudioUp.CODEC.decode(b));
+    }
+
+    @Test
+    void liveAudioEncoderRejectsInvalid() {
+        assertThrows(IllegalArgumentException.class, () -> new LiveAudioPayload.LiveAudioUp(1, 0, new byte[0][]));
+        assertThrows(IllegalArgumentException.class, () -> new LiveAudioPayload.LiveAudioUp(1, 0, new byte[3][10]));
+        assertThrows(IllegalArgumentException.class, () -> new LiveAudioPayload.LiveAudioUp(1, 0, new byte[][]{bytes(401, 0)}));
+        assertThrows(IllegalArgumentException.class, () -> new LiveAudioPayload.LiveAudioUp(70000, 0, new byte[][]{bytes(5, 0)}));
+    }
+
     /** 记录登记了哪些包（id 和方向）的假 Network。 */
     private static final class RecordingNetwork implements Network {
         final List<String> toServer = new ArrayList<>();
@@ -64,8 +132,8 @@ class PayloadRoundTripTest {
         ModNetwork.register(n);
         String m = RiffCraft.MODID + ":";
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
-                m + "pedal_block_param", m + "board_pedal_param"), Set.copyOf(n.toServer));
-        assertEquals(6, n.toServer.size());
-        assertEquals(List.of(m + "play_state_update"), n.toClient);
+                m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up"), Set.copyOf(n.toServer));
+        assertEquals(7, n.toServer.size());
+        assertEquals(List.of(m + "play_state_update", m + "live_audio_down"), n.toClient);
     }
 }

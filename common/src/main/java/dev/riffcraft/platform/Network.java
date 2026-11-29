@@ -21,6 +21,11 @@ public interface Network {
     /** 客户端 → 服务端。 */
     void sendToServer(CustomPacketPayload payload);
 
+    /** 服务端 → 指定玩家（原版自定义负载包，两个加载器通用）。 */
+    default void sendToPlayer(ServerPlayer player, CustomPacketPayload payload) {
+        player.connection.send(new net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket(payload));
+    }
+
     /** 服务端 → 正在追踪该实体的玩家（不含实体自己）。 */
     void sendToTracking(Entity entity, CustomPacketPayload payload);
 }

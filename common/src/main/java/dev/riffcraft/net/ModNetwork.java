@@ -28,6 +28,10 @@ public final class ModNetwork {
         n.toServer(PedalBlockParam.TYPE, PedalBlockParam.CODEC, ModNetwork::handlePedalBlock);
         n.toServer(BoardPedalParam.TYPE, BoardPedalParam.CODEC, ModNetwork::handleBoardPedal);
         n.toClient(PlayStateUpdate.TYPE, PlayStateUpdate.CODEC, ModNetwork::handlePlayStateUpdate);
+        n.toServer(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp.CODEC,
+                dev.riffcraft.jam.net.LiveAudioRelay::onPacket);
+        n.toClient(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioDown.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioDown.CODEC,
+                dev.riffcraft.jam.net.LiveAudioRelay::onClientPacket);
     }
 
     /** 客户端 → 服务端：我是否在演奏、当前电平（0～15）。 */
