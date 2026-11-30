@@ -38,6 +38,24 @@ public interface AudioBackend extends AutoCloseable {
     /** 上一次 readBlock 返回 false 是因为采集卡住（超时、设备没报断开），而不是设备断开/被叫停。引擎据此决定是否重新打开。 */
     default boolean stalled() { return false; }
 
+    /**
+     * 采集卡住时只重开输入设备，播放设备/上下文/输出队列保持不动（OpenAL：开关设备要拿 OpenAL Soft 的全局锁，
+     * 只开关采集设备比整套重开少拿一半）。返回 false 表示不支持，调用者整套 close() 再重新打开。
+     */
+    default boolean reopenCapture() throws Exception { return false; }
+
+    /**
+     * 下次 {@link #pause()} 时采集是否继续跑（只停播放）。引擎对"恢复后采集会卡住"的那套设备打开它：
+     * 不停采集，恢复时只把攒下的旧数据丢掉，就不会再卡、也不用再重开设备。
+     */
+    default void keepCaptureWhilePaused(boolean keep) {}
+
+    /** 设定了输入设备名、却没找到/打不开而改用了系统默认输入。 */
+    default boolean inputFellBack() {
+        String w = warning();
+        return w != null && w.startsWith("gui.riffcraft.input_fallback");
+    }
+
     @Override
     void close();
 }

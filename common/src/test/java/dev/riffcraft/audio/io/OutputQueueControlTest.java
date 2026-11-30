@@ -142,4 +142,19 @@ class OutputQueueControlTest {
         assertEquals(1, c.restarts());
         assertEquals(3, c.policy().targetBlocks());
     }
+
+    @Test
+    void retuneKeepsGrowthCountersAndWindow() {
+        OutputQueueControl c = new OutputQueueControl(OutputQueuePolicy.forDevice(480, 128), 375);
+        c.onBlock(false, true, 0, true);
+        c.onBlock(false, true, 0, true);
+        c.onBlock(true, false, 20, true);   // 撞上限丢一块
+        assertEquals(7, c.policy().targetBlocks());
+        c.retune(OutputQueuePolicy.forDevice(512, 128));   // 学到稍大的周期：基础目标 5，长出来的 7 要保留
+        assertEquals(7, c.policy().targetBlocks());
+        assertEquals(2, c.restarts());
+        assertEquals(1, c.drops());
+        c.retune(OutputQueuePolicy.forDevice(1024, 128));  // 新基础目标更大：用新的
+        assertEquals(9, c.policy().targetBlocks());
+    }
 }

@@ -499,5 +499,7 @@
  "gui.riffcraft.bt_handsfree.mac": "用蓝牙耳机的麦克风会让耳机切到通话模式：音质差、延迟高。请换一个输入设备（声卡或电脑自带麦克风），耳机只当输出。",
  "gui.riffcraft.share_live": "让附近玩家听到我：%s",
  "message.riffcraft.share_live_notice": "附近的玩家能听到你的演奏。按 K → 其他玩家 可以关闭。",
- "gui.riffcraft.input_stalled": "输入设备送了一下数据就停了：试试 K 菜单换成 Java Sound 后端，或检查独占模式"
+ "gui.riffcraft.input_stalled": "输入设备送了一下数据就停了：试试 K 菜单换成 Java Sound 后端，或检查独占模式",
+ "gui.riffcraft.input_stalled.openal": "输入设备送了一下数据就停了：试试 K 菜单换成 Java Sound 后端，或在 Windows 声音设置里关掉声卡的独占模式",
+ "gui.riffcraft.input_stalled.javasound": "输入设备送了一下数据就停了：试试 K 菜单换成 OpenAL 后端，或在 Windows 声音设置里关掉声卡的独占模式"
 }

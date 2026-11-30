@@ -43,7 +43,11 @@ public final class OpenAlBackend implements AudioBackend {
     /** 诊断用：自打开/恢复以来读到的块数、起点时间、是否是从暂存恢复的、上次是否卡住。 */
     private long blocksRead, startNs;
     private boolean resumed, stalled;
-    private String warning = "";
+    private String warning = "", outputWarning = "", requestedInput = "";
+    /** 设定的输入设备没找到/打不开，改用了默认输入。 */
+    private boolean inputFallback;
+    /** 暂停时不停采集（引擎对恢复后采集会卡住的设备打开，见 {@link AudioBackend#keepCaptureWhilePaused}）。 */
+    private boolean keepCapture, captureStopped;
 
     public static List<String> listInputDevices() {
         return ALUtil.getStringList(0, ALC_CAPTURE_DEVICE_SPECIFIER);
@@ -62,12 +66,15 @@ public final class OpenAlBackend implements AudioBackend {
     }
 
     private void openCapture(String name) {
+        requestedInput = name;
+        inputFallback = false;
         List<String> devices;
         try { devices = listInputDevices(); } catch (Throwable t) { devices = List.of(); }
         LOG.info("OpenAL capture devices: {}", devices);
         // 设定里的名字可能来自别的后端/别的电脑（例如 "JAM BUDDY II"），按 DeviceNames 的规则对上 OpenAL 的名字
         String resolved = DeviceNames.resolve(name, devices);
         if (resolved == null) {
+            inputFallback = true;
             warning = "gui.riffcraft.input_fallback|" + name + "|" + "default";
             LOG.warn("OpenAL capture device '{}' not in device list, using default", name);
             resolved = "";
@@ -75,6 +82,7 @@ public final class OpenAlBackend implements AudioBackend {
             LOG.info("Input '{}' matched OpenAL capture device '{}'", name, resolved);
         }
         if (!tryCapture(resolved) && !resolved.isEmpty()) {
+            inputFallback = true;
             warning = "gui.riffcraft.input_fallback|" + name + "|" + "default";
             LOG.warn("OpenAL capture device '{}' failed in every format, falling back to default", resolved);
             tryCapture("");
@@ -109,7 +117,7 @@ public final class OpenAlBackend implements AudioBackend {
         playDev = name.isEmpty() ? 0 : alcOpenDevice(name);
         if (playDev == 0) {
             if (!name.isEmpty()) {
-                warning = "gui.riffcraft.output_fallback|" + name + "|" + "default";
+                warning = outputWarning = "gui.riffcraft.output_fallback|" + name + "|" + "default";
                 LOG.warn("OpenAL output device '{}' failed, falling back to default", name);
             }
             playDev = alcOpenDevice((CharSequence) null);
@@ -177,9 +185,16 @@ public final class OpenAlBackend implements AudioBackend {
         while (alcGetInteger(capDev, ALC_CAPTURE_SAMPLES) < blockFrames) {
             if (System.nanoTime() > deadline) {
                 warning = "gui.riffcraft.device_disconnected";
-                stalled = true;
-                LOG.warn(CaptureStallPolicy.describe(openedInput.isEmpty() ? "default" : openedInput,
-                        alcGetInteger(capDev, ALC_CAPTURE_SAMPLES), blocksRead, resumed, (System.nanoTime() - startNs) / 1_000_000));
+                // 超时先查一下设备还在不在（平时每 100 块才查一次）：真被拔掉了就报断开，不当卡住去重开（会悄悄开到默认麦克风）
+                boolean capGone = disconnectExt && alcGetInteger(capDev, EXTDisconnect.ALC_CONNECTED) == 0;
+                boolean playGone = disconnectExt && alcGetInteger(playDev, EXTDisconnect.ALC_CONNECTED) == 0;
+                stalled = !capGone && !playGone;
+                if (stalled) {
+                    LOG.warn(CaptureStallPolicy.describe(openedInput.isEmpty() ? "default" : openedInput,
+                            alcGetInteger(capDev, ALC_CAPTURE_SAMPLES), blocksRead, resumed, (System.nanoTime() - startNs) / 1_000_000));
+                } else {
+                    LOG.warn("OpenAL {} device disconnected (read timed out)", capGone ? "capture" : "playback");
+                }
                 return false;
             }
             LockSupport.parkNanos(200_000);
@@ -260,9 +275,30 @@ public final class OpenAlBackend implements AudioBackend {
     }
 
     @Override
+    public boolean reopenCapture() {
+        // 只关/开采集设备：播放设备、上下文、声源和输出队列（含长出来的目标）都不动
+        if (capDev != 0) { alcCaptureStop(capDev); alcCaptureCloseDevice(capDev); capDev = 0; }
+        if (capBuf != null) { MemoryUtil.memFree(capBuf); capBuf = null; }
+        warning = outputWarning;
+        openCapture(requestedInput);
+        blocks = 0;
+        blocksRead = 0;
+        resumed = false;
+        stalled = false;
+        return true;
+    }
+
+    @Override
+    public void keepCaptureWhilePaused(boolean keep) { keepCapture = keep; }
+
+    @Override
+    public boolean inputFellBack() { return inputFallback; }
+
+    @Override
     public boolean pause() {
         if (capDev == 0 || ctx == 0) return false;
-        alcCaptureStop(capDev);
+        captureStopped = !keepCapture;
+        if (captureStopped) alcCaptureStop(capDev);   // keepCapture：这台设备停了再开采集会卡住，就一直开着，恢复时丢掉攒下的数据
         alSourceStop(source);
         int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);   // 停止后全部变成"已处理"，可以取回
         for (int i = 0; i < queued; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
@@ -280,7 +316,7 @@ public final class OpenAlBackend implements AudioBackend {
                 || alcGetInteger(playDev, EXTDisconnect.ALC_CONNECTED) == 0)) {
             throw new IllegalStateException("kept OpenAL device was disconnected");
         }
-        // 丢掉暂停前残留在采集缓冲里的旧数据，否则一开始就多出几十毫秒延迟
+        // 丢掉暂停前残留（采集没停时：暂停期间攒下）在采集缓冲里的旧数据，否则一开始就多出几十毫秒延迟
         int left = alcGetInteger(capDev, ALC_CAPTURE_SAMPLES);
         while (left > 0) {
             int k = Math.min(left, blockFrames);
@@ -288,7 +324,8 @@ public final class OpenAlBackend implements AudioBackend {
             alcCaptureSamples(capDev, capBuf, k);
             left -= k;
         }
-        alcCaptureStart(capDev);
+        if (captureStopped) alcCaptureStart(capDev);
+        captureStopped = false;
         blocks = 0;
         blocksRead = 0;
         startNs = System.nanoTime();

@@ -22,6 +22,22 @@ class CaptureStallPolicyTest {
     }
 
     @Test
+    void thirtySecondsOfGoodBlocksRestoresTheFreshRetry() {
+        long s = 1_000_000_000L;
+        CaptureStallPolicy p = new CaptureStallPolicy();
+        assertEquals(REOPEN, p.onStall(false));
+        for (long t = 0; t <= 29 * s; t += s) p.onGoodBlock(t);
+        assertEquals(GIVE_UP, p.onStall(false));      // 29 s 不够
+
+        CaptureStallPolicy q = new CaptureStallPolicy();
+        assertEquals(REOPEN, q.onStall(false));
+        for (long t = 100 * s; t <= 130 * s; t += s) q.onGoodBlock(t);
+        assertEquals(REOPEN, q.onStall(false));       // 稳定跑了 30 s：又有一次重试
+        q.onGoodBlock(131 * s);
+        assertEquals(GIVE_UP, q.onStall(false));      // 计时从上一次卡住重新开始
+    }
+
+    @Test
     void describeHasTheFieldsWeAskUsersToSend() {
         String s = CaptureStallPolicy.describe("mic", 12, 34, true, 567);
         assertTrue(s.contains("device='mic'") && s.contains("ALC_CAPTURE_SAMPLES=12") && s.contains("blocksRead=34")

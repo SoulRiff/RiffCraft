@@ -26,6 +26,7 @@ public record OutputQueuePolicy(int targetBlocks, int maxBlocks, int grownCeilin
     /** 由设备一次混音的帧数和我们的块大小算策略。 */
     public static OutputQueuePolicy forDevice(int updateFrames, int blockFrames) {
         if (blockFrames <= 0) throw new IllegalArgumentException("blockFrames " + blockFrames);
+        updateFrames = clampUpdate(updateFrames);
         int per = Math.max(1, ceilDiv(Math.max(1, updateFrames), blockFrames));   // 一次混音取走的块数
         int target = ceilDiv(Math.max(1, updateFrames) + blockFrames, blockFrames);
         return new OutputQueuePolicy(target, target + 2 * per + 1, target + per, per);
@@ -34,11 +35,11 @@ public record OutputQueuePolicy(int targetBlocks, int maxBlocks, int grownCeilin
     /**
      * 一次混音的时长折成我们自己的采样率下的帧数 = 我们的采样率 / 刷新率。设备的混音频率可能和我们不同
      * （Mac 上 OpenAL Soft 跟着输出设备跑 44100 Hz，我们的 48 kHz 块被重采样），而 ALC_REFRESH 是时长，跟频率无关。
-     * OpenAL Soft 报的 ALC_REFRESH 是 设备频率/混音帧数 向下取整，所以这里向上取整，宁大勿小。查不到时按块大小。
+     * OpenAL Soft 报的 ALC_REFRESH 是 设备频率/混音帧数 向下取整，所以这里向上取整，宁大勿小。查不到时按块大小；最多 {@link #MAX_UPDATE_FRAMES}。
      */
     public static int updateFrames(int streamRate, int refresh, int blockFrames) {
         if (streamRate <= 0 || refresh <= 0) return blockFrames;
-        return Math.max(1, ceilDiv(streamRate, refresh));
+        return clampUpdate(Math.max(1, ceilDiv(streamRate, refresh)));
     }
 
     /** 需要预先分配的 OpenAL buffer 数：目标长到顶时的上限，再多一个余量。在打开时分配，实时路径上不分配。 */
@@ -64,6 +65,20 @@ public record OutputQueuePolicy(int targetBlocks, int maxBlocks, int grownCeilin
     public OutputQueuePolicy afterUnderrun() {
         if (targetBlocks >= grownCeiling) return this;
         return new OutputQueuePolicy(targetBlocks + 1, maxBlocks + 1, grownCeiling, periodBlocks);
+    }
+
+    /** 设备周期的上限（≈ 85 ms）：查到的值比这还大多半是驱动报错了，按它排队延迟会大得没法弹。 */
+    public static final int MAX_UPDATE_FRAMES = 4096;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("RiffCraft");
+    private static final java.util.concurrent.atomic.AtomicBoolean CLAMP_WARNED = new java.util.concurrent.atomic.AtomicBoolean();
+
+    static boolean clampWarned() { return CLAMP_WARNED.get(); }
+
+    private static int clampUpdate(int frames) {
+        if (frames <= MAX_UPDATE_FRAMES) return frames;
+        if (!CLAMP_WARNED.getAndSet(true))
+            LOG.warn("Output device reports an update of {} frames; clamping to {} (further clamps not logged)", frames, MAX_UPDATE_FRAMES);
+        return MAX_UPDATE_FRAMES;
     }
 
     private static int ceilDiv(int a, int b) {

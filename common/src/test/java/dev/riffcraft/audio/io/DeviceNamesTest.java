@@ -49,6 +49,12 @@ class DeviceNamesTest {
     }
 
     @Test
+    void replugNumberAmbiguityGivesNull() {
+        // 两个都去掉序号后一样：不猜（和"唯一包含"那一步一样）
+        assertNull(DeviceNames.resolve("Mic (3- X)", List.of("Mic (X)", "Mic (2- X)")));
+    }
+
+    @Test
     void displayStripsPrefix() {
         assertEquals("麦克风 (JAM BUDDY II)", DeviceNames.display(WIN.get(1)));
         assertEquals("MacBook Pro麦克风", DeviceNames.display("MacBook Pro麦克风"));

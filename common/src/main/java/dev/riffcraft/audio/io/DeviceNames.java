@@ -17,8 +17,14 @@ public final class DeviceNames {
         if (wanted == null || wanted.isEmpty()) return "";
         if (available.contains(wanted)) return wanted;
         String w = norm(wanted);
-        for (String a : available) if (norm(a).equals(w)) return a;
         String hit = null;
+        for (String a : available) {
+            if (norm(a).equals(w)) {
+                if (hit != null) return null;   // 去掉序号后有两个一样的（"Mic (X)" 和 "Mic (2- X)"）：不猜
+                hit = a;
+            }
+        }
+        if (hit != null) return hit;
         for (String a : available) {
             if (norm(a).contains(w)) {
                 if (hit != null) return null;   // 多个都包含：不猜

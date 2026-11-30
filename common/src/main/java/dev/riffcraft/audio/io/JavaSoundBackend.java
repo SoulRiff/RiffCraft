@@ -16,9 +16,8 @@ public final class JavaSoundBackend implements AudioBackend {
     private final Declick declick = new Declick(SR);
     private long framesWritten, lastPos = -1;
     private OutputQueueControl queue;
-    private long drops0, restarts0;   // 换策略（学到更大的设备周期）前累计的计数
+    private UpdateSizeLearner learner;
     private int updateFrames, lineBlocks;
-    private int bigSteps;
     private boolean running;
 
     private TargetDataLine in;
@@ -29,7 +28,9 @@ public final class JavaSoundBackend implements AudioBackend {
     private String warning = "";
     private String inputName = "default";
     private long blocksRead, startNs;
-    private boolean stalled;
+    private boolean stalled, inputFallback;
+    /** 按名字找到并打开的输入 mixer 名；用的是系统默认时为 null。 */
+    private String openedMixer;
 
     public static List<String> listInputDevices() {
         List<String> names = new ArrayList<>();
@@ -59,10 +60,15 @@ public final class JavaSoundBackend implements AudioBackend {
             for (Mixer.Info mi : AudioSystem.getMixerInfo()) {
                 if (mi.getName().equals(device)) {
                     Mixer m = AudioSystem.getMixer(mi);
-                    if (m.isLineSupported(info)) return type.cast(m.getLine(info));
+                    if (m.isLineSupported(info)) {
+                        if (type == TargetDataLine.class) openedMixer = mi.getName();
+                        return type.cast(m.getLine(info));
+                    }
                 }
             }
-            warning = "gui.riffcraft.input_fallback|" + device + "|" + "default";
+            boolean input = type == TargetDataLine.class;
+            if (input) inputFallback = true;
+            warning = (input ? "gui.riffcraft.input_fallback|" : "gui.riffcraft.output_fallback|") + device + "|" + "default";
             LOG.warn("Device '{}' does not support {}, falling back to default", device, fmt);
         }
         return type.cast(AudioSystem.getLine(info));
@@ -89,6 +95,9 @@ public final class JavaSoundBackend implements AudioBackend {
             inChannels = 2;
         } catch (Exception e) {
             if (in != null) in.close();
+            openedMixer = null;   // 立体声那次的结果作废，按单声道重新找
+            inputFallback = false;
+            warning = "";
             in = findLine(TargetDataLine.class, inputDevice, mono);
             in.open(mono, blockFrames * 2 * 4);
             inChannels = 1;
@@ -102,6 +111,7 @@ public final class JavaSoundBackend implements AudioBackend {
         int lineFrames = out.getBufferSize() / 4;
         lineBlocks = lineFrames / blockFrames;
         updateFrames = Math.max(blockFrames, Math.min(SR_INT / 100, lineFrames / 2));
+        learner = new UpdateSizeLearner(updateFrames, MAX_ASSUMED_UPDATE, SR_INT / blockFrames);
         setPolicy(updateFrames);
         LOG.info("Java Sound output: line buffer={} frames ({} blocks), assumed update={} frames, queue target={} blocks, drop at {}",
                 lineFrames, lineBlocks, updateFrames, queue.policy().targetBlocks(), queue.policy().maxBlocks());
@@ -111,16 +121,16 @@ public final class JavaSoundBackend implements AudioBackend {
 
     private static final int SR_INT = (int) SR;
 
-    /** 按设备周期换策略；最多排到线路缓冲装得下的块数（再留一块）。 */
+    /** 按设备周期换策略；最多排到线路缓冲装得下的块数（再留一块）。换策略时计数、长出来的目标和修剪窗口都保留。 */
     private void setPolicy(int update) {
-        if (queue != null) { drops0 += queue.drops(); restarts0 += queue.restarts(); }
         OutputQueuePolicy p = OutputQueuePolicy.forDevice(update, blockFrames);
         int cap = Math.max(2, lineBlocks - 1);
         if (p.maxBlocks() > cap) {
             int t = Math.min(p.targetBlocks(), cap - 1);
             p = new OutputQueuePolicy(t, cap, t, p.periodBlocks());
         }
-        queue = new OutputQueueControl(p, SR_INT / blockFrames);
+        if (queue == null) queue = new OutputQueueControl(p, SR_INT / blockFrames);
+        else queue.retune(p);
     }
 
     @Override
@@ -130,8 +140,10 @@ public final class JavaSoundBackend implements AudioBackend {
         while (in.available() < inBytes.length) {
             if (System.nanoTime() > deadline) {
                 warning = "gui.riffcraft.device_disconnected";
-                stalled = true;
-                LOG.warn(CaptureStallPolicy.describe(inputName, in.available(), blocksRead, false, (System.nanoTime() - startNs) / 1_000_000));
+                // 按名字打开的输入已经不在设备列表里 → 是被拔掉了，报断开；不当卡住去重开（会悄悄开到默认麦克风）
+                stalled = openedMixer == null || listInputDevices().contains(openedMixer);
+                if (stalled) LOG.warn(CaptureStallPolicy.describe(inputName, in.available(), blocksRead, false, (System.nanoTime() - startNs) / 1_000_000));
+                else LOG.warn("Java Sound input '{}' is no longer listed (read timed out); treating it as disconnected", openedMixer);
                 return false;
             }
             java.util.concurrent.locks.LockSupport.parkNanos(200_000);
@@ -151,11 +163,9 @@ public final class JavaSoundBackend implements AudioBackend {
     public void writeBlock(float[] mono, float gainL, float gainR) {
         long pos = out.getLongFramePosition();
         // 两次写之间帧位置跳了多少 = 设备一次取走的量和采集一阵间隔里较大的那个，正是队列要扛住的量。
-        // 比估计的大、且见到 3 次（一次 GC 卡顿不算）：按学到的周期换策略（只往大了换）
-        if (running && lastPos >= 0 && pos - lastPos > updateFrames && pos - lastPos <= MAX_ASSUMED_UPDATE
-                && ++bigSteps >= 3) {
-            bigSteps = 0;
-            updateFrames = (int) (pos - lastPos);
+        // UpdateSizeLearner：每秒取最大一跳，连续 3 秒都更大且一致才换（零星的 GC 卡顿不算），只往大了换
+        if (running && lastPos >= 0 && learner.onStep(pos - lastPos)) {
+            updateFrames = learner.current();
             setPolicy(updateFrames);
             LOG.info("Java Sound output: learned update={} frames, queue target={} blocks, drop at {}",
                     updateFrames, queue.policy().targetBlocks(), queue.policy().maxBlocks());
@@ -165,7 +175,8 @@ public final class JavaSoundBackend implements AudioBackend {
         // 写进去的都已经播完（断流，线路在放静音）：停下线路，重新攒够目标块数再开始
         boolean underran = running && pos >= framesWritten;
         if (underran) { out.stop(); running = false; queuedBlocks = 0; framesWritten = pos; }   // 对齐计数：线路若把静音也算进位置，不会一直判成断流
-        OutputQueueControl.Action action = queue.onBlock(running, underran, queuedBlocks, queuedBlocks < lineBlocks);
+        // 有没有地方写：直接问线路（推算的排队块数可能和线路实际不符），保证下面的 write 不会阻塞音频线程
+        OutputQueueControl.Action action = queue.onBlock(running, underran, queuedBlocks, out.available() >= outBytes.length);
         if (action == OutputQueueControl.Action.DROP) {   // 真积压：丢掉这一块；下一块和被丢那块的开头交叉淡化，不硬切
             declick.drop(mono, 0, blockFrames);
             return;
@@ -185,7 +196,7 @@ public final class JavaSoundBackend implements AudioBackend {
     @Override
     public String outputStats() {
         OutputQueueControl q = queue;
-        return q == null ? "" : "outDrops=" + (drops0 + q.drops()) + " outRestarts=" + (restarts0 + q.restarts())
+        return q == null ? "" : "outDrops=" + q.drops() + " outRestarts=" + q.restarts()
                 + " outTarget=" + q.policy().targetBlocks() + " update=" + updateFrames;
     }
 
@@ -201,6 +212,7 @@ public final class JavaSoundBackend implements AudioBackend {
     @Override public String name() { return "Java Sound"; }
     @Override public String warning() { return warning; }
     @Override public boolean stalled() { return stalled; }
+    @Override public boolean inputFellBack() { return inputFallback; }
 
     @Override
     public void close() {

@@ -59,4 +59,13 @@ class OutputQueuePolicyTest {
         assertTrue(g.buffersNeeded() >= g.maxBlocks());
         assertEquals(p.buffersNeeded(), g.buffersNeeded());   // 打开时分配的数量够用到长满
     }
+
+    @Test
+    void absurdUpdateIsClampedTo4096() {
+        assertEquals(OutputQueuePolicy.MAX_UPDATE_FRAMES, 4096);
+        assertEquals(4096, OutputQueuePolicy.updateFrames(48000, 1, 128));   // refresh=1 Hz → 48000 帧，夹到 4096
+        assertEquals(OutputQueuePolicy.forDevice(4096, 128), OutputQueuePolicy.forDevice(100_000, 128));
+        assertTrue(OutputQueuePolicy.clampWarned());
+        assertEquals(1022, OutputQueuePolicy.updateFrames(48000, 47, 128));   // 正常值不受影响
+    }
 }

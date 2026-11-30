@@ -55,6 +55,15 @@ public final class OutputQueueControl {
         return policy.needsRestart(playing, queued + 1) ? Action.QUEUE_AND_PLAY : Action.QUEUE;
     }
 
+    /**
+     * 换策略（学到更大的设备周期时）：丢块/重启计数和修剪窗口都保留；断流时长出来的目标块数也带过去
+     * （新策略的基础目标比它小时，按 afterUnderrun 长到它为止，不超过新策略的上限）。
+     */
+    public void retune(OutputQueuePolicy p) {
+        while (p.targetBlocks() < policy.targetBlocks() && p.targetBlocks() < p.grownCeiling()) p = p.afterUnderrun();
+        policy = p;
+    }
+
     /** 上一次 onBlock 排进去的那块是新一轮的第一块，要从 0 淡入。 */
     public boolean fadeIn() { return fadeIn; }
 
