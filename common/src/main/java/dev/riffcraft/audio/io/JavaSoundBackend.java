@@ -11,9 +11,15 @@ import java.util.List;
 public final class JavaSoundBackend implements AudioBackend {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     private static final float SR = 48000f;
-    private final OutputQueuePolicy policy = OutputQueuePolicy.DEFAULT;
+    /** 线路缓冲按"最长 2048 帧的设备周期"也装得下来申请；实际排多少由 {@link OutputQueuePolicy} 控制，不是缓冲大小。 */
+    private static final int MAX_ASSUMED_UPDATE = 2048;
     private final Declick declick = new Declick(SR);
-    private long framesWritten;
+    private long framesWritten, lastPos = -1;
+    private OutputQueueControl queue;
+    private long drops0, restarts0;   // 换策略（学到更大的设备周期）前累计的计数
+    private int updateFrames, lineBlocks;
+    private int bigSteps;
+    private boolean running;
 
     private TargetDataLine in;
     private SourceDataLine out;
@@ -88,13 +94,33 @@ public final class JavaSoundBackend implements AudioBackend {
             inChannels = 1;
         }
         out = findLine(SourceDataLine.class, outputDevice, stereo);
-        out.open(stereo, blockFrames * 4 * policy.maxBlocks());
+        out.open(stereo, blockFrames * 4 * OutputQueuePolicy.forDevice(MAX_ASSUMED_UPDATE, blockFrames).buffersNeeded());
         inBytes = new byte[blockFrames * 2 * inChannels];
         outShorts = new short[blockFrames * 2];
         outBytes = new byte[blockFrames * 4];
+        // Java Sound 查不到设备的混音周期：先按实际线路缓冲的一半（最多 10 ms）估，播放时再从帧位置每次跳多少学
+        int lineFrames = out.getBufferSize() / 4;
+        lineBlocks = lineFrames / blockFrames;
+        updateFrames = Math.max(blockFrames, Math.min(SR_INT / 100, lineFrames / 2));
+        setPolicy(updateFrames);
+        LOG.info("Java Sound output: line buffer={} frames ({} blocks), assumed update={} frames, queue target={} blocks, drop at {}",
+                lineFrames, lineBlocks, updateFrames, queue.policy().targetBlocks(), queue.policy().maxBlocks());
         in.start();
-        out.start();
-        startNs = System.nanoTime();
+        startNs = System.nanoTime();   // 输出线路攒够目标块数再 start
+    }
+
+    private static final int SR_INT = (int) SR;
+
+    /** 按设备周期换策略；最多排到线路缓冲装得下的块数（再留一块）。 */
+    private void setPolicy(int update) {
+        if (queue != null) { drops0 += queue.drops(); restarts0 += queue.restarts(); }
+        OutputQueuePolicy p = OutputQueuePolicy.forDevice(update, blockFrames);
+        int cap = Math.max(2, lineBlocks - 1);
+        if (p.maxBlocks() > cap) {
+            int t = Math.min(p.targetBlocks(), cap - 1);
+            p = new OutputQueuePolicy(t, cap, t, p.periodBlocks());
+        }
+        queue = new OutputQueueControl(p, SR_INT / blockFrames);
     }
 
     @Override
@@ -123,13 +149,28 @@ public final class JavaSoundBackend implements AudioBackend {
 
     @Override
     public void writeBlock(float[] mono, float gainL, float gainR) {
-        int queuedBlocks = (out.getBufferSize() - out.available()) / outBytes.length;
-        if (policy.shouldDrop(queuedBlocks)) {   // 积压：丢掉这一块；下一块和被丢那块的开头交叉淡化，不硬切
+        long pos = out.getLongFramePosition();
+        // 两次写之间帧位置跳了多少 = 设备一次取走的量和采集一阵间隔里较大的那个，正是队列要扛住的量。
+        // 比估计的大、且见到 3 次（一次 GC 卡顿不算）：按学到的周期换策略（只往大了换）
+        if (running && lastPos >= 0 && pos - lastPos > updateFrames && pos - lastPos <= MAX_ASSUMED_UPDATE
+                && ++bigSteps >= 3) {
+            bigSteps = 0;
+            updateFrames = (int) (pos - lastPos);
+            setPolicy(updateFrames);
+            LOG.info("Java Sound output: learned update={} frames, queue target={} blocks, drop at {}",
+                    updateFrames, queue.policy().targetBlocks(), queue.policy().maxBlocks());
+        }
+        lastPos = pos;
+        int queuedBlocks = (int) Math.max(0, (framesWritten - pos) / blockFrames);
+        // 写进去的都已经播完（断流，线路在放静音）：停下线路，重新攒够目标块数再开始
+        boolean underran = running && pos >= framesWritten;
+        if (underran) { out.stop(); running = false; queuedBlocks = 0; framesWritten = pos; }   // 对齐计数：线路若把静音也算进位置，不会一直判成断流
+        OutputQueueControl.Action action = queue.onBlock(running, underran, queuedBlocks, queuedBlocks < lineBlocks);
+        if (action == OutputQueueControl.Action.DROP) {   // 真积压：丢掉这一块；下一块和被丢那块的开头交叉淡化，不硬切
             declick.drop(mono, 0, blockFrames);
             return;
         }
-        // 写进去的都已经播完（第一次启动或断流，线路在放静音）：这一块从 0 淡入
-        if (out.available() >= out.getBufferSize() && out.getLongFramePosition() >= framesWritten) declick.gap();
+        if (queue.fadeIn()) declick.gap();   // 新一轮的第一块从 0 淡入
         declick.clean(mono, blockFrames);
         PcmCodec.toStereo16(mono, gainL, gainR, outShorts, blockFrames);
         for (int i = 0; i < outShorts.length; i++) {
@@ -138,6 +179,14 @@ public final class JavaSoundBackend implements AudioBackend {
         }
         out.write(outBytes, 0, outBytes.length);
         framesWritten += blockFrames;
+        if (action == OutputQueueControl.Action.QUEUE_AND_PLAY) { out.start(); running = true; }
+    }
+
+    @Override
+    public String outputStats() {
+        OutputQueueControl q = queue;
+        return q == null ? "" : "outDrops=" + (drops0 + q.drops()) + " outRestarts=" + (restarts0 + q.restarts())
+                + " outTarget=" + q.policy().targetBlocks() + " update=" + updateFrames;
     }
 
     @Override

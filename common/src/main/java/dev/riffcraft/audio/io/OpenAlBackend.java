@@ -23,10 +23,11 @@ import static org.lwjgl.openal.ALC11.*;
 public final class OpenAlBackend implements AudioBackend {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     private static final int SR = 48000;
-    private static final int NUM_BUFFERS = 6;
     private static final long READ_TIMEOUT_NS = 200_000_000L;
 
-    private final OutputQueuePolicy policy = OutputQueuePolicy.DEFAULT;
+    /** 按设备真实的混音周期算出来（打开播放设备后），见 {@link OutputQueuePolicy#forDevice}。 */
+    private OutputQueueControl queue;
+    private int updateFrames;
     private final Declick declick = new Declick(SR);
 
     private long capDev, playDev, ctx;
@@ -119,22 +120,55 @@ public final class OpenAlBackend implements AudioBackend {
         deviceClock = alcCaps.ALC_SOFT_device_clock;
         disconnectExt = alcCaps.ALC_EXT_disconnect;
 
-        // 小周期：OpenAL Soft 的混音周期 = 采样率 / 刷新率
-        ctx = alcCreateContext(playDev, new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, Math.max(1, SR / blockFrames), 0});
+        // 请求小周期：OpenAL Soft 的混音周期 = 采样率 / 刷新率。设备不一定照办（Windows 的 WASAPI 通常是 10 ms 或更长），
+        // 所以建好之后查实际值，队列按实际值定
+        int requestedRefresh = Math.max(1, SR / blockFrames);
+        ctx = alcCreateContext(playDev, new int[]{ALC_FREQUENCY, SR, ALC_REFRESH, requestedRefresh, 0});
         if (ctx == 0) throw new IllegalStateException("OpenAL context creation failed");
         EXTThreadLocalContext.alcSetThreadContext(ctx);
         alCaps = AL.createCapabilities(alcCaps);  // 线程上下文已设置 → 只设为本线程的能力
         AL.setCurrentThread(alCaps);
 
+        int freq = alcGetInteger(playDev, ALC_FREQUENCY);
+        int refresh = alcGetInteger(playDev, ALC_REFRESH);
+        alcGetError(playDev);
+        updateFrames = OutputQueuePolicy.updateFrames(SR, refresh, blockFrames);   // 折成我们 48 kHz 的帧（设备频率可能不同）
+        OutputQueuePolicy policy = OutputQueuePolicy.forDevice(updateFrames, blockFrames);
+        queue = new OutputQueueControl(policy, SR / blockFrames);
+        LOG.info("OpenAL output mix: requested refresh={} Hz ({} frames), actual frequency={} Hz refresh={} Hz -> update={} frames at 48 kHz ({} ms); "
+                        + "block={} frames, queue target={} blocks, drop at {} blocks, may grow to {}; buffers={}{}",
+                requestedRefresh, blockFrames, freq, refresh, updateFrames,
+                String.format(java.util.Locale.ROOT, "%.1f", LatencyEstimate.framesToMs(updateFrames, SR)),
+                blockFrames, policy.targetBlocks(), policy.maxBlocks(), policy.grownCeiling(), policy.buffersNeeded(),
+                deviceExtras(alcCaps));
+
         source = alGenSources();
         alSourcef(source, AL_GAIN, 1f);
         alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
-        int[] ids = new int[NUM_BUFFERS];
+        int[] ids = new int[policy.buffersNeeded()];   // 打开时一次分配够，实时路径上不再分配
         alGenBuffers(ids);
         for (int id : ids) freeBuffers.add(id);
         outArr = new short[blockFrames * 2];
         outBuf = MemoryUtil.memAllocShort(blockFrames * 2);
         checkAl("open");
+    }
+
+    /** 设备时钟延迟、输出模式（有扩展才查），只用于那一行 INFO 日志。 */
+    private String deviceExtras(ALCCapabilities caps) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            if (caps.ALC_SOFT_device_clock) {
+                long ns = SOFTDeviceClock.alcGetInteger64vSOFT(playDev, SOFTDeviceClock.ALC_DEVICE_LATENCY_SOFT);
+                sb.append(String.format(java.util.Locale.ROOT, ", device latency=%.1f ms", ns / 1e6));
+            }
+            if (caps.ALC_SOFT_output_mode) {
+                sb.append(", output mode=0x").append(Integer.toHexString(alcGetInteger(playDev, SOFTOutputMode.ALC_OUTPUT_MODE_SOFT)));
+            }
+        } catch (Throwable t) {
+            sb.append(", extras query failed: ").append(t);
+        }
+        alcGetError(playDev);
+        return sb.toString();
     }
 
     @Override
@@ -165,16 +199,23 @@ public final class OpenAlBackend implements AudioBackend {
 
     @Override
     public void writeBlock(float[] mono, float gainL, float gainR) {
-        int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
-        for (int i = 0; i < processed; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+        unqueueProcessed();
+        int state = alGetSourcei(source, AL_SOURCE_STATE);
+        boolean underran = state == AL_STOPPED;
+        if (underran) {
+            // 排队的块全播完、声源停了（断流成了静音）。停着的声源上排的块会被当成"已处理"，
+            // 所以先全部取回再 rewind 回初始状态，接下来攒目标块数时它们才留在队列里
+            unqueueProcessed();
+            alSourceRewind(source);
+        }
         int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
-        if (policy.shouldDrop(queued) || freeBuffers.isEmpty()) {   // 积压：丢掉这一块，延迟不累积
+        OutputQueueControl.Action action = queue.onBlock(state == AL_PLAYING, underran, queued, !freeBuffers.isEmpty());
+        if (action == OutputQueueControl.Action.DROP) {   // 真积压（时钟漂移等）：丢掉这一块，延迟不累积
             declick.drop(mono, 0, blockFrames);   // 下一块和被丢那块的开头交叉淡化，不硬切
             return;
         }
-        // 声源已经停了（第一次启动，或排队的块全播完、断流成了静音）：这一块从 0 淡入
-        boolean playing = alGetSourcei(source, AL_SOURCE_STATE) == AL_PLAYING;
-        if (!playing) declick.gap();
+        // 新一轮（第一次启动，或断流后）的第一块从 0 淡入
+        if (queue.fadeIn()) declick.gap();
         declick.clean(mono, blockFrames);
 
         PcmCodec.toStereo16(mono, gainL, gainR, outArr, blockFrames);
@@ -183,21 +224,39 @@ public final class OpenAlBackend implements AudioBackend {
         int buf = freeBuffers.poll();
         alBufferData(buf, AL_FORMAT_STEREO16, outBuf, SR);
         alSourceQueueBuffers(source, buf);
-        queued++;
 
-        if (policy.needsRestart(playing, queued)) alSourcePlay(source);  // 首次启动或断流后恢复
+        if (action == OutputQueueControl.Action.QUEUE_AND_PLAY) alSourcePlay(source);  // 攒够目标块数：首次启动或断流后恢复
     }
+
+    private void unqueueProcessed() {
+        int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
+        for (int i = 0; i < processed; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+    }
+
+    @Override
+    public String outputStats() {
+        OutputQueueControl q = queue;
+        return q == null ? "" : "outDrops=" + q.drops() + " outRestarts=" + q.restarts() + " outTarget=" + q.policy().targetBlocks()
+                + " update=" + updateFrames;
+    }
+
+    /** 自打开以来的丢块数、断流重启数（探测/测试用）。 */
+    public long outputDrops() { return queue == null ? 0 : queue.drops(); }
+    public long outputRestarts() { return queue == null ? 0 : queue.restarts(); }
+    public int updateFrames() { return updateFrames; }
 
     @Override
     public LatencyEstimate latency() {
         if (capDev == 0 || playDev == 0) return LatencyEstimate.UNKNOWN;
         double in = LatencyEstimate.framesToMs(alcGetInteger(capDev, ALC_CAPTURE_SAMPLES), SR);
         double block = LatencyEstimate.framesToMs(blockFrames, SR);
-        double queue = alGetSourcei(source, AL_BUFFERS_QUEUED) * block;
+        // 排队的部分：实际排队的块数，但不少于目标（目标是稳态下平均排着的量；刚混完音时实际数会低一截）
+        int queuedBlocks = Math.max(alGetSourcei(source, AL_BUFFERS_QUEUED), queue.policy().targetBlocks());
+        double queueMs = queuedBlocks * block;
         double device = deviceClock
                 ? SOFTDeviceClock.alcGetInteger64vSOFT(playDev, SOFTDeviceClock.ALC_DEVICE_LATENCY_SOFT) / 1e6
-                : 2 * block;
-        return new LatencyEstimate(in, block, queue, device);
+                : 2 * LatencyEstimate.framesToMs(updateFrames, SR);
+        return new LatencyEstimate(in, block, queueMs, device);
     }
 
     @Override
@@ -207,6 +266,7 @@ public final class OpenAlBackend implements AudioBackend {
         alSourceStop(source);
         int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);   // 停止后全部变成"已处理"，可以取回
         for (int i = 0; i < queued; i++) freeBuffers.add(alSourceUnqueueBuffers(source));
+        alSourceRewind(source);   // 回到初始状态：恢复后第一次写不算"断流"
         EXTThreadLocalContext.alcSetThreadContext(0);
         AL.setCurrentThread(null);
         return true;

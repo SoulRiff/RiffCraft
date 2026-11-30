@@ -434,7 +434,7 @@ public final class AudioEngine implements Runnable {
                 if (!alive()) break;
                 float pk = PcmCodec.peak(buf, blockFrames);
                 String peakLine = peakLog.onBlock(pk, System.nanoTime());
-                if (peakLine != null) LOG.info("{} (backend={}, after input gain)", peakLine, io.name());
+                if (peakLine != null) LOG.info("{} (backend={}, after input gain) {}", peakLine, io.name(), io.outputStats());
                 silence.onBlock(pk, System.nanoTime());
                 inputPeak = Math.max(pk, inputPeak * 0.85f);
 
