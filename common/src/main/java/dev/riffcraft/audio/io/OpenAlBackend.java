@@ -39,6 +39,9 @@ public final class OpenAlBackend implements AudioBackend {
     private short[] capArr, outArr;
     private boolean deviceClock, disconnectExt;
     private long blocks;
+    /** 诊断用：自打开/恢复以来读到的块数、起点时间、是否是从暂存恢复的、上次是否卡住。 */
+    private long blocksRead, startNs;
+    private boolean resumed, stalled;
     private String warning = "";
 
     public static List<String> listInputDevices() {
@@ -79,6 +82,7 @@ public final class OpenAlBackend implements AudioBackend {
         capArr = new short[blockFrames * inChannels];
         capBuf = MemoryUtil.memAllocShort(blockFrames * inChannels);
         alcCaptureStart(capDev);
+        startNs = System.nanoTime();
     }
 
     /** 按 CaptureFormats 的顺序逐个格式尝试；成功时设好 capDev/inChannels。 */
@@ -139,12 +143,16 @@ public final class OpenAlBackend implements AudioBackend {
         while (alcGetInteger(capDev, ALC_CAPTURE_SAMPLES) < blockFrames) {
             if (System.nanoTime() > deadline) {
                 warning = "gui.riffcraft.device_disconnected";
+                stalled = true;
+                LOG.warn(CaptureStallPolicy.describe(openedInput.isEmpty() ? "default" : openedInput,
+                        alcGetInteger(capDev, ALC_CAPTURE_SAMPLES), blocksRead, resumed, (System.nanoTime() - startNs) / 1_000_000));
                 return false;
             }
             LockSupport.parkNanos(200_000);
         }
         capBuf.clear();
         alcCaptureSamples(capDev, capBuf, blockFrames);
+        blocksRead++;
         capBuf.get(0, capArr);
         PcmCodec.extractChannel(capArr, inChannels, Math.min(channel, inChannels - 1), gain, out, blockFrames);
 
@@ -222,12 +230,17 @@ public final class OpenAlBackend implements AudioBackend {
         }
         alcCaptureStart(capDev);
         blocks = 0;
+        blocksRead = 0;
+        startNs = System.nanoTime();
+        resumed = true;
+        stalled = false;
         checkAl("resume");
     }
 
     @Override public String openedInput() { return openedInput; }
     @Override public String name() { return "OpenAL"; }
     @Override public String warning() { return warning; }
+    @Override public boolean stalled() { return stalled; }
 
     private static void checkAl(String where) {
         int err = alGetError();

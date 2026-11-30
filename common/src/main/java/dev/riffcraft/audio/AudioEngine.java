@@ -8,6 +8,8 @@ import dev.riffcraft.audio.dsp.NoiseGate;
 import dev.riffcraft.item.PedalType;
 
 import dev.riffcraft.audio.io.AudioBackend;
+import dev.riffcraft.audio.io.CaptureStallPolicy;
+import dev.riffcraft.audio.io.InputPeakLog;
 import dev.riffcraft.audio.io.JavaSoundBackend;
 import dev.riffcraft.audio.io.LatencyEstimate;
 import dev.riffcraft.audio.io.OpenAlBackend;
@@ -44,9 +46,13 @@ public final class AudioEngine implements Runnable {
     // OpenAL Soft 打开/关闭设备时持有全局 ListLock，而 Minecraft 渲染线程每 tick 都会调用
     // alcGetInteger(ALC_CONNECTED) 检查自己的设备，也要拿这把锁 → 我们开设备的这段时间（Windows WASAPI 约 1 秒）画面冻结。
     // 所以设备打开一次后就留着：停止演奏只暂停，下次直接恢复；进世界时预热，退出世界时才关。
+    // 采集卡住（恢复后 ALC_CAPTURE_SAMPLES 不再增长）时才整套关掉重开（run() 里，CaptureStallPolicy 决定）：
+    // 这时画面卡一下可以接受；而"每次恢复都只重开采集设备"会让每次开始演奏都拿 ListLock 约 1 秒，等于撤销了暂存，所以不作为默认。
     private AudioBackend parked;
     private String parkedKey = "", parkedFallback = "";
     private volatile boolean devicesKept;
+    /** 最近一次 acquireBackend 拿到的是不是从暂存恢复的（只在音频线程里访问）。 */
+    private boolean lastAcquireResumed;
     private final SilenceDetector silence = new SilenceDetector();
 
     private String deviceName = "", outputDeviceName = "", backendChoice = "auto";
@@ -209,6 +215,7 @@ public final class AudioEngine implements Runnable {
 
     /** 设置没变就恢复暂存的后端（不重新开设备，渲染线程不会被卡）；否则关掉暂存的，重新打开。 */
     private AudioBackend acquireBackend() throws Exception {
+        lastAcquireResumed = false;
         if (parked != null) {
             AudioBackend b = parked;
             boolean same = parkedKey.equals(backendKey());
@@ -218,6 +225,7 @@ public final class AudioEngine implements Runnable {
                 try {
                     b.resume();
                     fallbackReason = parkedFallback;
+                    lastAcquireResumed = true;
                     return b;
                 } catch (Throwable t) {
                     LOG.warn("Kept audio devices could not resume; reopening", t);
@@ -239,6 +247,7 @@ public final class AudioEngine implements Runnable {
     }
 
     private String combinedWarning(AudioBackend io) {
+        if ("gui.riffcraft.input_stalled".equals(status)) return status;   // 重试过还是卡：最明确的提示
         // 一直是数字静音：最可能是隐私设置/选错设备，这条提示最有用，优先显示
         if (inputGain > 0 && silence.silent(System.nanoTime())) return "gui.riffcraft.input_silent";
         String w = io.warning();
@@ -394,14 +403,38 @@ public final class AudioEngine implements Runnable {
             LOG.info("Audio started: backend={} input='{}' output='{}' block={} frames", io.name(),
                     deviceName.isEmpty() ? "default" : deviceName, outputDeviceName.isEmpty() ? "default" : outputDeviceName, blockFrames);
 
+            boolean resumed = lastAcquireResumed;
+            CaptureStallPolicy stalls = new CaptureStallPolicy();
+            InputPeakLog peakLog = new InputPeakLog(System.nanoTime());
             int n = 0;
             while (alive()) {
                 if (!io.readBlock(channel, inputGain, buf)) {
-                    if (alive()) status = "gui.riffcraft.device_disconnected";
+                    if (!alive()) break;
+                    if (io.stalled()) {
+                        // 采集卡住（设备没报断开）：从暂存恢复的 → 关掉重新打开；新打开的 → 再重开一次；还卡就报告
+                        if (stalls.onStall(resumed) == CaptureStallPolicy.Action.REOPEN) {
+                            LOG.warn("Input capture stalled (resumedFromPark={}); closing and reopening the {} backend", resumed, io.name());
+                            io.close();
+                            io = null;
+                            io = openBackend();
+                            resumed = false;
+                            backendName = io.name();
+                            String reopened = io.openedInput();
+                            actualInput = reopened != null ? reopened : deviceName;
+                            silence.reset();
+                            warning = combinedWarning(io);
+                            continue;
+                        }
+                        status = "gui.riffcraft.input_stalled";
+                    } else {
+                        status = "gui.riffcraft.device_disconnected";
+                    }
                     break;
                 }
                 if (!alive()) break;
                 float pk = PcmCodec.peak(buf, blockFrames);
+                String peakLine = peakLog.onBlock(pk, System.nanoTime());
+                if (peakLine != null) LOG.info("{} (backend={}, after input gain)", peakLine, io.name());
                 silence.onBlock(pk, System.nanoTime());
                 inputPeak = Math.max(pk, inputPeak * 0.85f);
 
@@ -414,6 +447,8 @@ public final class AudioEngine implements Runnable {
                 if ((n++ & 15) == 0) { latency = io.latency(); warning = combinedWarning(io); }
             }
             cleanStop = !alive();   // 是被 stop()/重启叫停的，而不是设备断开
+            if (!cleanStop) LOG.warn("Audio engine loop ended because of a device failure: status={} backend={} input='{}'",
+                    status, io.name(), deviceName.isEmpty() ? "default" : deviceName);
         } catch (Exception e) {
             status = e.getClass().getSimpleName() + ": " + e.getMessage();
             LOG.error("Audio engine failed", e);

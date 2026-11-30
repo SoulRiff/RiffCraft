@@ -21,6 +21,9 @@ public final class JavaSoundBackend implements AudioBackend {
     private byte[] inBytes, outBytes;
     private short[] outShorts;
     private String warning = "";
+    private String inputName = "default";
+    private long blocksRead, startNs;
+    private boolean stalled;
 
     public static List<String> listInputDevices() {
         List<String> names = new ArrayList<>();
@@ -71,6 +74,7 @@ public final class JavaSoundBackend implements AudioBackend {
 
     private void doOpen(String inputDevice, String outputDevice, int blockFrames) throws Exception {
         this.blockFrames = blockFrames;
+        inputName = inputDevice.isEmpty() ? "default" : inputDevice;
         AudioFormat stereo = new AudioFormat(SR, 16, 2, true, false);
         AudioFormat mono = new AudioFormat(SR, 16, 1, true, false);
         try {
@@ -90,6 +94,7 @@ public final class JavaSoundBackend implements AudioBackend {
         outBytes = new byte[blockFrames * 4];
         in.start();
         out.start();
+        startNs = System.nanoTime();
     }
 
     @Override
@@ -97,7 +102,12 @@ public final class JavaSoundBackend implements AudioBackend {
         // 先等数据够一块（最多 200 ms），避免设备卡住或被拔时 read 永久阻塞
         long deadline = System.nanoTime() + 200_000_000L;
         while (in.available() < inBytes.length) {
-            if (System.nanoTime() > deadline) { warning = "gui.riffcraft.device_disconnected"; return false; }
+            if (System.nanoTime() > deadline) {
+                warning = "gui.riffcraft.device_disconnected";
+                stalled = true;
+                LOG.warn(CaptureStallPolicy.describe(inputName, in.available(), blocksRead, false, (System.nanoTime() - startNs) / 1_000_000));
+                return false;
+            }
             java.util.concurrent.locks.LockSupport.parkNanos(200_000);
         }
         int read = 0;
@@ -106,6 +116,7 @@ public final class JavaSoundBackend implements AudioBackend {
             if (r <= 0) return false;
             read += r;
         }
+        blocksRead++;
         PcmCodec.extractChannel(inBytes, inChannels, Math.min(channel, inChannels - 1), gain, buf, blockFrames);
         return true;
     }
@@ -140,6 +151,7 @@ public final class JavaSoundBackend implements AudioBackend {
 
     @Override public String name() { return "Java Sound"; }
     @Override public String warning() { return warning; }
+    @Override public boolean stalled() { return stalled; }
 
     @Override
     public void close() {

@@ -498,5 +498,6 @@
  "gui.riffcraft.bt_handsfree.short": "Bluetooth call mode: poor sound, high latency [?]",
  "gui.riffcraft.bt_handsfree.mac": "Using a Bluetooth headset's microphone switches it to call mode: poor sound and high latency. Choose another input (your audio interface or the built-in mic) and keep the headset as output only.",
  "gui.riffcraft.share_live": "Let nearby players hear me: %s",
- "message.riffcraft.share_live_notice": "Nearby players can hear your playing. K → Other players to turn this off."
+ "message.riffcraft.share_live_notice": "Nearby players can hear your playing. K → Other players to turn this off.",
+ "gui.riffcraft.input_stalled": "The input device stopped delivering audio: try the Java Sound backend in the K menu, or disable exclusive mode."
 }

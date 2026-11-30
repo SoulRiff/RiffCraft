@@ -32,6 +32,9 @@ public interface AudioBackend extends AutoCloseable {
     /** 在（可能是另一个）音频线程里恢复 pause() 过的后端。失败抛异常，调用者应 close() 并重新打开。 */
     default void resume() throws Exception {}
 
+    /** 上一次 readBlock 返回 false 是因为采集卡住（超时、设备没报断开），而不是设备断开/被叫停。引擎据此决定是否重新打开。 */
+    default boolean stalled() { return false; }
+
     @Override
     void close();
 }
