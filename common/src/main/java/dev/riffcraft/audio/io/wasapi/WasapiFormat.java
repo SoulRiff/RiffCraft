@@ -22,6 +22,18 @@ public final class WasapiFormat {
      */
     public record Format(Kind kind, int containerBytes, int validBits, boolean isFloat, int rate, int channels) {
         public int frameBytes() { return containerBytes * channels; }
+
+        /** WAVEFORMATEXTENSIBLE.dwChannelMask：单声道 FRONT_CENTER 0x4，立体声 0x3，其余标准 KSAUDIO_SPEAKER_*。 */
+        public int channelMask() {
+            return switch (channels) {
+                case 1 -> 0x4;
+                case 2 -> 0x3;
+                case 4 -> 0x33;        // QUAD
+                case 6 -> 0x3F;        // 5.1
+                case 8 -> 0x63F;       // 7.1
+                default -> channels >= 31 ? 0 : (1 << channels) - 1;
+            };
+        }
     }
 
     public static Format of(Kind k, int rate, int channels) {
@@ -37,6 +49,9 @@ public final class WasapiFormat {
     /**
      * 协商：采样率优先 48000、44100，其余按给定顺序；每个采样率下按 float32 → int32 → int24-in-32 → int24 → int16。
      * 返回第一个 supported 为真的格式。
+     *
+     * <p>共享 / 共享低延迟模式：rates 只传 {mixRate}，且 predicate 必须把 IsFormatSupported 的 S_FALSE
+     * （给出最接近格式）视为不支持。
      */
     public static Optional<Format> negotiate(int[] rates, int channels, Predicate<Format> supported) {
         int[] order = new int[rates.length];
@@ -68,6 +83,7 @@ public final class WasapiFormat {
         final int cb = f.containerBytes();
         final int fb = f.frameBytes();
         final int chs = f.channels();
+        if (channel >= chs) channel = chs - 1;
         if (channel < 0) {
             final float inv = 1f / chs;
             for (int i = 0; i < frames; i++) {

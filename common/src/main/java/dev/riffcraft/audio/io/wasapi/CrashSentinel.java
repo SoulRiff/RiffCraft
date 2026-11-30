@@ -8,7 +8,7 @@ import java.util.function.LongSupplier;
 
 /**
  * 崩溃哨兵：WASAPI 初始化前写锁文件（默认 config/riffcraft-wasapi.lock），成功稳定运行 5 秒后删除。
- * 下次启动发现残留 ⇒ 上次在 WASAPI 中崩溃 ⇒ 本次禁用 WASAPI 并提示一次（{@link #clearLeftOver} 让下次重新尝试）。
+ * 下次启动发现残留 ⇒ 上次在 WASAPI 中崩溃 ⇒ 本次禁用 WASAPI 并提示一次（{@link #consumeLeftOver} 已删锁，下次重试）。
  * 所有 I/O 失败都吞掉并返回安全默认值，不记日志，由调用方决定。
  */
 public final class CrashSentinel {
@@ -18,19 +18,30 @@ public final class CrashSentinel {
     private final LongSupplier clockNanos;
     private long initNanos;
     private boolean armed;
+    private boolean healthy;
 
     public CrashSentinel(Path lock, LongSupplier clockNanos) {
         this.lock = lock;
         this.clockNanos = clockNanos;
     }
 
-    /** 上次运行是否留下了锁文件。 */
-    public boolean wasLeftOver() {
+    /**
+     * 启动时调用一次：上次运行是否留下锁文件。返回 true 只发生一次，并立即删除锁
+     * （删除失败也返回 true）。只在非音频线程调用。
+     */
+    public boolean consumeLeftOver() {
+        if (lock == null) return false;
         try {
-            return lock != null && Files.exists(lock);
+            if (!Files.exists(lock)) return false;
         } catch (RuntimeException e) {
             return false;
         }
+        try {
+            Files.deleteIfExists(lock);
+        } catch (IOException | RuntimeException ignored) {
+            // 删不掉也照样报告“上次崩溃”
+        }
+        return true;
     }
 
     /** 初始化前调用：写锁并开始计时。返回 false 表示没能写成功（无哨兵保护）。 */
@@ -49,8 +60,12 @@ public final class CrashSentinel {
         }
     }
 
-    /** 距初始化满 5 秒则删除锁并返回 true（之后重复调用也返回 true）；未武装或未满返回 false。 */
+    /**
+     * 距初始化满 5 秒则删除锁并返回 true；此后不再做任何 I/O。未武装或未满返回 false。
+     * 含文件 I/O：绝不能在音频线程调用。
+     */
     public boolean markHealthy(long nowNanos) {
+        if (healthy) return true;
         if (!armed) return false;
         if (nowNanos - initNanos < HEALTHY_AFTER_NANOS) return false;
         try {
@@ -58,16 +73,19 @@ public final class CrashSentinel {
         } catch (IOException | RuntimeException e) {
             return false;
         }
+        armed = false;
+        healthy = true;
         return true;
     }
 
-    /** 提示过玩家后清除残留锁，使下次启动重新尝试 WASAPI。 */
-    public void clearLeftOver() {
+    /** 后端关闭 / 退出时调用：删除锁并解除武装，5 秒内退出不会被当成崩溃。非音频线程。 */
+    public void disarm() {
+        armed = false;
         if (lock == null) return;
         try {
             Files.deleteIfExists(lock);
         } catch (IOException | RuntimeException ignored) {
-            // 安全默认：保留锁，下次仍禁用
+            // 安全默认：保留锁
         }
     }
 }

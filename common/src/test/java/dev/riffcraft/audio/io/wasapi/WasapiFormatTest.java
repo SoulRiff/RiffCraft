@@ -207,4 +207,43 @@ class WasapiFormatTest {
             assertTrue(used <= 1024, k + " allocated " + used);
         }
     }
+
+    @Test void channelMasks() {
+        assertEquals(0x4, fmt(WasapiFormat.Kind.INT16, 1).channelMask());
+        assertEquals(0x3, fmt(WasapiFormat.Kind.INT16, 2).channelMask());
+        assertEquals(0x33, fmt(WasapiFormat.Kind.INT16, 4).channelMask());
+        assertEquals(0x3F, fmt(WasapiFormat.Kind.INT16, 6).channelMask());
+        assertEquals(0x63F, fmt(WasapiFormat.Kind.INT16, 8).channelMask());
+    }
+
+    @Test void channelIndexIsClamped() {
+        WasapiFormat.Format f = fmt(WasapiFormat.Kind.INT16, 2);
+        ByteBuffer b = buf(f.frameBytes());
+        WasapiFormat.fromFloat(new float[]{0.5f}, 1f, 0.25f, b, 0, f, 1);
+        float[] o = new float[1];
+        assertDoesNotThrow(() -> WasapiFormat.toFloat(b, 0, f, 7, o, 1));
+        assertEquals(0.125f, o[0]); // 声道 1 = 0.5*0.25
+    }
+
+    @Test void packedInt24Negative() {
+        WasapiFormat.Format f = fmt(WasapiFormat.Kind.INT24, 1);
+        ByteBuffer b = buf(3);
+        b.put(0, (byte) 0x81).put(1, (byte) 0x80).put(2, (byte) 0xFF);
+        float[] o = new float[1];
+        WasapiFormat.toFloat(b, 0, f, 0, o, 1);
+        assertEquals(-32639 / 8388608f, o[0]);
+    }
+
+    @Test void directBufferPositionAndLimitUnchanged() {
+        for (WasapiFormat.Kind k : WasapiFormat.Kind.values()) {
+            WasapiFormat.Format f = fmt(k, 2);
+            ByteBuffer b = ByteBuffer.allocateDirect(16 * f.frameBytes());
+            b.position(5).limit(8 * f.frameBytes() + 5);
+            float[] m = new float[8];
+            WasapiFormat.fromFloat(m, 1f, 1f, b, 0, f, 8);
+            WasapiFormat.toFloat(b, 0, f, 0, m, 8);
+            assertEquals(5, b.position());
+            assertEquals(8 * f.frameBytes() + 5, b.limit());
+        }
+    }
 }

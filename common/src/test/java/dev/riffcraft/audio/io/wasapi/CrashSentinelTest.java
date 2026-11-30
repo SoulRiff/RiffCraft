@@ -17,7 +17,7 @@ class CrashSentinelTest {
         Path lock = dir.resolve("config/riffcraft-wasapi.lock");
         long[] now = {100 * S};
         CrashSentinel s = new CrashSentinel(lock, () -> now[0]);
-        assertFalse(s.wasLeftOver());
+        assertFalse(s.consumeLeftOver());
         s.beforeInit();
         assertTrue(Files.exists(lock));
         assertFalse(s.markHealthy(now[0] + 4 * S));
@@ -32,10 +32,9 @@ class CrashSentinelTest {
         Path lock = dir.resolve("riffcraft-wasapi.lock");
         new CrashSentinel(lock, System::nanoTime).beforeInit(); // 模拟崩溃：未 markHealthy
         CrashSentinel next = new CrashSentinel(lock, System::nanoTime);
-        assertTrue(next.wasLeftOver());
-        next.clearLeftOver(); // UI 提示一次后清除
-        assertFalse(next.wasLeftOver());
+        assertTrue(next.consumeLeftOver());
         assertFalse(Files.exists(lock));
+        assertFalse(next.consumeLeftOver()); // 只返回一次
     }
 
     @Test void markHealthyBeforeInitIsNoop() {
@@ -49,9 +48,9 @@ class CrashSentinelTest {
         Files.writeString(file, "x");
         CrashSentinel s = new CrashSentinel(file.resolve("sub/riffcraft-wasapi.lock"), () -> 0L);
         assertDoesNotThrow(s::beforeInit);
-        assertFalse(s.wasLeftOver());
+        assertFalse(s.consumeLeftOver());
         assertDoesNotThrow(() -> s.markHealthy(10 * S));
-        assertDoesNotThrow(s::clearLeftOver);
+        assertDoesNotThrow(s::disarm);
     }
 
     @Test void failedWriteReportsNotArmed() throws IOException {
@@ -64,6 +63,32 @@ class CrashSentinelTest {
     @Test void nullPathIsInert() {
         CrashSentinel s = new CrashSentinel(null, () -> 0L);
         assertFalse(s.beforeInit());
-        assertFalse(s.wasLeftOver());
+        assertFalse(s.consumeLeftOver());
+    }
+
+    @Test void disarmPreventsLeftover() {
+        Path lock = dir.resolve("d.lock");
+        CrashSentinel a = new CrashSentinel(lock, () -> 0L);
+        a.beforeInit();
+        a.disarm();
+        assertFalse(Files.exists(lock));
+        assertFalse(a.markHealthy(99 * S));
+        assertFalse(new CrashSentinel(lock, () -> 0L).consumeLeftOver());
+    }
+
+    @Test void markHealthyDoesNoIoAfterHealthy() throws IOException {
+        Path lock = dir.resolve("h.lock");
+        CrashSentinel s = new CrashSentinel(lock, () -> 0L);
+        s.beforeInit();
+        assertTrue(s.markHealthy(6 * S));
+        Files.writeString(lock, "other");
+        assertTrue(s.markHealthy(7 * S));
+        assertTrue(Files.exists(lock));
+    }
+
+    @Test void consumeLeftOverTrueEvenIfDeleteFails() throws IOException {
+        Path lock = dir.resolve("dirlock");
+        Files.createDirectories(lock.resolve("child")); // 非空目录：删除失败
+        assertTrue(new CrashSentinel(lock, () -> 0L).consumeLeftOver());
     }
 }
