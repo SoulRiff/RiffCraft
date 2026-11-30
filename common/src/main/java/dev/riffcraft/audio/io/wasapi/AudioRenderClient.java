@@ -4,7 +4,14 @@ import com.sun.jna.Function;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
-/** IAudioRenderClient（audioclient.h）。热路径同 {@link AudioCaptureClient}：不分配，单线程使用。 */
+import java.lang.ref.Reference;
+
+/**
+ * IAudioRenderClient（audioclient.h）。热路径同 {@link AudioCaptureClient}：不分配，单线程使用。
+ *
+ * <p><b>释放顺序</b>：{@link #release()} 不能与音频线程竞争。先让音频线程退出并 join，
+ * 再 IAudioClient::Stop，再 Release。
+ */
 public final class AudioRenderClient {
     static final class Direct {
         private Direct() {}
@@ -44,20 +51,32 @@ public final class AudioRenderClient {
     /** IAudioRenderClient::GetBuffer — vtable 3。之后读 {@link #dataAddress}。 */
     public int getBuffer(int framesRequested) {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.renderGetBuffer(self, framesRequested, outAddr);
-        aGet[1] = boxes.box(framesRequested);
-        return fGet.invokeInt(aGet);
+        int hr;
+        if (direct) hr = Direct.renderGetBuffer(self, framesRequested, outAddr);
+        else {
+            aGet[1] = boxes.box(framesRequested);
+            hr = fGet.invokeInt(aGet);
+        }
+        Reference.reachabilityFence(this); // out 内存在调用期间必须存活
+        return hr;
     }
 
     public long dataAddress() { return out.getLong(0); }
 
+    long outBaseForTest() { return outAddr; }
+
     /** IAudioRenderClient::ReleaseBuffer — vtable 4。flags：0 或 AUDCLNT_BUFFERFLAGS_SILENT。 */
     public int releaseBuffer(int framesWritten, int flags) {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.renderReleaseBuffer(self, framesWritten, flags);
-        aRel[1] = boxes.box(framesWritten);
-        aRel[2] = flags == 0 ? FLAGS_NONE : flags == WasapiIds.AUDCLNT_BUFFERFLAGS_SILENT ? FLAGS_SILENT : boxes.box(flags);
-        return fRel.invokeInt(aRel);
+        int hr;
+        if (direct) hr = Direct.renderReleaseBuffer(self, framesWritten, flags);
+        else {
+            aRel[1] = boxes.box(framesWritten);
+            aRel[2] = flags == 0 ? FLAGS_NONE : flags == WasapiIds.AUDCLNT_BUFFERFLAGS_SILENT ? FLAGS_SILENT : boxes.box(flags);
+            hr = fRel.invokeInt(aRel);
+        }
+        Reference.reachabilityFence(this);
+        return hr;
     }
 
     /** IUnknown::Release — vtable 2。幂等。 */

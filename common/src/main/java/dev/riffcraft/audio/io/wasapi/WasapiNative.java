@@ -67,13 +67,23 @@ public final class WasapiNative {
         return Ole32.PropVariantClear(pv);
     }
 
-    /** 解析 COM 分配的 WAVEFORMATEX* 并 CoTaskMemFree（p 为 null 返回 null）。 */
-    static MixFormat readMixFormatAndFree(Pointer p) {
-        if (p == null) return null;
+    /**
+     * 解析 COM 分配的 WAVEFORMATEX* 并 CoTaskMemFree。p 为 null → (S_OK, null)；
+     * 解析失败（坏 cbSize 等）→ AUDCLNT_E_UNSUPPORTED_FORMAT，不抛异常。无论如何都释放。
+     */
+    static ComResult<MixFormat> readMixFormatAndFree(Pointer p) {
+        return readMixFormatAndFree(p, WasapiNative::coTaskMemFree);
+    }
+
+    /** 可注入释放函数（测试用；Mac 上没有 CoTaskMemFree）。 */
+    static ComResult<MixFormat> readMixFormatAndFree(Pointer p, java.util.function.Consumer<Pointer> free) {
+        if (p == null) return new ComResult<>(WasapiIds.S_OK, null);
         try {
-            return MixFormat.read(p);
+            return ComResult.of(WasapiIds.S_OK, MixFormat.read(p));
+        } catch (RuntimeException e) {
+            return ComResult.fail(WasapiIds.AUDCLNT_E_UNSUPPORTED_FORMAT);
         } finally {
-            coTaskMemFree(p);
+            free.accept(p);
         }
     }
 
@@ -83,7 +93,6 @@ public final class WasapiNative {
         static native long CreateEventW(long lpEventAttributes, int bManualReset, int bInitialState, long lpName);
         static native int WaitForSingleObject(long hHandle, int dwMilliseconds);
         static native int CloseHandle(long hObject);
-        static native int GetLastError();
     }
 
     /** CreateEventW(NULL, FALSE, FALSE, NULL)：自动复位、初始无信号。失败返回 0。 */
@@ -102,9 +111,10 @@ public final class WasapiNative {
         return handle != 0 && Kernel32.CloseHandle(handle) != 0;
     }
 
+    /** JNA 在每次原生调用后保存的 GetLastError（本线程）。 */
     public static int getLastError() {
         requireSupported();
-        return Kernel32.GetLastError();
+        return Native.getLastError();
     }
 
     // ---- avrt（MMCSS），延迟加载，失败不致命 ----

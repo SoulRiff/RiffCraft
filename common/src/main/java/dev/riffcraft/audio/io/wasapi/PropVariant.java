@@ -20,15 +20,17 @@ public final class PropVariant {
     /**
      * 读以 NUL 结尾的 UTF-16LE 字符串（Windows wchar_t）。不用 {@code Pointer.getWideString}：
      * 它按本机 wchar_t 宽度读，Mac/Linux 上是 4 字节，测试会读错。
+     *
+     * @param maxChars 最长字符数（不含 NUL）；前 maxChars+1 个单元里找不到 NUL 返回 null（失败），不返回截断串
      */
     public static String readUtf16z(Pointer p, int maxChars) {
         if (p == null) return null;
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < maxChars; i++) {
+        for (int i = 0; i <= maxChars; i++) {
             char c = (char) (p.getShort(2L * i) & 0xffff); // 小端主机（x86/ARM）上即 UTF-16LE
-            if (c == 0) break;
+            if (c == 0) return sb.toString();
             sb.append(c);
         }
-        return sb.toString();
+        return null;
     }
 }

@@ -1,6 +1,7 @@
 package dev.riffcraft.audio.io.wasapi;
 
 import com.sun.jna.Memory;
+import com.sun.jna.Pointer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -139,8 +140,37 @@ class WaveFormatExtensibleTest {
         Memory m = new Memory(u.length);
         m.write(0, u, 0, u.length);
         assertEquals(name, PropVariant.readUtf16z(m, 1024));
-        assertEquals("Focu", PropVariant.readUtf16z(m, 4));
+        assertEquals(name, PropVariant.readUtf16z(m, name.length()));      // 正好容下：NUL 在第 len 个单元
+        assertNull(PropVariant.readUtf16z(m, name.length() - 1));          // 限长内没有 NUL → 失败，不截断
+        assertNull(PropVariant.readUtf16z(m, 4));
         assertNull(PropVariant.readUtf16z(null, 10));
+        Memory empty = new Memory(2);
+        empty.setShort(0, (short) 0);
+        assertEquals("", PropVariant.readUtf16z(empty, 0));
+    }
+
+    @Test void readMixFormatAndFreeReturnsFailureInsteadOfThrowingAndAlwaysFrees() {
+        java.util.List<Pointer> freed = new java.util.ArrayList<>();
+        // EXTENSIBLE 但 cbSize = 0：parse 会抛 IAE
+        byte[] bad = hex("FE FF  02 00  80 BB 00 00  00 DC 05 00  08 00  20 00  00 00");
+        Memory m = new Memory(bad.length);
+        m.write(0, bad, 0, bad.length);
+        ComResult<MixFormat> r = WasapiNative.readMixFormatAndFree(m, freed::add);
+        assertEquals(WasapiIds.AUDCLNT_E_UNSUPPORTED_FORMAT, r.hr());
+        assertNull(r.value());
+        assertEquals(java.util.List.of((Pointer) m), freed);
+
+        byte[] ok = WaveFormatExtensible.encode(WasapiFormat.of(WasapiFormat.Kind.FLOAT32, 48000, 2));
+        Memory m2 = new Memory(ok.length);
+        m2.write(0, ok, 0, ok.length);
+        ComResult<MixFormat> r2 = WasapiNative.readMixFormatAndFree(m2, freed::add);
+        assertTrue(r2.ok());
+        assertEquals(2, freed.size());
+
+        ComResult<MixFormat> r3 = WasapiNative.readMixFormatAndFree(null, freed::add);
+        assertEquals(WasapiIds.S_OK, r3.hr());
+        assertNull(r3.value());
+        assertEquals(2, freed.size()); // null 不释放
     }
 
     @Test void rawMixFormatRoundTripsThroughStructure() {

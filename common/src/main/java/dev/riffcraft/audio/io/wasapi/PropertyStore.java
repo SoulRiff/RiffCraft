@@ -18,7 +18,8 @@ public final class PropertyStore {
         try {
             int vt = pv.getShort(PropVariant.VT_OFFSET) & 0xffff;
             if (vt != PropVariant.VT_LPWSTR) return ComResult.fail(WasapiIds.E_POINTER);
-            return ComResult.of(hr, PropVariant.readUtf16z(pv.getPointer(PropVariant.VALUE_OFFSET), 1024));
+            String s = PropVariant.readUtf16z(pv.getPointer(PropVariant.VALUE_OFFSET), 1024);
+            return s != null ? ComResult.of(hr, s) : ComResult.fail(WasapiIds.E_POINTER);
         } finally {
             WasapiNative.propVariantClear(pv);
         }

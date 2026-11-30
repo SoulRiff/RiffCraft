@@ -34,7 +34,8 @@ public final class MMDevice {
         Pointer p = ComObject.outPointer(out);
         if (hr < 0 || p == null) return ComResult.fail(hr >= 0 ? WasapiIds.E_POINTER : hr);
         try {
-            return ComResult.of(hr, PropVariant.readUtf16z(p, 4096));
+            String s = PropVariant.readUtf16z(p, 4096);
+            return s != null ? ComResult.of(hr, s) : ComResult.fail(WasapiIds.E_POINTER);
         } finally {
             WasapiNative.coTaskMemFree(p);
         }

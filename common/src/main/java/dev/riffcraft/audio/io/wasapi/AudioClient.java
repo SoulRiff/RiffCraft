@@ -4,12 +4,17 @@ import com.sun.jna.Function;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
+import java.lang.ref.Reference;
+
 import static dev.riffcraft.audio.io.wasapi.WasapiVtable.IAudioClient.*;
 import static dev.riffcraft.audio.io.wasapi.WasapiVtable.IAudioClient3.*;
 
 /**
  * IAudioClient（+ 可选 IAudioClient3，经 QueryInterface 获得；系统不支持时 {@link #hasClient3()} 为 false，
  * IAudioClient3 方法返回 E_NOINTERFACE）。除 {@link #getCurrentPadding} 外都是冷路径。
+ *
+ * <p><b>释放顺序</b>：{@link #release()} 不能与音频线程竞争。先让音频线程退出并 join，
+ * 再 {@link #stop()}，再 Release 捕获/渲染客户端，最后 Release 本对象。
  */
 public final class AudioClient {
     static final class Direct {
@@ -96,11 +101,14 @@ public final class AudioClient {
     /** IAudioClient::GetCurrentPadding — vtable 6。音频线程可调，不分配；之后读 {@link #paddingFrames}。 */
     public int getCurrentPadding() {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.clientGetCurrentPadding(self, paddingAddr);
-        return fPadding.invokeInt(aPadding);
+        int hr = direct ? Direct.clientGetCurrentPadding(self, paddingAddr) : fPadding.invokeInt(aPadding);
+        Reference.reachabilityFence(this); // padding 内存在调用期间必须存活
+        return hr;
     }
 
     public int paddingFrames() { return padding.getInt(0); }
+
+    long outBaseForTest() { return paddingAddr; }
 
     /**
      * IAudioClient::IsFormatSupported — vtable 7。共享模式下 S_FALSE 时 value 是最接近的格式（已释放原生内存）；
@@ -113,16 +121,18 @@ public final class AudioClient {
         }
         Memory closest = ComObject.outSlot();
         int hr = client.invoke(IS_FORMAT_SUPPORTED, shareMode, format.getPointer(), closest);
-        MixFormat c = WasapiNative.readMixFormatAndFree(ComObject.outPointer(closest));
-        return new ComResult<>(hr, c);
+        ComResult<MixFormat> c = WasapiNative.readMixFormatAndFree(ComObject.outPointer(closest));
+        if (c.hr() < 0) return new ComResult<>(hr < 0 ? hr : c.hr(), null); // 最接近格式解析不了 → 当作不支持
+        return new ComResult<>(hr, c.value());
     }
 
     /** IAudioClient::GetMixFormat — vtable 8。解析后 CoTaskMemFree。 */
     public ComResult<MixFormat> getMixFormat() {
         Memory m = ComObject.outSlot();
         int hr = client.invoke(GET_MIX_FORMAT, m);
-        MixFormat f = WasapiNative.readMixFormatAndFree(ComObject.outPointer(m));
-        return ComResult.of(hr, f);
+        ComResult<MixFormat> f = WasapiNative.readMixFormatAndFree(ComObject.outPointer(m));
+        if (hr < 0) return ComResult.fail(hr);
+        return f.hr() < 0 ? ComResult.fail(f.hr()) : ComResult.of(hr, f.value());
     }
 
     /** IAudioClient::GetDevicePeriod — vtable 9。 */
@@ -194,8 +204,10 @@ public final class AudioClient {
         Memory m = new Memory(16);
         m.clear(16);
         int hr = client3.invoke(GET_CURRENT_SHARED_MODE_ENGINE_PERIOD, m.share(0, 8), m.share(8, 4));
-        MixFormat f = WasapiNative.readMixFormatAndFree(m.getPointer(0));
-        return ComResult.of(hr, new CurrentEnginePeriod(f, m.getInt(8)));
+        ComResult<MixFormat> f = WasapiNative.readMixFormatAndFree(m.getPointer(0));
+        if (hr < 0) return ComResult.fail(hr);
+        if (f.hr() < 0) return ComResult.fail(f.hr());
+        return ComResult.of(hr, new CurrentEnginePeriod(f.value(), m.getInt(8)));
     }
 
     /** IAudioClient3::InitializeSharedAudioStream — vtable 20。AudioSessionGuid 传 NULL。 */

@@ -4,10 +4,15 @@ import com.sun.jna.Function;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
+import java.lang.ref.Reference;
+
 /**
  * IAudioCaptureClient（audioclient.h）。热路径方法不分配：输出参数在构造时预分配的原生内存里，
  * 调用走 {@link HotBinding} 直接映射（槽地址不匹配时走预分配参数数组的 Function 回退路径）。
  * 只能在一个线程（音频线程）上调用。
+ *
+ * <p><b>释放顺序</b>：{@link #release()} 不能与音频线程竞争（热方法里的 self 检查不是同步的）。
+ * 先让音频线程退出并 join，再 IAudioClient::Stop，再 Release。
  */
 public final class AudioCaptureClient {
     /** 直接映射目标；方法名就是 HotBinding 的符号名。参数：this、指针（long）、UINT32（int）。 */
@@ -57,8 +62,11 @@ public final class AudioCaptureClient {
     /** IAudioCaptureClient::GetBuffer — vtable 3。之后读 {@link #dataAddress}/{@link #frames}/{@link #flags}。无数据时 AUDCLNT_S_BUFFER_EMPTY。 */
     public int getBuffer() {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.captureGetBuffer(self, outAddr + O_DATA, outAddr + O_FRAMES, outAddr + O_FLAGS, outAddr + O_DEVPOS, outAddr + O_QPC);
-        return fGet.invokeInt(aGet);
+        int hr = direct
+                ? Direct.captureGetBuffer(self, outAddr + O_DATA, outAddr + O_FRAMES, outAddr + O_FLAGS, outAddr + O_DEVPOS, outAddr + O_QPC)
+                : fGet.invokeInt(aGet);
+        Reference.reachabilityFence(this); // out 内存在调用期间必须存活
+        return hr;
     }
 
     public long dataAddress() { return out.getLong(O_DATA); }
@@ -70,19 +78,27 @@ public final class AudioCaptureClient {
     /** IAudioCaptureClient::ReleaseBuffer — vtable 4。 */
     public int releaseBuffer(int framesRead) {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.captureReleaseBuffer(self, framesRead);
-        aRel[1] = boxes.box(framesRead);
-        return fRel.invokeInt(aRel);
+        int hr;
+        if (direct) hr = Direct.captureReleaseBuffer(self, framesRead);
+        else {
+            aRel[1] = boxes.box(framesRead);
+            hr = fRel.invokeInt(aRel);
+        }
+        Reference.reachabilityFence(this);
+        return hr;
     }
 
     /** IAudioCaptureClient::GetNextPacketSize — vtable 5。之后读 {@link #nextPacketFrames}。 */
     public int getNextPacketSize() {
         if (self == 0) return WasapiIds.E_POINTER;
-        if (direct) return Direct.captureGetNextPacketSize(self, outAddr + O_NEXT);
-        return fNext.invokeInt(aNext);
+        int hr = direct ? Direct.captureGetNextPacketSize(self, outAddr + O_NEXT) : fNext.invokeInt(aNext);
+        Reference.reachabilityFence(this);
+        return hr;
     }
 
     public int nextPacketFrames() { return out.getInt(O_NEXT); }
+
+    long outBaseForTest() { return outAddr; }
 
     /** IUnknown::Release — vtable 2。幂等。 */
     public int release() {
