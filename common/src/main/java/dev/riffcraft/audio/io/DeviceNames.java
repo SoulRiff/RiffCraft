@@ -33,7 +33,10 @@ public final class DeviceNames {
         return raw.startsWith(OPENAL_PREFIX) ? raw.substring(OPENAL_PREFIX.length()) : raw;
     }
 
+    // Windows 拔插 USB 声卡后会在设备名前加序号："麦克风 (2- JAM BUDDY II)"；比较时去掉它
+    private static final java.util.regex.Pattern REPLUG_NUMBER = java.util.regex.Pattern.compile("\\(\\d+- ");
+
     private static String norm(String s) {
-        return display(s).trim().toLowerCase(Locale.ROOT);
+        return REPLUG_NUMBER.matcher(display(s).trim()).replaceAll("(").toLowerCase(Locale.ROOT);
     }
 }
