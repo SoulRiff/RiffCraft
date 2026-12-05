@@ -9,7 +9,7 @@ public final class WasapiNotice {
     /** 回退到较低模式 / OpenAL 的原因类别，每个类别一条语言键。 */
     public enum Reason {
         RENDER_IS_GAME_DEVICE("render_game"), DEVICE_IN_USE("in_use"), EXCLUSIVE_NOT_ALLOWED("not_allowed"),
-        RATE_MISMATCH("rate"), CRASH("crash"), ERROR("error");
+        RATE_MISMATCH("rate"), FORMAT("format"), CRASH("crash"), ERROR("error");
 
         private final String id;
         Reason(String id) { this.id = id; }
@@ -24,11 +24,14 @@ public final class WasapiNotice {
         if (text == null || text.isEmpty()) return null;
         String t = text.toLowerCase(Locale.ROOT);
         if (t.startsWith("disabled by user") || t.startsWith("skipped (probe")) return null;
-        if (t.contains("crash")) return Reason.CRASH;
-        if (t.contains("minecraft") || t.contains("system default device")) return Reason.RENDER_IS_GAME_DEVICE;
+        // 整条回退原因里可能同时有好几种：真正挡住独占的硬原因（被占用 / 不允许）优先于"游戏设备"
         if (t.contains("device_in_use")) return Reason.DEVICE_IN_USE;
         if (t.contains("exclusive_mode_not_allowed")) return Reason.EXCLUSIVE_NOT_ALLOWED;
-        if (t.contains("no supported exclusive format") || t.contains("unsupported_format")) return Reason.RATE_MISMATCH;
+        if (t.contains("crash")) return Reason.CRASH;
+        if (t.contains("minecraft") || t.contains("system default device")) return Reason.RENDER_IS_GAME_DEVICE;
+        // 只有采样率真的不同才算 rate（后端在原因里写 "rates differ"）；其余是设备不接受我们能给的独占格式
+        if (t.contains("rates differ")) return Reason.RATE_MISMATCH;
+        if (t.contains("no supported exclusive format") || t.contains("unsupported_format")) return Reason.FORMAT;
         return Reason.ERROR;
     }
 

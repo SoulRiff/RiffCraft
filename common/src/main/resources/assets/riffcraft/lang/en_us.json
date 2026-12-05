@@ -520,5 +520,6 @@
  "gui.riffcraft.wasapi.reason.rate": "sample rate mismatch",
  "gui.riffcraft.wasapi.reason.crash": "crash protection",
  "gui.riffcraft.wasapi.reason.error": "error",
- "message.riffcraft.wasapi_crash": "RiffCraft: Windows low-latency audio failed on the last launch, so compatibility mode is used this time. You can retry from the K menu."
+ "message.riffcraft.wasapi_crash": "RiffCraft: Windows low-latency audio failed on the last launch, so compatibility mode is used this time. You can retry from the K menu.",
+ "gui.riffcraft.wasapi.reason.format": "no supported exclusive format"
 }

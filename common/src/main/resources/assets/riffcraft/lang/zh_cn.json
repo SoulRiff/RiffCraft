@@ -520,5 +520,6 @@
  "gui.riffcraft.wasapi.reason.rate": "采样率不匹配",
  "gui.riffcraft.wasapi.reason.crash": "崩溃保护",
  "gui.riffcraft.wasapi.reason.error": "出错",
- "message.riffcraft.wasapi_crash": "RiffCraft：上次启动时 Windows 低延迟音频出错，本次已改用兼容模式。可在 K 菜单重试。"
+ "message.riffcraft.wasapi_crash": "RiffCraft：上次启动时 Windows 低延迟音频出错，本次已改用兼容模式。可在 K 菜单重试。",
+ "gui.riffcraft.wasapi.reason.format": "设备不支持可用的独占格式"
 }

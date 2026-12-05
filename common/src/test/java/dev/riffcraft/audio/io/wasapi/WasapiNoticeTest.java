@@ -12,7 +12,7 @@ class WasapiNoticeTest {
         assertEquals(Reason.RENDER_IS_GAME_DEVICE, WasapiNotice.categorize("output is the system default device (Minecraft may be using it)"));
         assertEquals(Reason.DEVICE_IN_USE, WasapiNotice.categorize("capture: AUDCLNT_E_DEVICE_IN_USE"));
         assertEquals(Reason.EXCLUSIVE_NOT_ALLOWED, WasapiNotice.categorize("IsFormatSupported: AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED"));
-        assertEquals(Reason.RATE_MISMATCH, WasapiNotice.categorize("no supported exclusive format at 48000 Hz"));
+        assertEquals(Reason.FORMAT, WasapiNotice.categorize("no supported exclusive format at 48000 Hz"));
         assertEquals(Reason.CRASH, WasapiNotice.categorize("disabled: previous run crashed during WASAPI (crash sentinel)"));
         assertEquals(Reason.ERROR, WasapiNotice.categorize("GetMixFormat: E_FAIL"));
         // 玩家自己关的独占 / 探测起点不是故障
@@ -22,11 +22,36 @@ class WasapiNoticeTest {
         assertNull(WasapiNotice.categorize(""));
     }
 
+    /** 终审 #4：设备被占用 / 不允许独占优先于"游戏设备"（整条回退原因里两种都可能出现）。 */
+    @Test
+    void inUseAndNotAllowedWinOverTheGameDeviceReason() {
+        String both = "no WASAPI mode could be opened: capture exclusive: Initialize(exclusive): AUDCLNT_E_DEVICE_IN_USE; "
+                + "render exclusive: output is the system default device (Minecraft may be using it)";
+        assertEquals(Reason.DEVICE_IN_USE, WasapiNotice.categorize(both));
+        assertEquals(Reason.EXCLUSIVE_NOT_ALLOWED, WasapiNotice.categorize(
+                "render exclusive: output is the device Minecraft plays through; capture exclusive: IsFormatSupported: AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED"));
+    }
+
+    /** 终审 #4：只有采样率真的不同才算 rate；其余"没有支持的独占格式"是 format。 */
+    @Test
+    void formatVersusRateMismatch() {
+        assertEquals(Reason.FORMAT, WasapiNotice.categorize("no supported exclusive format"));
+        assertEquals(Reason.FORMAT, WasapiNotice.categorize("IsFormatSupported: AUDCLNT_E_UNSUPPORTED_FORMAT"));
+        assertEquals(Reason.FORMAT, WasapiNotice.categorize(
+                "no supported exclusive format at 48000 Hz (render runs exclusive at 48000 Hz and capture must match it; no rate is accepted exclusively by both devices)"));
+        assertEquals(Reason.FORMAT, WasapiNotice.categorize(
+                "no supported exclusive format at 48000 Hz (render runs shared-low at 48000 Hz and capture must match it; capture mix is 48000 Hz)"));
+        assertEquals(Reason.RATE_MISMATCH, WasapiNotice.categorize(
+                "no supported exclusive format at 48000 Hz (render runs shared-low at 48000 Hz and capture must match it; capture mix is 44100 Hz, sample rates differ)"));
+        assertEquals(Reason.RATE_MISMATCH, WasapiNotice.categorize("mix rates differ (capture 44100 Hz, render 48000 Hz)"));
+    }
+
     @Test
     void everyReasonHasItsOwnLangKey() {
         java.util.Set<String> keys = new java.util.HashSet<>();
         for (Reason r : Reason.values()) assertTrue(keys.add(r.langKey()));
-        assertEquals(6, keys.size());
+        assertEquals(7, keys.size());
+        assertEquals("gui.riffcraft.wasapi.reason.format", Reason.FORMAT.langKey());
     }
 
     @Test

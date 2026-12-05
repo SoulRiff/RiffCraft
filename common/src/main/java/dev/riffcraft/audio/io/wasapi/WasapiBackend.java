@@ -600,7 +600,8 @@ public final class WasapiBackend implements AutoCloseable {
             return "no supported exclusive format at " + st.renFmt.rate() + " Hz (render runs " + rm + " at "
                     + st.renFmt.rate() + " Hz and capture must match it"
                     + (st.renPlan != null && st.renPlan.mode() == WasapiMode.EXCLUSIVE
-                        ? "; no rate is accepted exclusively by both devices)" : "; capture mix is " + st.capMix.rate() + " Hz)");
+                        ? "; no rate is accepted exclusively by both devices)"
+                        : "; capture mix is " + st.capMix.rate() + " Hz" + (st.capMix.rate() != st.renFmt.rate() ? ", sample rates differ)" : ")"));
         }
         WasapiFormat.Format fmt = fo.get();
         AudioClient.DevicePeriod dp = capture ? st.capDevPeriod : st.renDevPeriod;

@@ -354,6 +354,21 @@ class WasapiLifecycleTest {
         assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
         String why = b.captureChain().reason(WasapiMode.EXCLUSIVE);
         assertTrue(why.contains("render runs shared-low at 48000 Hz") && why.contains("capture mix is 44100 Hz"), why);
+        assertEquals(WasapiNotice.Reason.RATE_MISMATCH, WasapiNotice.categorize(why), why);
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** 终审 #4：两侧混音采样率相同、只是采集不支持独占格式 → format，不是 rate。 */
+    @Test
+    void sameRateCaptureExclusiveFailureIsAFormatReason() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.captureExclusiveRates = java.util.Set.of();
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, "", true, ""));
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        String why = b.captureChain().reason(WasapiMode.EXCLUSIVE);
+        assertEquals(WasapiNotice.Reason.FORMAT, WasapiNotice.categorize(why), why);
         b.close();
         assertBalanced(f);
     }
