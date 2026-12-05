@@ -50,7 +50,7 @@
  "gui.riffcraft.output": "◀ Output",
  "gui.riffcraft.audio_settings": "RiffCraft Audio Settings",
  "gui.riffcraft.device": "Input: %s",
- "gui.riffcraft.channel": "Input channel: %s",
+ "gui.riffcraft.channel": "Channel: %s",
  "gui.riffcraft.buffer": "Buffer: %s frames (%s ms)",
  "gui.riffcraft.input_gain": "Input gain",
  "gui.riffcraft.output_volume": "Output volume",

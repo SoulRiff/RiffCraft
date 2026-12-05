@@ -55,8 +55,10 @@ public class AudioSettingsScreen extends Screen {
         int left = width / 2 - W / 2;
         warnLines = font.split(Component.translatable("gui.riffcraft.warning_echo"), W - 12);
         warnTop = 20;
-        meterY = warnTop + warnLines.size() * 10 + 12;
-        int y = meterY + 16;
+        meterY = AudioScreenLayout.compute(height, warnLines.size(), false).meterY();
+        wasapiUi = AudioEngine.usesWasapi(ClientConfig.BACKEND.get());
+        AudioScreenLayout lay = AudioScreenLayout.compute(height, warnLines.size(), wasapiUi);
+        int y = lay.devY();
         devY = y;
 
         addRenderableWidget(Button.builder(inputLabel(), b -> {
@@ -78,12 +80,12 @@ public class AudioSettingsScreen extends Screen {
             ClientConfig.INPUT_CHANNEL.set(1 - ClientConfig.INPUT_CHANNEL.get());
             b.setMessage(channelLabel());
             restartIfRunning();
-        }).bounds(left, y, win ? 72 : 96, 20).build());
+        }).bounds(left, y, win ? 76 : 96, 20).build());
         addRenderableWidget(Button.builder(bufferLabel(), b -> {
             ClientConfig.BUFFER_FRAMES.set(next(BUFFERS, ClientConfig.BUFFER_FRAMES.get()));
             b.setMessage(bufferLabel());
             restartIfRunning();
-        }).bounds(left + (win ? 76 : 100), y, 96, 20).build());
+        }).bounds(left + (win ? 80 : 100), y, 96, 20).build());
         addRenderableWidget(Button.builder(backendLabel(), b -> {
             String cur = ClientConfig.BACKEND.get();
             int i = 0;
@@ -93,16 +95,17 @@ public class AudioSettingsScreen extends Screen {
             // 设备名在不同后端里不一样：切换后重新枚举
             rebuildWidgets();
             restartIfRunning();
-        }).bounds(left + (win ? 176 : 200), y, win ? 124 : 100, 20).build());
+        }).bounds(left + (win ? 180 : 200), y, win ? 120 : 100, 20).build());
         y += 24;
-        wasapiUi = AudioEngine.usesWasapi(ClientConfig.BACKEND.get());
-        wasapiStatusY = -1;
+        wasapiStatusY = lay.statusY();
         retryButton = null;
         if (wasapiUi) {
             addRenderableWidget(Button.builder(exclusiveLabel(), b -> {
                 ClientConfig.WASAPI_EXCLUSIVE.set(!ClientConfig.WASAPI_EXCLUSIVE.get());
                 b.setMessage(exclusiveLabel());
+                ClientAudio.ENGINE.clearWasapiFailure();   // 改了设置：之前的失败记录作废，重新试
                 restartIfRunning();   // 开关是 WASAPI 设置键的一部分：不在播放就下次开始时自动重试
+                rebuildWidgets();     // 设备列表按新状态重新取
             }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.riffcraft.wasapi_exclusive.tip")))
                     .bounds(left, y, 148, 20).build());
             retryButton = addRenderableWidget(Button.builder(Component.translatable("gui.riffcraft.wasapi_retry"), b -> {
@@ -112,7 +115,7 @@ public class AudioSettingsScreen extends Screen {
             }).bounds(left + 152, y, 148, 20).build());
             retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry();
             y += 24;
-            if (height >= 314) { wasapiStatusY = y; y += 11; }   // 矮窗口：状态行放到底部信息区，不挤占控件
+            if (lay.statusY() >= 0) y += 11;   // 矮窗口：状态行放到底部信息区，不挤占控件
         }
         levelY = y;
 
@@ -156,7 +159,7 @@ public class AudioSettingsScreen extends Screen {
 
         listY = y;
         this.left = left;
-        rowCap = height >= 314 ? 4 : 2;   // 窗口矮就只留一排
+        rowCap = lay.rowCap();   // 窗口矮就只留一排
         buildOthers();
         y += rowCap / 2 * 14 + 12;
         outStatusY = y - 2;   // "其他玩家声音输出"状态行
@@ -228,8 +231,11 @@ public class AudioSettingsScreen extends Screen {
         int[] color = new int[1];
         Component line = wasapiLine(color);
         String full = line.getString();
-        g.drawString(font, net.minecraft.locale.Language.getInstance().getVisualOrder(font.substrByWidth(line, W - 4)),
-                x + 2, y, color[0], false);
+        net.minecraft.network.chat.FormattedText cut = font.width(line) > W - 4
+                ? net.minecraft.network.chat.FormattedText.composite(font.substrByWidth(line, W - 4 - font.width("…")),
+                        net.minecraft.network.chat.FormattedText.of("…"))
+                : line;
+        g.drawString(font, net.minecraft.locale.Language.getInstance().getVisualOrder(cut), x + 2, y, color[0], false);
         if (mouseX >= x && mouseX < x + W && mouseY >= y - 1 && mouseY < y + 10) {
             String sum = ClientAudio.ENGINE.wasapiSummary();
             Component tip = ClientAudio.ENGINE.wasapiCrashNotice()

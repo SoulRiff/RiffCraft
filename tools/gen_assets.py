@@ -918,7 +918,7 @@ LANG = {
         "gui.riffcraft.amp_cabs": "Stack formed: %s x 4x12 cabinet(s)",
         "gui.riffcraft.input": "Input ◀", "gui.riffcraft.output": "◀ Output",
         "gui.riffcraft.audio_settings": "RiffCraft Audio Interface",
-        "gui.riffcraft.device": "Input: %s", "gui.riffcraft.channel": "Input channel: %s",
+        "gui.riffcraft.device": "Input: %s", "gui.riffcraft.channel": "Channel: %s",
         "gui.riffcraft.buffer": "Buffer: %s frames (%s ms)",
         "gui.riffcraft.input_gain": "Input gain", "gui.riffcraft.output_volume": "Output volume",
         "gui.riffcraft.group_others": "Other players", "gui.riffcraft.hear_others": "Hear others: %s",

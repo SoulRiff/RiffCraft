@@ -248,9 +248,15 @@ public final class AudioEngine implements Runnable {
 
     /** K 菜单"重试 WASAPI"按钮：清掉本次游戏里的失败记录和崩溃保护的禁用（下次开始演奏 / 重启引擎时生效）。 */
     public void retryWasapi() {
+        wasapiDisabledByCrash = false;   // 玩家主动重试：本次游戏里不再按"上次崩溃"禁用
+        wasapiEnumTimedOut = false;
+        clearWasapiFailure();
+    }
+
+    /** 清掉本次游戏里的失败记录（崩溃保护的禁用不动）：改了独占开关等设置之后重新试 WASAPI。 */
+    public void clearWasapiFailure() {
         wasapiFailedKey = "";
         wasapiFailedThisSession = false;
-        wasapiDisabledByCrash = false;   // 玩家主动重试：本次游戏里不再按"上次崩溃"禁用
         wasapiFallbackReason = null;
         wasapiDeviceCache.clear();
     }
@@ -719,6 +725,7 @@ public final class AudioEngine implements Runnable {
         actualOutput = wb.outputName();
         wasapiSummary = wb.modeSummary();
         wasapiFallbackReason = null;
+        wasapiFailedThisSession = false;   // 之后成功了：重试按钮收起，K 菜单设备列表回到 WASAPI 的
         wasapiActive = new dev.riffcraft.audio.io.wasapi.WasapiNotice.Active(wb.captureMode(), wb.renderMode(),
                 wb.periodFrames() * 1000.0 / wb.sampleRate(),
                 dev.riffcraft.audio.io.wasapi.WasapiNotice.degradeReason(wb.captureChain(), wb.renderChain()));

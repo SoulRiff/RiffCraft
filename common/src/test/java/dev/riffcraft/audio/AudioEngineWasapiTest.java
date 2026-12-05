@@ -127,6 +127,42 @@ class AudioEngineWasapiTest {
         waitFor(() -> f.totalLive() == 0);
     }
 
+    /** 失败后再成功：重试按钮收起，K 菜单设备列表回到 WASAPI 的名字。 */
+    @Test
+    void laterSuccessClearsTheFailedStateAndRestoresTheWasapiDeviceList() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.fail("createEnumerator", WasapiIds.E_NOINTERFACE);
+        AudioEngine e = engine(f);
+        start(e);
+        waitFor(() -> FallbackFake.opens.get() == 1 && "OK".equals(e.status()));
+        assertTrue(e.wasapiNeedsRetry());
+        assertEquals(FALLBACK_LIST, e.inputDevices("wasapi"));
+        e.stop();
+        waitFor(() -> !e.isRunning());
+        f.clearFail("createEnumerator");
+        start(e);
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.backendName().startsWith("WASAPI"));
+        assertFalse(e.wasapiNeedsRetry());
+        waitFor(() -> e.inputDevices("wasapi").contains("Microphone (JAM BUDDY II)"));
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** 改独占开关（clearWasapiFailure）清掉失败状态但不动崩溃保护；retryWasapi() 才解除。 */
+    @Test
+    void clearingTheFailureKeepsCrashProtection() throws Exception {
+        Files.writeString(lock(), "wasapi-init\n");
+        AudioEngine e = engine(new FakeWasapi());
+        e.inputDevices("wasapi");
+        assertTrue(e.wasapiNeedsRetry());
+        e.clearWasapiFailure();
+        assertTrue(e.wasapiCrashNotice());
+        e.retryWasapi();
+        assertFalse(e.wasapiCrashNotice());
+        assertFalse(e.wasapiNeedsRetry());
+    }
+
     /** I6：只有"卡死"（打开等不到应答）才在本次游戏里锁定；改设置或 retryWasapi() 解除。 */
     @Test
     void hangLocksOutUntilSettingsChangeOrRetry() throws Exception {
