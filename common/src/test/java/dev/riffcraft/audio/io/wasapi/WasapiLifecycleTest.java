@@ -252,6 +252,31 @@ class WasapiLifecycleTest {
         assertBalanced(g);
     }
 
+    /** 终审 #3：OpenAL Soft 跟随 eMultimedia 默认设备：与系统默认比较时用 eMultimedia，不用 eConsole。 */
+    @Test
+    void systemDefaultComparisonUsesTheMultimediaRole() throws Exception {
+        // eConsole 默认是 Realtek，eMultimedia 默认是 JAM BUDDY；Minecraft 跟随默认 → 它实际在 JAM BUDDY 上
+        FakeWasapi f = new FakeWasapi();
+        f.multimediaDefaultRender = "ren-1";
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, true, ""));
+        assertNotEquals(WasapiMode.EXCLUSIVE, b.renderMode(), b.modeSummary());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("Minecraft"), b.modeSummary());
+        assertTrue(f.defaultRoles.contains(E_MULTIMEDIA), "roles used: " + f.defaultRoles);
+        b.close();
+        assertBalanced(f);
+        // 反过来：eConsole 是 JAM BUDDY、eMultimedia 是 Realtek → 游戏不在接口上，允许独占
+        FakeWasapi g = new FakeWasapi();
+        g.renderDevices.set(0, new MMDeviceEnumerator.DeviceInfo("ren-0", OUT));
+        g.renderDevices.set(1, new MMDeviceEnumerator.DeviceInfo("ren-1", "Speakers (Realtek)"));
+        g.multimediaDefaultRender = "ren-1";
+        WasapiBackend c = backend(g);
+        c.open(opts(IN, OUT, true, ""));
+        assertEquals(WasapiMode.EXCLUSIVE, c.renderMode(), c.modeSummary());
+        c.close();
+        assertBalanced(g);
+    }
+
     /** I1：明确选、且不是 Minecraft 用的那个 → 允许独占。 */
     @Test
     void distinctExplicitOutputMayBeExclusive() throws Exception {

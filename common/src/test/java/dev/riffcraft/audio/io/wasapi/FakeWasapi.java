@@ -51,6 +51,11 @@ public final class FakeWasapi implements WasapiApi {
             new MMDeviceEnumerator.DeviceInfo("ren-0", "Speakers (Realtek)"),
             new MMDeviceEnumerator.DeviceInfo("ren-1", "Speakers (JAM BUDDY II)"))));
 
+    /** eMultimedia 的默认渲染设备 id（null = 与 eConsole 相同的 "ren-0"）。 */
+    public volatile String multimediaDefaultRender;
+    /** defaultDevice 每次调用用的 role（-1 = 不带 role 的旧接口）。 */
+    public final List<Integer> defaultRoles = Collections.synchronizedList(new ArrayList<>());
+
     /** 0 = 交替触发采集/渲染事件（渲染前睡 1 ms），1 = 超时，2 = 阻塞到 {@link #unblock}。 */
     public volatile int waitMode;
     final CountDownLatch unblock = new CountDownLatch(1);
@@ -201,10 +206,20 @@ public final class FakeWasapi implements WasapiApi {
             }
         }
         @Override public ComResult<Device> defaultDevice(int flow) {
+            defaultRoles.add(-1);
+            return defaultFor(flow, E_CONSOLE);
+        }
+        @Override public ComResult<Device> defaultDevice(int flow, int role) {
+            defaultRoles.add(role);
+            return defaultFor(flow, role);
+        }
+        private ComResult<Device> defaultFor(int flow, int role) {
             int hr = check("device:" + side(flow));
             if (hr < 0) return ComResult.fail(hr);
             acq(Kind.DEVICE);
-            return ComResult.of(S_OK, new FakeDevice(flow, flow == E_CAPTURE ? "cap-0" : "ren-0"));
+            String mm = multimediaDefaultRender;
+            String id = flow == E_CAPTURE ? "cap-0" : role == E_MULTIMEDIA && mm != null ? mm : "ren-0";
+            return ComResult.of(S_OK, new FakeDevice(flow, id));
         }
         @Override public ComResult<Device> device(String id) {
             int flow = id.startsWith("cap") ? E_CAPTURE : E_RENDER;

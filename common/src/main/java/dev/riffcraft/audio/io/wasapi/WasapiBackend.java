@@ -510,7 +510,8 @@ public final class WasapiBackend implements AutoCloseable {
         String mcHit = mc.isEmpty() ? null : DeviceNames.resolve(mc, names);
         boolean same;
         if (mcHit == null) {
-            ComResult<WasapiApi.Device> def = en.defaultDevice(E_RENDER);
+            // OpenAL Soft（Minecraft）跟随 eMultimedia 的默认设备，不是 eConsole
+            ComResult<WasapiApi.Device> def = en.defaultDevice(E_RENDER, E_MULTIMEDIA);
             if (!def.ok()) return null;
             try {
                 String id = def.value().id();
