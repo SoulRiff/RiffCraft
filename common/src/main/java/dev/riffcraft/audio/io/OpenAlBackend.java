@@ -280,7 +280,13 @@ public final class OpenAlBackend implements AudioBackend {
         if (capDev != 0) { alcCaptureStop(capDev); alcCaptureCloseDevice(capDev); capDev = 0; }
         if (capBuf != null) { MemoryUtil.memFree(capBuf); capBuf = null; }
         warning = outputWarning;
-        openCapture(requestedInput);
+        try {
+            openCapture(requestedInput);
+        } catch (IllegalStateException e) {
+            // 一个采集设备都打不开（capDev == 0）：返回 false，引擎整套 close() 再重开（那条路会正常报错）
+            LOG.warn("OpenAL capture reopen found no capture device; asking for a full reopen: {}", e.getMessage());
+            return false;
+        }
         blocks = 0;
         blocksRead = 0;
         resumed = false;

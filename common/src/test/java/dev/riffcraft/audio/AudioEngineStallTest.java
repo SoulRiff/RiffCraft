@@ -115,7 +115,7 @@ class AudioEngineStallTest {
     }
 
     /** 像那位用户的声卡：暂停时停掉采集、恢复后采集就卡住；暂停时采集不停就没事。支持只重开采集。 */
-    static final class CaptureFake implements AudioBackend {
+    static class CaptureFake implements AudioBackend {
         static final AtomicInteger captureReopens = new AtomicInteger();
         boolean keepCapture, stoppedInPause, resumed;
         int reads;
@@ -160,6 +160,30 @@ class AudioEngineStallTest {
         assertEquals("OK", e.status());
         assertEquals(1, CaptureFake.captureReopens.get());   // 这套设备暂停时采集不停 → 恢复后不再卡、不再重开
         assertEquals(1, opens.get());
+        e.stop();
+    }
+
+    /**
+     * 终审 #5：只重开采集时一个采集设备都打不开（OpenAlBackend.reopenCapture 在 capDev == 0 时返回 false）
+     * → 引擎关掉整套、重新打开，而不是带着没有采集设备的后端接着跑。
+     */
+    @Test
+    void captureOnlyReopenThatFindsNoDeviceFallsBackToAFullReopen() throws Exception {
+        opens.set(0); closes.set(0); CaptureFake.captureReopens.set(0);
+        AudioEngine e = new AudioEngine();
+        e.testBackendFactory = () -> new CaptureFake() {
+            @Override public boolean reopenCapture() { captureReopens.incrementAndGet(); return false; }
+        };
+        e.start("", "", "auto", 0, 128, 1, 1, -100);
+        waitFor(() -> "OK".equals(e.status()));
+        e.stop();
+        waitFor(e::devicesKept);
+        e.start("", "", "auto", 0, 128, 1, 1, -100);
+        waitFor(() -> CaptureFake.captureReopens.get() == 1 && opens.get() == 2);
+        Thread.sleep(100);
+        assertEquals(1, closes.get(), "the backend without a capture device was closed");
+        assertTrue(e.isRunning());
+        assertEquals("OK", e.status());
         e.stop();
     }
 
