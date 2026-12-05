@@ -7,13 +7,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 
@@ -567,14 +570,35 @@ public final class WasapiBackend implements AutoCloseable {
         // 渲染先开：48 k / 44.1 k / 混音采样率里挑设备支持的；采集只能用渲染定下的采样率
         int[] rates = capture ? new int[]{st.renFmt.rate()} : new int[]{48000, 44100, mix.rate()};
         int[] realHr = {0};
-        Optional<WasapiFormat.Format> fo = WasapiFormat.negotiate(rates, mix.channels(), f -> {
+        Predicate<WasapiFormat.Format> renderOk = f -> {
             int hr = first.isFormatSupportedExclusive(WaveFormatExtensible.encode(f));
             if (hr < 0 && hr != AUDCLNT_E_UNSUPPORTED_FORMAT) realHr[0] = hr;   // 设备被占用 / 不允许独占：保留真正原因
             return hr == S_OK;
-        });
+        };
+        Optional<WasapiFormat.Format> fo = Optional.empty();
+        if (!capture && st.capChain.reason(WasapiMode.EXCLUSIVE) == null) {
+            // M3 联合协商：采集也可能独占时，渲染只挑两侧都能独占的采样率（候选再加上采集的混音采样率）；
+            // 没有共同采样率才按渲染自己挑（采集随后在共享模式里转换）
+            ComResult<WasapiApi.Client> cc = client(st, true);
+            if (cc.ok()) {
+                WasapiApi.Client capC = cc.value();
+                int capCh = st.capMix.channels();
+                Map<Integer, Boolean> capRate = new HashMap<>();
+                int[] joint = {48000, 44100, mix.rate(), st.capMix.rate()};
+                fo = WasapiFormat.negotiate(joint, mix.channels(), f -> renderOk.test(f)
+                        && capRate.computeIfAbsent(f.rate(), r -> WasapiFormat.negotiate(new int[]{r}, capCh,
+                                g -> capC.isFormatSupportedExclusive(WaveFormatExtensible.encode(g)) == S_OK).isPresent()));
+            }
+        }
+        if (fo.isEmpty()) fo = WasapiFormat.negotiate(rates, mix.channels(), renderOk);
         if (fo.isEmpty()) {
             if (realHr[0] != 0) return "IsFormatSupported: " + name(realHr[0]);
-            return "no supported exclusive format" + (capture ? " at " + st.renFmt.rate() + " Hz" : "");
+            if (!capture) return "no supported exclusive format";
+            String rm = st.renPlan == null ? "?" : st.renPlan.mode().label();
+            return "no supported exclusive format at " + st.renFmt.rate() + " Hz (render runs " + rm + " at "
+                    + st.renFmt.rate() + " Hz and capture must match it"
+                    + (st.renPlan != null && st.renPlan.mode() == WasapiMode.EXCLUSIVE
+                        ? "; no rate is accepted exclusively by both devices)" : "; capture mix is " + st.capMix.rate() + " Hz)");
         }
         WasapiFormat.Format fmt = fo.get();
         AudioClient.DevicePeriod dp = capture ? st.capDevPeriod : st.renDevPeriod;

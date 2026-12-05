@@ -6,6 +6,9 @@ import dev.riffcraft.audio.io.RealtimeProcessor;
 import dev.riffcraft.audio.io.RingRender;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 
@@ -20,6 +23,20 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  *   <li>软限幅后 {@link WasapiFormat#fromFloat} 转成设备格式，GetBuffer → 拷贝 → ReleaseBuffer。</li>
  * </ol>
  * 返回 S_OK 或第一个失败的 HRESULT（调用者据此判断断开 / 出错）。
+ *
+ * <p><b>什么算 glitch（真的丢了/坏了音频）</b>，{@link #glitches()} 只数这些：
+ * <ul>
+ *   <li>DATA_DISCONTINUITY 出现在<b>非 SILENT</b> 包上，且上一个包也是非 SILENT（设备在持续送数据时丢了采集数据）；</li>
+ *   <li>驱动给的包比采集缓冲还大（只用了前一段）；</li>
+ *   <li>环形缓冲写满（采集数据被丢掉）；</li>
+ *   <li>渲染 GetBuffer 返回 AUDCLNT_E_BUFFER_TOO_LARGE（这次没写）。</li>
+ * </ul>
+ * 不算 glitch、单独统计的：SILENT 包上的 DATA_DISCONTINUITY（设备报告"空闲、没东西可送"，例如虚拟麦克风没有音频源时；
+ * 没有音频丢失）；从 SILENT 转到有数据的第一包上的 DATA_DISCONTINUITY（开始流动，不是中途丢失）；开始后第一包的标志。
+ * 欠载（{@link #underruns()}）另算，并按原因拆开（见 {@link Stats}）。
+ *
+ * <p>诊断计数器（{@link #stats()}）都是音频线程写的原始类型字段，不分配；{@code System.nanoTime()} 记唤醒间隔。
+ * 别的线程最好在音频线程 join 之后读（运行中读只是近似值）。
  */
 final class WasapiDuplex {
     /** 一次唤醒最多读多少个采集包（防止驱动异常时死循环）。 */
@@ -49,7 +66,25 @@ final class WasapiDuplex {
     private final float[] gains = new float[2];
     private volatile RealtimeProcessor processor;
 
-    private boolean seenPacket, gotSinceRender;
+    private boolean seenPacket, gotSinceRender, lastSilent;
+    // ---- 诊断计数器（只有音频线程写；见 stats()）
+    private long firstWakeNs, lastWakeNs, capFrames;
+    private int capPkts, silentPkts, discPkts, idleDiscPkts, resumeDiscPkts, tsErrPkts, pktMin = Integer.MAX_VALUE, pktMax;
+    private int discGlitches, oversizeGlitches, tooLargeGlitches;
+    private int urEmpty, urShort, urPriming;
+    private int padMin = Integer.MAX_VALUE, padMax = -1;
+    private final WakeTimer capTimer = new WakeTimer(), renTimer = new WakeTimer();
+    private final long lateRenNs;
+    private int lateRenWakes, urAfterLate;
+    // ---- 输入证据（采集转换后的样本，即进环形缓冲的值）
+    private float inMax;
+    private long inMaxFrame, inMaxNs, inSamples, inNonZero;
+    private int inMaxPkt, inMaxFlags;
+    private final long[] inHist = new long[HIST_EDGES.length + 1];
+    private final byte[] firstBytes = new byte[8];
+    private int firstBytesLen, firstNonSilentPkt = -1, firstNonSilentFlags;
+    /** |x| 直方图分界：0 | (0, 1e-4] | (1e-4, 1e-2] | (1e-2, 0.5] | > 0.5。 */
+    static final float[] HIST_EDGES = {0f, 1e-4f, 1e-2f, 0.5f};
     private volatile int glitches, underruns, drops, renderWakesWithoutCapture, overflows;
     private volatile float outPeak;
 
@@ -77,17 +112,20 @@ final class WasapiDuplex {
         renBB = ByteBuffer.wrap(renBytes);
         capTmp = new float[this.capBufferFrames];
         mono = new float[this.renBufferFrames];
+        lateRenNs = (long) (1.5e9 * this.renPeriodFrames / Math.max(1, renFmt.rate()));
     }
 
     void processor(RealtimeProcessor p) { processor = p; }
 
     /** 采集事件：把设备缓冲里的包全部读走（独占采集缓冲只有一个周期，必须在自己的事件上读，不能等渲染）。 */
     int captureWake() {
+        wake(capTimer);
         return drainCapture();
     }
 
     /** 渲染事件：先顺手读一次采集（可能刚好有新包），再写一块输出。 */
     int renderWake() {
+        wake(renTimer);
         int hr = drainCapture();
         if (hr < 0) return hr;
         if (!gotSinceRender) renderWakesWithoutCapture++;
@@ -98,11 +136,21 @@ final class WasapiDuplex {
         else {
             hr = renClient.currentPadding();
             if (hr < 0) return hr;
-            n = renBufferFrames - renClient.paddingFrames();
+            int pad = renClient.paddingFrames();
+            if (pad < padMin) padMin = pad;
+            if (pad > padMax) padMax = pad;
+            n = renBufferFrames - pad;
         }
         if (n <= 0) return S_OK;
         if (n > renBufferFrames) n = renBufferFrames;
+        int avail = ring.available(), u0 = render.underruns();
         render.render(ring, mono, n, inIo + ringMargin, renPeriodFrames);
+        if (render.underruns() != u0) {
+            if (renTimer.lastD > lateRenNs) urAfterLate++;   // 这次渲染唤醒来晚了（> 1.5 个周期）
+            if (avail == 0) urEmpty++;            // 采集环形缓冲是空的
+            else if (avail < n) urShort++;        // 有数据，但渲染这次要的比现有的多
+            else urPriming++;                     // 够这一块，但取数闸门在欠载后重新攒余量（输入块 + 输出块）
+        }
         underruns = render.underruns();
         drops = render.drops();
         RealtimeProcessor p = processor;
@@ -130,6 +178,7 @@ final class WasapiDuplex {
         hr = ren.getBuffer(n);
         if (hr == AUDCLNT_E_BUFFER_TOO_LARGE) {   // 唤醒和设备差了一点：这次不写，下次补上（计一次 glitch，不当错误）
             glitches++;
+            tooLargeGlitches++;
             return S_OK;
         }
         if (hr < 0) return hr;
@@ -151,15 +200,36 @@ final class WasapiDuplex {
             int f = cap.frames();
             int flags = cap.flags();
             int use = Math.min(f, capBufferFrames);
-            if (use < f) glitches++;   // 驱动给的包比缓冲还大：只用前面一段
-            if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
+            if (use < f) { glitches++; oversizeGlitches++; }   // 驱动给的包比缓冲还大：只用前面一段
+            boolean silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+            boolean disc = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+            capPkts++;
+            capFrames += f;
+            if (f < pktMin) pktMin = f;
+            if (f > pktMax) pktMax = f;
+            if (silent) silentPkts++;
+            if (disc) discPkts++;
+            if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0) tsErrPkts++;
+            if (silent) {
                 for (int i = 0; i < use; i++) capTmp[i] = 0f;
             } else {
                 cap.copy(capBytes, use * capFmt.frameBytes());
                 WasapiFormat.toFloat(capBB, 0, capFmt, channel, capTmp, use);
+                if (firstNonSilentPkt < 0) {
+                    firstNonSilentPkt = capPkts - 1;   // 0 起
+                    firstNonSilentFlags = flags;
+                    firstBytesLen = Math.min(firstBytes.length, use * capFmt.frameBytes());
+                    System.arraycopy(capBytes, 0, firstBytes, 0, firstBytesLen);
+                }
             }
-            if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0 && seenPacket) glitches++;   // 开始后第一包的不连续标志是正常的
+            inputEvidence(capTmp, use, flags);
+            if (disc && seenPacket) {   // 开始后第一包的不连续标志是正常的
+                if (silent) idleDiscPkts++;               // 设备报告空闲：没有音频丢失
+                else if (lastSilent) resumeDiscPkts++;    // 从空闲开始流动
+                else { glitches++; discGlitches++; }      // 持续送数据时丢了采集数据：真 glitch
+            }
             seenPacket = true;
+            lastSilent = silent;
             int w = ring.write(capTmp, use);
             if (w < use) overflows++;
             if (use > inIo) inIo = use;
@@ -175,6 +245,7 @@ final class WasapiDuplex {
     void clearBacklog() {
         ring.clear();
         seenPacket = false;
+        lastSilent = false;
         gotSinceRender = false;
         renderWakesWithoutCapture = 0;
     }
@@ -200,6 +271,161 @@ final class WasapiDuplex {
         return S_OK;
     }
     int inIo() { return inIo; }
+
+    private void wake(WakeTimer t) {
+        long now = System.nanoTime();
+        if (firstWakeNs == 0) firstWakeNs = now;
+        lastWakeNs = now;
+        t.tick(now);
+        if (t == renTimer && t.lastD > lateRenNs) lateRenWakes++;
+    }
+
+    /** 采集样本证据：最大值在哪、非零比例、直方图。零分配。 */
+    private void inputEvidence(float[] x, int n, int flags) {
+        for (int i = 0; i < n; i++) {
+            float a = Math.abs(x[i]);
+            if (a != 0f) inNonZero++;
+            int b = 0;
+            while (b < HIST_EDGES.length && a > HIST_EDGES[b]) b++;
+            inHist[b]++;
+            if (a > inMax) {
+                inMax = a;
+                inMaxFrame = inSamples + i;
+                inMaxNs = lastWakeNs - firstWakeNs;
+                inMaxPkt = capPkts - 1;
+                inMaxFlags = flags;
+            }
+        }
+        inSamples += n;
+    }
+
+    /** 一种事件的唤醒间隔（ns）：最小 / 最大 / 总和 / 个数。零分配。 */
+    static final class WakeTimer {
+        long last, lastD, min = Long.MAX_VALUE, max, sum;
+        int n;
+
+        void tick(long now) {
+            if (last != 0) {
+                long d = now - last;
+                lastD = d;
+                if (d < min) min = d;
+                if (d > max) max = d;
+                sum += d;
+                n++;
+            }
+            last = now;
+        }
+
+        double minMs() { return n == 0 ? 0 : min / 1e6; }
+        double avgMs() { return n == 0 ? 0 : sum / 1e6 / n; }
+        double maxMs() { return n == 0 ? 0 : max / 1e6; }
+    }
+
+    /** 诊断快照（在音频线程之外调用，会分配）。 */
+    Stats stats() {
+        Stats s = new Stats();
+        s.wallNs = lastWakeNs - firstWakeNs;
+        s.capRate = capFmt.rate();
+        s.capFrames = capFrames;
+        s.capPackets = capPkts;
+        s.silentPackets = silentPkts;
+        s.discPackets = discPkts;
+        s.idleDiscPackets = idleDiscPkts;
+        s.resumeDiscPackets = resumeDiscPkts;
+        s.tsErrPackets = tsErrPkts;
+        s.pktMin = capPkts == 0 ? 0 : pktMin;
+        s.pktMax = pktMax;
+        s.discGlitches = discGlitches;
+        s.oversizeGlitches = oversizeGlitches;
+        s.tooLargeGlitches = tooLargeGlitches;
+        s.overflows = overflows;
+        s.urEmpty = urEmpty;
+        s.urShort = urShort;
+        s.urPriming = urPriming;
+        s.exclusiveRender = exclusive;
+        s.padMin = padMax < 0 ? -1 : padMin;
+        s.padMax = padMax;
+        s.renBufferFrames = renBufferFrames;
+        s.cap = new double[]{capTimer.minMs(), capTimer.avgMs(), capTimer.maxMs(), capTimer.n};
+        s.ren = new double[]{renTimer.minMs(), renTimer.avgMs(), renTimer.maxMs(), renTimer.n};
+        s.lateRenWakes = lateRenWakes;
+        s.urAfterLate = urAfterLate;
+        s.lateRenMs = lateRenNs / 1e6;
+        s.inMax = inMax;
+        s.inMaxFrame = inMaxFrame;
+        s.inMaxMs = inMaxNs / 1e6;
+        s.inMaxPkt = inMaxPkt;
+        s.inMaxFlags = inMaxFlags;
+        s.inSamples = inSamples;
+        s.inNonZero = inNonZero;
+        s.inHist = inHist.clone();
+        s.firstBytes = java.util.Arrays.copyOf(firstBytes, firstBytesLen);
+        s.firstNonSilentPkt = firstNonSilentPkt;
+        s.firstNonSilentFlags = firstNonSilentFlags;
+        s.capFormat = capFmt.kind() + "/" + capFmt.channels() + "ch/" + capFmt.rate() + " ch" + channel;
+        return s;
+    }
+
+    /** {@link #stats()} 的结果。欠载按原因：环形缓冲空 / 现有数据少于渲染要的 / 闸门重新攒余量。 */
+    static final class Stats {
+        long wallNs, capFrames;
+        int capRate, capPackets, silentPackets, discPackets, idleDiscPackets, resumeDiscPackets, tsErrPackets, pktMin, pktMax;
+        int discGlitches, oversizeGlitches, tooLargeGlitches, overflows, urEmpty, urShort, urPriming;
+        int padMin, padMax, renBufferFrames;
+        boolean exclusiveRender;
+        int lateRenWakes, urAfterLate, inMaxPkt, inMaxFlags, firstNonSilentPkt, firstNonSilentFlags;
+        double lateRenMs, inMaxMs;
+        float inMax;
+        long inMaxFrame, inSamples, inNonZero;
+        long[] inHist;
+        byte[] firstBytes;
+        String capFormat;
+
+        double nonZeroFraction() { return inSamples == 0 ? 0 : (double) inNonZero / inSamples; }
+        /** 唤醒间隔 {min, avg, max ms, 间隔个数}。 */
+        double[] cap, ren;
+
+        double expectedFrames() { return wallNs / 1e9 * capRate; }
+        double deliveredRatio() { double e = expectedFrames(); return e <= 0 ? 0 : capFrames / e; }
+        double avgPacket() { return capPackets == 0 ? 0 : (double) capFrames / capPackets; }
+        int realGlitches() { return discGlitches + oversizeGlitches + tooLargeGlitches + overflows; }
+        int underruns() { return urEmpty + urShort + urPriming; }
+
+        /** 一行解读：先看采集有没有在送数据，再看欠载是谁的原因。 */
+        String hint() {
+            List<String> h = new ArrayList<>();
+            double ratio = deliveredRatio();
+            if (capPackets == 0) h.add("capture delivered no packets -> source device not streaming");
+            else if (ratio < 0.9) h.add(String.format(Locale.ROOT, "capture delivered %.0f%% of expected frames -> source device not streaming steadily", ratio * 100));
+            else if (ratio > 1.1) h.add(String.format(Locale.ROOT, "capture delivered %.0f%% of expected frames -> device clock/rate mismatch", ratio * 100));
+            else h.add(String.format(Locale.ROOT, "capture delivered %.0f%% of expected frames (steady)", ratio * 100));
+            if (capPackets > 0 && silentPackets * 2 > capPackets)
+                h.add(String.format(Locale.ROOT, "%.0f%% of packets SILENT -> device idle (no audio flowing into it)", 100.0 * silentPackets / capPackets));
+            if (idleDiscPackets + resumeDiscPackets > 0 && discGlitches == 0)
+                h.add("all discontinuities are idle/resume reports, not lost audio");
+            else if (discGlitches > 0)
+                h.add(discGlitches + " discontinuities while streaming -> audio was dropped (loop too slow or driver)");
+            int u = underruns();
+            if (u > 0) {
+                if (urEmpty >= urShort && urEmpty >= urPriming) h.add("underruns mostly ring-empty -> capture not delivering in time");
+                else if (urShort >= urPriming) h.add("underruns mostly render-wants-more -> render asks for more per wake than capture supplies (period/buffer mismatch in our loop)");
+                else h.add("underruns mostly gate re-priming -> cascades after an initial underrun");
+            }
+            if (u == 0 && realGlitches() == 0) h.add("no real glitches or underruns");
+            if (u > 0 && urAfterLate * 2 >= u) h.add(urAfterLate + "/" + u + " underruns came right after a late render wake (> "
+                    + String.format(Locale.ROOT, "%.1f", lateRenMs) + " ms) -> scheduling, not capture");
+            if (inMax > 0.5f) {
+                long big = inHist == null ? 0 : inHist[inHist.length - 1];
+                if (inMaxMs < 200 && (big <= 64 || big * 1000 < inSamples))
+                    h.add(String.format(Locale.ROOT, "input peak %.3f at %.0f ms (frame %d), only %d samples > 0.5 -> start-up transient from the device",
+                            inMax, inMaxMs, inMaxFrame, big));
+                else
+                    h.add(String.format(Locale.ROOT, "input peak %.3f at %.0f ms with %d samples > 0.5 -> sustained loud input (signal, hum or a format bug)",
+                            inMax, inMaxMs, big));
+            }
+            return String.join("; ", h);
+        }
+    }
     int ringMargin() { return ringMargin; }
 
     /** 读并清零输出峰值（监视线程用；竞争最多丢一个峰值，无所谓）。 */

@@ -139,6 +139,41 @@ class WasapiProbeTest {
     }
 
     @Test
+    void listOnlyPrintsIndices() {
+        Run r = run("--list-only");
+        assertTrue(r.out().contains("[devices] capture #1 'Microphone (JAM BUDDY II)'  (--in-index 1)"), r.out());
+        assertTrue(r.out().contains("[devices] render #0 'Speakers (Realtek)'"), r.out());
+    }
+
+    @Test
+    void devicesCanBePickedByIndexAndDiagnosticsArePrinted() {
+        Run r = run("--seconds", "0.3", "--mode", "SHARED", "--in-index", "1", "--out-index", "1", "--mc-device-index", "0");
+        assertEquals(0, r.code(), r.out());
+        assertTrue(r.out().contains("[select] --in-index 1 -> 'Microphone (JAM BUDDY II)'"), r.out());
+        assertTrue(r.out().contains("[select] --out-index 1 -> 'Speakers (JAM BUDDY II)'"), r.out());
+        assertTrue(r.out().contains("mcDevice='Speakers (Realtek)'"), r.out());
+        assertTrue(r.out().contains("DIAG mode=SHARED capture: packets="), r.out());
+        assertTrue(r.out().contains("underruns="), r.out());
+        assertTrue(r.out().contains("DIAG mode=SHARED wakeMs capture min/avg/max="), r.out());
+        assertTrue(r.out().contains("DIAG mode=SHARED input("), r.out());
+        assertTrue(r.out().contains("HINT mode=SHARED capture delivered"), r.out());
+        assertTrue(r.out().contains("\"diag\": {"), r.out());
+    }
+
+    @Test
+    void indexOutOfRangeFails() {
+        Run r = run("--seconds", "0.2", "--in-index", "9");
+        assertEquals(1, r.code());
+        assertTrue(r.out().contains("--in-index 9 is out of range (2 devices"), r.out());
+    }
+
+    @Test
+    void flagNamesAreReadable() {
+        assertEquals("DISCONTINUITY|SILENT|TIMESTAMP_ERROR", WasapiProbe.flagNames(7));
+        assertEquals("0", WasapiProbe.flagNames(0));
+    }
+
+    @Test
     void badArgumentsExitOne() {
         Run r = run("--bogus");
         assertEquals(1, r.code());

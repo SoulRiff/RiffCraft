@@ -42,6 +42,8 @@ public final class FakeWasapi implements WasapiApi {
     /** 独占模式支持的格式种类与采样率（空 = 全不支持）。 */
     public volatile java.util.Set<WasapiFormat.Kind> exclusiveKinds = java.util.EnumSet.of(WasapiFormat.Kind.INT24_IN_32, WasapiFormat.Kind.INT16);
     volatile java.util.Set<Integer> exclusiveRates = java.util.Set.of(48000);
+    /** 采集独占支持的采样率（null = 同 exclusiveRates）。 */
+    volatile java.util.Set<Integer> captureExclusiveRates;
     public final List<MMDeviceEnumerator.DeviceInfo> captureDevices = Collections.synchronizedList(new ArrayList<>(List.of(
             new MMDeviceEnumerator.DeviceInfo("cap-0", "Microphone (Realtek)"),
             new MMDeviceEnumerator.DeviceInfo("cap-1", "Microphone (JAM BUDDY II)"))));
@@ -252,7 +254,8 @@ public final class FakeWasapi implements WasapiApi {
             if (hr < 0) return hr;
             MixFormat m = MixFormat.parse(f);
             WasapiFormat.Format ff = m.toFormat().orElse(null);
-            return ff != null && exclusiveKinds.contains(ff.kind()) && exclusiveRates.contains(ff.rate()) ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+            java.util.Set<Integer> rates = flow == E_CAPTURE && captureExclusiveRates != null ? captureExclusiveRates : exclusiveRates;
+            return ff != null && exclusiveKinds.contains(ff.kind()) && rates.contains(ff.rate()) ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
         }
         @Override public ComResult<MixFormat> mixFormat() {
             int hr = check("mixFormat:" + side());

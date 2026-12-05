@@ -264,6 +264,56 @@ class WasapiLifecycleTest {
         assertBalanced(f);
     }
 
+    /** M3：两侧都能独占时联合协商采样率：渲染 48k/44.1k 都行、采集只能 44.1k → 两侧独占 44.1k。 */
+    @Test
+    void bothExclusiveNegotiateACommonRate() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.captureMix = FakeWasapi.mix(44100, 2);
+        f.exclusiveRates = java.util.Set.of(44100, 48000);
+        f.captureExclusiveRates = java.util.Set.of(44100);
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, true, "OpenAL Soft on Speakers (Realtek)"));
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode(), b.modeSummary());
+        assertEquals(WasapiMode.EXCLUSIVE, b.captureMode(), b.modeSummary());
+        assertEquals(44100, b.renderFormat().rate());
+        assertEquals(44100, b.captureFormat().rate());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** 没有共同采样率：渲染照样独占（自己的首选），采集的原因写明渲染跑在多少 Hz。 */
+    @Test
+    void noCommonExclusiveRateKeepsRenderExclusiveAndExplains() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.captureMix = FakeWasapi.mix(44100, 2);
+        f.exclusiveRates = java.util.Set.of(48000);
+        f.captureExclusiveRates = java.util.Set.of(44100);
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, true, "OpenAL Soft on Speakers (Realtek)"));
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
+        assertEquals(48000, b.renderFormat().rate());
+        assertNotEquals(WasapiMode.EXCLUSIVE, b.captureMode());
+        String why = b.captureChain().reason(WasapiMode.EXCLUSIVE);
+        assertTrue(why.contains("render runs exclusive at 48000 Hz"), why);
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** 渲染共享时采集独占仍然只能跟渲染采样率；原因里写明渲染的模式和采样率。 */
+    @Test
+    void sharedRenderCaptureExclusiveReasonNamesTheRenderRate() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.captureMix = FakeWasapi.mix(44100, 2);
+        f.exclusiveRates = java.util.Set.of(44100);
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, "", true, ""));
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        String why = b.captureChain().reason(WasapiMode.EXCLUSIVE);
+        assertTrue(why.contains("render runs shared-low at 48000 Hz") && why.contains("capture mix is 44100 Hz"), why);
+        b.close();
+        assertBalanced(f);
+    }
+
     @Test
     void captureMixRateDiffersFromRenderUsesSharedCaptureWithAutoConvert() throws Exception {
         FakeWasapi f = new FakeWasapi();

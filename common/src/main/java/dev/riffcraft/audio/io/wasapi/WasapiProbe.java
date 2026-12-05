@@ -4,6 +4,8 @@ import dev.riffcraft.audio.io.DeviceNames;
 import dev.riffcraft.audio.io.LatencyEstimate;
 import dev.riffcraft.audio.io.RealtimeProcessor;
 
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,6 +31,7 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  * </pre>
  *
  * 选项：{@code --list-only}、{@code --in "<名字>"}、{@code --out "<名字>"}、{@code --mc-device "<名字>"}（"" = 系统默认）、
+ * {@code --in-index N}、{@code --out-index N}、{@code --mc-device-index N}（--list-only 打印的 #N；PowerShell 5.1 会弄坏非 ASCII 参数）、
  * {@code --mode EXCLUSIVE|SHARED_LOW|SHARED}、{@code --seconds N}（默认 10）、{@code --block N}（默认 128）、
  * {@code --sentinel-dir <目录>}（默认 %TEMP%\riffcraft-probe）。
  *
@@ -42,24 +45,27 @@ public final class WasapiProbe {
     private WasapiProbe() {}
 
     public static void main(String[] args) {
+        // 不管控制台代码页 / stdout.encoding 是什么都按 UTF-8 输出（PowerShell 5.1 默认会把中文设备名弄成乱码）
+        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         int code;
         try {
-            code = run(args, System.out, null);
+            code = run(args, out, null);
         } catch (Throwable t) {
-            System.out.println("PROBE FATAL: " + t);
-            t.printStackTrace(System.out);
+            out.println("PROBE FATAL: " + t);
+            t.printStackTrace(out);
             code = 1;
         }
-        System.out.flush();
+        out.flush();
         System.exit(code);
     }
 
     /** 参数。 */
     record Args(boolean listOnly, String in, String out, String mcDevice, WasapiMode mode, double seconds, int block,
-                Path sentinelDir) {
+                Path sentinelDir, int inIndex, int outIndex, int mcIndex) {
         static Args parse(String[] a) {
             boolean list = false;
             String in = null, out = null, mc = "";
+            int inIx = -1, outIx = -1, mcIx = -1;
             WasapiMode mode = null;
             double sec = 10;
             int block = 128;
@@ -71,6 +77,9 @@ public final class WasapiProbe {
                     case "--in" -> in = val(a, ++i, k);
                     case "--out" -> out = val(a, ++i, k);
                     case "--mc-device" -> mc = val(a, ++i, k);
+                    case "--in-index" -> inIx = index(a, ++i, k);
+                    case "--out-index" -> outIx = index(a, ++i, k);
+                    case "--mc-device-index" -> mcIx = index(a, ++i, k);
                     case "--mode" -> {
                         String v = val(a, ++i, k).toUpperCase(Locale.ROOT).replace('-', '_');
                         mode = WasapiMode.valueOf(v);
@@ -83,7 +92,16 @@ public final class WasapiProbe {
                 }
             }
             if (!(sec > 0)) throw new IllegalArgumentException("--seconds must be > 0");
-            return new Args(list, in, out, mc, mode, sec, Math.max(16, block), dir);
+            if (in != null && inIx >= 0) throw new IllegalArgumentException("use --in or --in-index, not both");
+            if (out != null && outIx >= 0) throw new IllegalArgumentException("use --out or --out-index, not both");
+            if (!mc.isEmpty() && mcIx >= 0) throw new IllegalArgumentException("use --mc-device or --mc-device-index, not both");
+            return new Args(list, in, out, mc, mode, sec, Math.max(16, block), dir, inIx, outIx, mcIx);
+        }
+
+        private static int index(String[] a, int i, String k) {
+            int v = Integer.parseInt(val(a, i, k).trim());
+            if (v < 0) throw new IllegalArgumentException(k + " must be >= 0");
+            return v;
         }
 
         private static String val(String[] a, int i, String k) {
@@ -104,8 +122,9 @@ public final class WasapiProbe {
             args = Args.parse(argv);
         } catch (RuntimeException e) {
             o.println("ERROR bad arguments: " + e.getMessage());
-            o.println("usage: WasapiProbe [--list-only] [--in NAME] [--out NAME] [--mc-device NAME] "
-                    + "[--mode EXCLUSIVE|SHARED_LOW|SHARED] [--seconds N] [--block N] [--sentinel-dir DIR]");
+            o.println("usage: WasapiProbe [--list-only] [--in NAME | --in-index N] [--out NAME | --out-index N] "
+                    + "[--mc-device NAME | --mc-device-index N] [--mode EXCLUSIVE|SHARED_LOW|SHARED] [--seconds N] [--block N] "
+                    + "[--sentinel-dir DIR]   (indices are the #N shown by --list-only)");
             return 1;
         }
 
@@ -169,10 +188,19 @@ public final class WasapiProbe {
             return ok ? 0 : 1;
         }
 
-        // ---- 3. 每侧设备
-        String in = pick(o, "in", args.in(), capNames);
-        String out = pick(o, "out", args.out(), renNames);
-        o.println("[select] in='" + in + "' out='" + out + "' mcDevice='" + args.mcDevice() + "'"
+        // ---- 3. 每侧设备（序号 = --list-only 里的 #N；PowerShell 5.1 会弄坏非 ASCII 参数）
+        String inWant = args.in(), outWant = args.out(), mcDevice = args.mcDevice();
+        try {
+            if (args.inIndex() >= 0) inWant = byIndex(o, "in-index", args.inIndex(), capNames);
+            if (args.outIndex() >= 0) outWant = byIndex(o, "out-index", args.outIndex(), renNames);
+            if (args.mcIndex() >= 0) mcDevice = byIndex(o, "mc-device-index", args.mcIndex(), renNames);
+        } catch (IllegalArgumentException e) {
+            o.println("ERROR " + e.getMessage());
+            return 1;
+        }
+        String in = pick(o, "in", inWant, capNames);
+        String out = pick(o, "out", outWant, renNames);
+        o.println("[select] in='" + in + "' out='" + out + "' mcDevice='" + mcDevice + "'"
                 + " (\"\" = system default)");
 
         // ---- 4/5. 每个模式
@@ -181,7 +209,7 @@ public final class WasapiProbe {
         for (WasapiMode m : modes) {
             boolean r;
             try {
-                r = runMode(o, args, apiFactory, sentinel, marker, m, in, out);
+                r = runMode(o, args, apiFactory, sentinel, marker, m, in, out, mcDevice);
             } catch (Throwable t) {
                 r = false;
                 o.println("ERROR mode " + m + " threw: " + t);
@@ -203,6 +231,8 @@ public final class WasapiProbe {
         String side = input ? "capture" : "render";
         List<String> kmenu = WasapiBackend.listDevices(api, input);
         o.println("[devices] " + side + " K-menu list (" + kmenu.size() + "): " + kmenu);
+        String flag = input ? "--in-index" : "--out-index / --mc-device-index";
+        for (int i = 0; i < kmenu.size(); i++) o.println("[devices] " + side + " #" + i + " '" + kmenu.get(i) + "'  (" + flag + " " + i + ")");
         AtomicReference<List<String>> lines = new AtomicReference<>(new ArrayList<>());
         AtomicReference<Throwable> err = new AtomicReference<>();
         Thread t = new Thread(() -> {
@@ -271,6 +301,13 @@ public final class WasapiProbe {
         };
     }
 
+    private static String byIndex(PrintStream o, String what, int ix, List<String> names) {
+        if (ix >= names.size())
+            throw new IllegalArgumentException("--" + what + " " + ix + " is out of range (" + names.size() + " devices; see --list-only)");
+        o.println("[select] --" + what + " " + ix + " -> '" + names.get(ix) + "'");
+        return names.get(ix);
+    }
+
     private static String pick(PrintStream o, String what, String want, List<String> names) {
         if (want == null || want.isEmpty()) return "";
         String hit = DeviceNames.resolve(want, names);
@@ -285,7 +322,7 @@ public final class WasapiProbe {
     // ================================================================ 一个模式
 
     private static boolean runMode(PrintStream o, Args args, Supplier<WasapiApi> factory, CrashSentinel sentinel, Path marker,
-                                   WasapiMode mode, String in, String out) throws Exception {
+                                   WasapiMode mode, String in, String out, String mcDevice) throws Exception {
         o.println();
         o.println("--- mode " + mode + " (" + args.seconds() + " s, silent output) ---");
         CountingApi api = new CountingApi(factory.get());
@@ -298,10 +335,12 @@ public final class WasapiProbe {
         boolean armed = sentinel.beforeInit();
         long t0 = System.nanoTime();
         Snapshot snap = null;
+        WasapiDuplex dx = null;
         WasapiBackend.Health endHealth = null;
         try {
-            b.open(new WasapiBackend.Options(in, out, args.block(), 0, true, args.mcDevice(), false));
+            b.open(new WasapiBackend.Options(in, out, args.block(), 0, true, mcDevice, false));
             opened = true;
+            dx = b.probeDuplex();
             b.start(proc);
             long end = t0 + (long) (args.seconds() * 1e9);
             while (System.nanoTime() < end) {
@@ -344,6 +383,9 @@ public final class WasapiProbe {
                 endHealth == WasapiBackend.Health.STALLED ? 1 : 0,
                 api.nonSilentWrites.get(), proc.calls, proc.maxAbsIn, b.lastError());
         o.println(line);
+        // 诊断计数器：音频线程已经 join，读到的是最终值
+        WasapiDuplex.Stats st = dx == null ? null : dx.stats();
+        if (st != null) for (String l : statsLines(mode, st)) o.println(l);
         o.println("{");
         o.println("  \"mode\": \"" + mode + "\", \"result\": \"" + result + "\", \"pass\": " + pass + ",");
         if (!error.isEmpty()) o.println("  \"error\": \"" + esc(error) + "\",");
@@ -358,12 +400,76 @@ public final class WasapiProbe {
                 + ", \"silentPackets\": " + api.silentPackets + ", \"capturePackets\": " + api.capPackets
                 + ", \"renderWakesWithoutCapture\": " + (snap == null ? -1 : snap.maxNoCap)
                 + ", \"stalled\": " + (endHealth == WasapiBackend.Health.STALLED) + " },");
+        if (st != null) o.println("  \"diag\": " + statsJson(st) + ",");
         o.println("  \"output\": { \"silent\": " + silent + ", \"nonSilentWrites\": " + api.nonSilentWrites.get()
                 + ", \"renderWrites\": " + api.renderWrites + ", \"prefillSilent\": " + api.prefills + " },");
         o.println("  \"release\": { \"balanced\": " + released + ", \"acquired\": \"" + api.totals(true)
                 + "\", \"released\": \"" + api.totals(false) + "\", \"joinTimedOut\": " + b.joinTimedOut() + " }");
         o.println("}");
         return pass;
+    }
+
+    static List<String> statsLines(WasapiMode mode, WasapiDuplex.Stats s) {
+        List<String> l = new ArrayList<>();
+        l.add(String.format(Locale.ROOT,
+                "DIAG mode=%s capture: packets=%d silent=%d dataDiscontinuity=%d (idle=%d resume=%d streaming=%d) timestampError=%d "
+                        + "frames=%d expected=%.0f delivered=%.1f%% packetFrames min/avg/max=%d/%.1f/%d",
+                mode, s.capPackets, s.silentPackets, s.discPackets, s.idleDiscPackets, s.resumeDiscPackets, s.discGlitches,
+                s.tsErrPackets, s.capFrames, s.expectedFrames(), s.deliveredRatio() * 100, s.pktMin, s.avgPacket(), s.pktMax));
+        l.add(String.format(Locale.ROOT,
+                "DIAG mode=%s glitches(real)=%d [streamingDiscontinuity=%d oversizePacket=%d bufferTooLarge=%d ringOverflow=%d] "
+                        + "underruns=%d [ringEmpty=%d renderWantsMore=%d gatePriming=%d; afterLateWake=%d] lateRenderWakes=%d (> %.2f ms) "
+                        + "renderPadding min/max=%s",
+                mode, s.realGlitches(), s.discGlitches, s.oversizeGlitches, s.tooLargeGlitches, s.overflows,
+                s.underruns(), s.urEmpty, s.urShort, s.urPriming, s.urAfterLate, s.lateRenWakes, s.lateRenMs,
+                s.exclusiveRender ? "n/a (exclusive)" : s.padMin + "/" + s.padMax + " of " + s.renBufferFrames));
+        l.add(String.format(Locale.ROOT,
+                "DIAG mode=%s wakeMs capture min/avg/max=%.2f/%.2f/%.2f (n=%.0f) render min/avg/max=%.2f/%.2f/%.2f (n=%.0f)",
+                mode, s.cap[0], s.cap[1], s.cap[2], s.cap[3], s.ren[0], s.ren[1], s.ren[2], s.ren[3]));
+        l.add(String.format(Locale.ROOT,
+                "DIAG mode=%s input(%s): max=%.4f at %.1f ms frame=%d packet#%d flags=%s nonZero=%.2f%% samples=%d "
+                        + "hist|x| [0]=%d (0,1e-4]=%d (1e-4,1e-2]=%d (1e-2,0.5]=%d >0.5=%d firstNonSilent packet#%d flags=%s bytes=%s",
+                mode, s.capFormat, s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxPkt, flagNames(s.inMaxFlags), s.nonZeroFraction() * 100,
+                s.inSamples, s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3], s.inHist[4],
+                s.firstNonSilentPkt, s.firstNonSilentPkt < 0 ? "-" : flagNames(s.firstNonSilentFlags), hex(s.firstBytes)));
+        l.add("HINT mode=" + mode + " " + s.hint());
+        return l;
+    }
+
+    static String statsJson(WasapiDuplex.Stats s) {
+        return String.format(Locale.ROOT,
+                "{ \"capturePackets\": %d, \"silentPackets\": %d, \"discontinuityPackets\": %d, \"idleDiscontinuities\": %d, "
+                        + "\"resumeDiscontinuities\": %d, \"streamingDiscontinuities\": %d, \"timestampErrors\": %d, "
+                        + "\"capturedFrames\": %d, \"expectedFrames\": %.0f, \"packetMin\": %d, \"packetAvg\": %.1f, \"packetMax\": %d, "
+                        + "\"realGlitches\": %d, \"underrunRingEmpty\": %d, \"underrunRenderWantsMore\": %d, \"underrunGatePriming\": %d, "
+                        + "\"underrunAfterLateWake\": %d, \"lateRenderWakes\": %d, \"paddingMin\": %d, \"paddingMax\": %d, "
+                        + "\"captureWakeMs\": [%.3f, %.3f, %.3f], \"renderWakeMs\": [%.3f, %.3f, %.3f], "
+                        + "\"inputMax\": %.4f, \"inputMaxMs\": %.1f, \"inputMaxFrame\": %d, \"inputMaxFlags\": %d, \"inputNonZero\": %.4f, "
+                        + "\"inputHist\": [%d, %d, %d, %d, %d], \"firstNonSilentBytes\": \"%s\", \"firstNonSilentFlags\": %d, "
+                        + "\"hint\": \"%s\" }",
+                s.capPackets, s.silentPackets, s.discPackets, s.idleDiscPackets, s.resumeDiscPackets, s.discGlitches, s.tsErrPackets,
+                s.capFrames, s.expectedFrames(), s.pktMin, s.avgPacket(), s.pktMax, s.realGlitches(), s.urEmpty, s.urShort, s.urPriming,
+                s.urAfterLate, s.lateRenWakes, s.padMin, s.padMax, s.cap[0], s.cap[1], s.cap[2], s.ren[0], s.ren[1], s.ren[2],
+                s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxFlags, s.nonZeroFraction(), s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3],
+                s.inHist[4], hex(s.firstBytes), s.firstNonSilentFlags, esc(s.hint()));
+    }
+
+    static String flagNames(int f) {
+        if (f == 0) return "0";
+        StringBuilder sb = new StringBuilder();
+        if ((f & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0) sb.append("DISCONTINUITY|");
+        if ((f & AUDCLNT_BUFFERFLAGS_SILENT) != 0) sb.append("SILENT|");
+        if ((f & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0) sb.append("TIMESTAMP_ERROR|");
+        int rest = f & ~0x7;
+        if (rest != 0) sb.append(String.format("0x%X|", rest));
+        return sb.substring(0, sb.length() - 1);
+    }
+
+    private static String hex(byte[] b) {
+        if (b == null || b.length == 0) return "-";
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02X", x & 0xff));
+        return sb.toString();
     }
 
     /** 打开后、关闭前的一次快照（关闭后循环体就没了）。 */

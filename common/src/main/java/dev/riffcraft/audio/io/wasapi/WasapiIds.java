@@ -43,6 +43,7 @@ public final class WasapiIds {
     public static final int AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
     public static final int AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY = 0x1;
     public static final int AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
+    public static final int AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR = 0x4;
     public static final int E_RENDER = 0, E_CAPTURE = 1;           // EDataFlow
     public static final int E_CONSOLE = 0, E_MULTIMEDIA = 1;       // ERole
     public static final int DEVICE_STATE_ACTIVE = 0x1;
