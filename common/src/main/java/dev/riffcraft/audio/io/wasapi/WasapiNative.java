@@ -92,6 +92,7 @@ public final class WasapiNative {
         static { Native.register(Kernel32.class, NativeLibrary.getInstance("kernel32")); }
         static native long CreateEventW(long lpEventAttributes, int bManualReset, int bInitialState, long lpName);
         static native int WaitForSingleObject(long hHandle, int dwMilliseconds);
+        static native int WaitForMultipleObjects(int nCount, long lpHandles, int bWaitAll, int dwMilliseconds);
         static native int CloseHandle(long hObject);
     }
 
@@ -104,6 +105,14 @@ public final class WasapiNative {
     /** 音频线程可调：直接映射 + 原始类型参数，不分配。返回 WAIT_OBJECT_0 / WAIT_TIMEOUT / WAIT_FAILED。 */
     public static int waitForSingleObject(long handle, int timeoutMs) {
         return Kernel32.WaitForSingleObject(handle, timeoutMs);
+    }
+
+    /**
+     * 音频线程可调：WaitForMultipleObjects(count, handles, FALSE, timeout)。handlesAddress 指向调用者预分配的
+     * HANDLE 数组（原生内存），直接映射 + 原始类型参数，不分配。返回 WAIT_OBJECT_0 + 下标 / WAIT_TIMEOUT / WAIT_FAILED。
+     */
+    public static int waitForAny(int count, long handlesAddress, int timeoutMs) {
+        return Kernel32.WaitForMultipleObjects(count, handlesAddress, 0, timeoutMs);
     }
 
     public static boolean closeHandle(long handle) {

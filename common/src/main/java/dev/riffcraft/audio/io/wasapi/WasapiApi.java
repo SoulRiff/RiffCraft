@@ -24,6 +24,9 @@ public interface WasapiApi {
     /** 热路径。WAIT_OBJECT_0 / WAIT_TIMEOUT / WAIT_FAILED。 */
     int waitForSingleObject(long handle, int timeoutMs);
 
+    /** 热路径：WaitForMultipleObjects({h0, h1}, FALSE, timeout)。WAIT_OBJECT_0 + 下标 / WAIT_TIMEOUT / WAIT_FAILED。 */
+    int waitForTwo(long h0, long h1, int timeoutMs);
+
     /** MMCSS 任务；失败返回 0。 */
     long mmcssEnter(String task);
 
@@ -65,6 +68,9 @@ public interface WasapiApi {
         ComResult<AudioClient.DevicePeriod> devicePeriod();
 
         ComResult<AudioClient.EnginePeriod> sharedModeEnginePeriod(byte[] format);
+
+        /** IAudioClient3::GetCurrentSharedModeEnginePeriod 的周期帧数（初始化之后的实际值）。 */
+        ComResult<Integer> currentSharedModeEnginePeriod();
 
         int initialize(int shareMode, int streamFlags, long bufferHns, long periodHns, byte[] format);
 

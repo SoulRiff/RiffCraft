@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 
 /**
- * WASAPI 音频循环体：每次渲染事件调用一次 {@link #pump()}。只在音频线程上用；零分配、不加锁、不打日志
+ * WASAPI 音频循环体：采集事件调用 {@link #captureWake()}，渲染事件调用 {@link #renderWake()}。只在音频线程上用；零分配、不加锁、不打日志
  * （计数器是 volatile int，别的线程读）。
  *
  * <ol>
@@ -34,6 +34,12 @@ final class WasapiDuplex {
     private final int capBufferFrames, renBufferFrames;
     private final int renPeriodFrames;
     private int inIo;
+    /**
+     * 给 RingRender 的额外余量（帧）：采集、渲染周期相同但时钟不同时，渲染时看到的积压每隔一段时间（相位滑过一个周期）
+     * 整包地跳一次；RingRender 的漂移纠正有死区 max(32, frames/4)，只纠到死区边上。没有这点余量，下一次跳变就会欠载。
+     * 只加在 WASAPI 这里（CoreAudio 不变）。约 1 ms。
+     */
+    private final int ringMargin;
 
     private final FloatRing ring;
     private final RingRender render;
@@ -43,8 +49,8 @@ final class WasapiDuplex {
     private final float[] gains = new float[2];
     private volatile RealtimeProcessor processor;
 
-    private boolean seenPacket;
-    private volatile int glitches, underruns, drops, emptyWakes, overflows;
+    private boolean seenPacket, gotSinceRender;
+    private volatile int glitches, underruns, drops, renderWakesWithoutCapture, overflows;
     private volatile float outPeak;
 
     WasapiDuplex(WasapiApi.Capture cap, WasapiApi.Render ren, WasapiApi.Client renClient,
@@ -61,6 +67,7 @@ final class WasapiDuplex {
         this.renBufferFrames = Math.max(1, renBufferFrames);
         this.renPeriodFrames = Math.max(1, renPeriodFrames);
         this.inIo = Math.max(1, capPeriodFrames);
+        this.ringMargin = Math.max(32, this.renPeriodFrames / 4) + 16;
         int maxIo = Math.max(this.capBufferFrames, this.renBufferFrames);
         ring = new FloatRing(Math.max(8192, 8 * maxIo));
         render = new RingRender(capFmt.rate(), this.renBufferFrames);
@@ -74,10 +81,18 @@ final class WasapiDuplex {
 
     void processor(RealtimeProcessor p) { processor = p; }
 
-    /** 一次唤醒的全部工作。 */
-    int pump() {
+    /** 采集事件：把设备缓冲里的包全部读走（独占采集缓冲只有一个周期，必须在自己的事件上读，不能等渲染）。 */
+    int captureWake() {
+        return drainCapture();
+    }
+
+    /** 渲染事件：先顺手读一次采集（可能刚好有新包），再写一块输出。 */
+    int renderWake() {
         int hr = drainCapture();
         if (hr < 0) return hr;
+        if (!gotSinceRender) renderWakesWithoutCapture++;
+        else renderWakesWithoutCapture = 0;
+        gotSinceRender = false;
         int n;
         if (exclusive) n = renBufferFrames;
         else {
@@ -87,7 +102,7 @@ final class WasapiDuplex {
         }
         if (n <= 0) return S_OK;
         if (n > renBufferFrames) n = renBufferFrames;
-        render.render(ring, mono, n, inIo, renPeriodFrames);
+        render.render(ring, mono, n, inIo + ringMargin, renPeriodFrames);
         underruns = render.underruns();
         drops = render.drops();
         RealtimeProcessor p = processor;
@@ -113,6 +128,10 @@ final class WasapiDuplex {
         }
         outPeak = pk;
         hr = ren.getBuffer(n);
+        if (hr == AUDCLNT_E_BUFFER_TOO_LARGE) {   // 唤醒和设备差了一点：这次不写，下次补上（计一次 glitch，不当错误）
+            glitches++;
+            return S_OK;
+        }
         if (hr < 0) return hr;
         WasapiFormat.fromFloat(mono, gl, gr, renBB, 0, renFmt, n);
         ren.write(renBytes, n * renFmt.frameBytes());
@@ -148,7 +167,7 @@ final class WasapiDuplex {
             if (hr < 0) return hr;
             got = true;
         }
-        emptyWakes = got ? 0 : emptyWakes + 1;
+        if (got) gotSinceRender = true;
         return S_OK;
     }
 
@@ -156,7 +175,8 @@ final class WasapiDuplex {
     void clearBacklog() {
         ring.clear();
         seenPacket = false;
-        emptyWakes = 0;
+        gotSinceRender = false;
+        renderWakesWithoutCapture = 0;
     }
 
     int backlog() { return ring.available(); }
@@ -165,8 +185,22 @@ final class WasapiDuplex {
     int drops() { return drops; }
     int driftDrops() { return render.driftDrops(); }
     int driftDups() { return render.driftDups(); }
-    int emptyWakes() { return emptyWakes; }
+    /** 连续多少次渲染唤醒之间没有任何采集数据（采集卡住的判据）。 */
+    int renderWakesWithoutCapture() { return renderWakesWithoutCapture; }
+
+    /**
+     * 等事件超时后探测一次（拔掉设备时事件往往直接不来了）：渲染 GetCurrentPadding、采集 GetNextPacketSize，
+     * 任何一个返回 AUDCLNT_E_DEVICE_INVALIDATED 就返回它，否则 S_OK。
+     */
+    int probe() {
+        int hr = renClient.currentPadding();
+        if (hr == AUDCLNT_E_DEVICE_INVALIDATED) return hr;
+        hr = cap.getNextPacketSize();
+        if (hr == AUDCLNT_E_DEVICE_INVALIDATED) return hr;
+        return S_OK;
+    }
     int inIo() { return inIo; }
+    int ringMargin() { return ringMargin; }
 
     /** 读并清零输出峰值（监视线程用；竞争最多丢一个峰值，无所谓）。 */
     float takeOutPeak() {

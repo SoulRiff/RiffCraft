@@ -7,16 +7,23 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** WasapiBackend 的控制逻辑（假绑定层）：获取/释放成对、模式回退与原因、独占重试、暂停/恢复、join 超时、故障语义。 */
+/** WasapiBackend 的控制逻辑（假绑定层）：获取/释放成对、每侧模式回退与原因、独占重试、暂停/恢复、join 超时、故障语义。 */
 class WasapiLifecycleTest {
     private static final String AUDIO_THREAD = WasapiBackend.THREAD_NAME;
+    /** 明确选了 JAM BUDDY（不是系统默认、不是 Minecraft 用的那个）：两侧都允许独占。 */
+    private static final String IN = "Microphone (JAM BUDDY II)", OUT = "Speakers (JAM BUDDY II)";
 
     private static WasapiBackend backend(FakeWasapi f) {
         return new WasapiBackend(f, 2000, 500);
+    }
+
+    private static WasapiBackend.Options opts(String in, String out, boolean exclusive, String mc) {
+        return new WasapiBackend.Options(in, out, 128, 0, exclusive, mc, false);
     }
 
     private static void assertBalanced(FakeWasapi f) {
@@ -35,15 +42,15 @@ class WasapiLifecycleTest {
     void exclusiveOpenRunCloseIsBalancedAndReleasedOnTheAudioThread() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("JAM BUDDY II", "JAM BUDDY II", 128, 0, true);
-        assertEquals(WasapiMode.EXCLUSIVE, b.mode());
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.EXCLUSIVE, b.captureMode());
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
         assertEquals("Microphone (JAM BUDDY II)", b.inputName());
         assertEquals("Speakers (JAM BUDDY II)", b.outputName());
         assertEquals(48000, (int) b.sampleRate());
         assertEquals(WasapiFormat.Kind.INT24_IN_32, b.captureFormat().kind());
-        assertTrue(b.describe().contains("mode=exclusive"), b.describe());
-        // 独占：周期 = max(最小周期 3 ms = 144 帧, 128) = 144
-        assertEquals(144, b.periodFrames());
+        assertTrue(b.describe().contains("capture=exclusive") && b.describe().contains("render=exclusive"), b.describe());
+        assertEquals(144, b.periodFrames());   // max(最小周期 3 ms = 144 帧, 128)
         b.start((buf, n, g) -> { g[0] = g[1] = 1f; });
         int w0 = f.waits.get();
         waitFor(() -> f.waits.get() > w0 + 5);
@@ -53,17 +60,14 @@ class WasapiLifecycleTest {
         b.close();
         assertFalse(b.joinTimedOut());
         assertBalanced(f);
-        for (Kind k : Kind.values()) {
-            if (k == Kind.ENUMERATOR) continue; // 枚举器同样在音频线程上
+        for (Kind k : Kind.values())
             for (String t : f.releaseThreads.get(k)) assertEquals(AUDIO_THREAD, t, k + " released on " + t);
-        }
         assertEquals(f.coInitThread, f.coUninitThread);
-        // 顺序：Stop（两侧）在任何 Release 之前；CloseHandle 在 Release 之后；MMCSS 最后（同一线程）
         List<String> c = new ArrayList<>(f.calls);
         int lastStop = Math.max(c.lastIndexOf("Stop:capture"), c.lastIndexOf("Stop:render"));
-        int firstRel = indexOfPrefix(c, "Release:");
+        int firstRel = indexOfPrefix(c, "Release:capture");
         assertTrue(lastStop >= 0 && lastStop < firstRel, c.toString());
-        assertTrue(c.lastIndexOf("Release:client:render") < c.indexOf("CloseHandle"), c.toString());
+        assertTrue(c.lastIndexOf("Release:client:render") < c.lastIndexOf("CloseHandle"), c.toString());
         assertEquals("mmcssLeave", c.get(c.size() - 1));
     }
 
@@ -72,22 +76,52 @@ class WasapiLifecycleTest {
         return -1;
     }
 
-    /** 每个故障点：独占失败后要么回退成功、要么整体失败——无论哪种，关闭后都成对释放。 */
+    /** C1：循环同时等采集、渲染两个事件，采集事件来了就读。 */
+    @Test
+    void loopWaitsOnBothEventsAndDrainsCaptureOnItsOwnEvent() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, true);
+        b.start((buf, n, g) -> {});
+        waitFor(() -> f.captureEventWakes.get() > 5);
+        assertEquals(f.lastClient("capture").event, f.waitedH0);
+        assertEquals(f.lastClient("render").event, f.waitedH1);
+        assertNotEquals(0L, f.waitedH0);
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** C1：两侧都独占时先试共同周期 max(采集最小, 渲染最小, 块)。 */
+    @Test
+    void bothExclusiveUseACommonPeriod() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.minPeriodHns = 30000;          // 采集 144 帧
+        f.renderMinPeriodHns = 20000;    // 渲染 96 帧
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(144, b.periodFrames());
+        assertEquals(144, b.capturePeriodFrames());
+        b.close();
+        assertBalanced(f);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"createEnumerator", "enumerate:capture", "enumerate:render", "device:capture", "device:render",
             "activate:capture", "activate:render", "mixFormat:capture", "mixFormat:render", "devicePeriod:capture",
-            "initialize:capture:exclusive", "initialize:render:exclusive", "bufferSize:capture", "bufferSize:render",
-            "getService:capture", "getService:render", "setEvent:capture", "setEvent:render", "start:capture", "start:render",
-            "createEvent", "enginePeriod:render", "initialize:render:shared-low", "initialize:capture:shared"})
+            "isFormatSupported:render", "initialize:capture:exclusive", "initialize:render:exclusive", "bufferSize:capture",
+            "bufferSize:render", "getService:capture", "getService:render", "setEvent:capture", "setEvent:render",
+            "start:capture", "start:render", "createEvent", "enginePeriod:render", "initialize:render:shared-low",
+            "initialize:capture:shared"})
     void everyFailurePointReleasesEverything(String point) throws Exception {
         FakeWasapi f = new FakeWasapi();
         f.fail(point, AUDCLNT_E_DEVICE_IN_USE);
         WasapiBackend b = backend(f);
         try {
-            b.open("", "", 128, 0, true);
+            b.open(IN, OUT, 128, 0, true);
             b.start((buf, n, g) -> {});
         } catch (WasapiBackend.WasapiException e) {
             assertNotNull(e.getMessage());
+            assertFalse(e.hang());
         } finally {
             b.close();
         }
@@ -95,30 +129,44 @@ class WasapiLifecycleTest {
     }
 
     @Test
-    void allModesFailingThrowsWithChainSummaryAndReleases() {
+    void allModesFailingThrowsWithReasonsAndReleases() {
         FakeWasapi f = new FakeWasapi();
-        f.fail("activate:capture", AUDCLNT_E_DEVICE_INVALIDATED);
+        f.fail("initialize:capture:exclusive", AUDCLNT_E_DEVICE_INVALIDATED);
+        f.fail("initialize:capture:shared-low", AUDCLNT_E_DEVICE_INVALIDATED);
+        f.fail("initialize:capture:shared", AUDCLNT_E_DEVICE_INVALIDATED);
         WasapiBackend b = backend(f);
-        WasapiBackend.WasapiException e = assertThrows(WasapiBackend.WasapiException.class, () -> b.open("", "", 128, 0, true));
+        WasapiBackend.WasapiException e = assertThrows(WasapiBackend.WasapiException.class, () -> b.open(IN, OUT, 128, 0, true));
         assertTrue(e.getMessage().contains("exclusive"), e.getMessage());
         assertTrue(e.getMessage().contains("AUDCLNT_E_DEVICE_INVALIDATED"), e.getMessage());
         b.close();
         assertBalanced(f);
     }
 
+    /** I1：每侧独立：采集不能独占只让采集降级，渲染照样独占。 */
     @Test
-    void captureCannotDoExclusiveDropsBothSidesToSharedLowWithReason() throws Exception {
+    void captureCannotDoExclusiveOnlyCaptureDrops() throws Exception {
         FakeWasapi f = new FakeWasapi();
         f.fail("initialize:capture:exclusive", AUDCLNT_E_DEVICE_IN_USE);
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
-        assertEquals(WasapiMode.SHARED_LOW, b.mode());
-        String r = b.chain().reason(WasapiMode.EXCLUSIVE);
-        assertTrue(r.contains("capture") && r.contains("AUDCLNT_E_DEVICE_IN_USE"), r);
-        // 两侧都用共享低延迟；周期 = 128（≥ min 128，按 fundamental 48 取整）
-        assertEquals("shared-low", f.lastClient("capture").initMode);
-        assertEquals("shared-low", f.lastClient("render").initMode);
-        assertEquals(128, f.lastClient("render").sharedLowFrames);
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.SHARED_LOW, b.captureMode());
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
+        String r = b.captureChain().reason(WasapiMode.EXCLUSIVE);
+        assertTrue(r.contains("AUDCLNT_E_DEVICE_IN_USE"), r);
+        assertEquals(b.captureFormat().rate(), b.renderFormat().rate());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** M4：IsFormatSupported 说设备被占用 / 不允许独占时，原因里保留真正的 HRESULT。 */
+    @Test
+    void exclusiveFormatProbeKeepsTheRealReason() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.fail("isFormatSupported:capture", AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED);
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, true);
+        String r = b.captureChain().reason(WasapiMode.EXCLUSIVE);
+        assertTrue(r.contains("AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED"), r);
         b.close();
         assertBalanced(f);
     }
@@ -129,10 +177,11 @@ class WasapiLifecycleTest {
         f.exclusiveKinds = java.util.EnumSet.noneOf(WasapiFormat.Kind.class);
         f.client3 = false;
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
-        assertEquals(WasapiMode.SHARED, b.mode());
-        assertTrue(b.chain().reason(WasapiMode.EXCLUSIVE).contains("format"), b.chain().summary());
-        assertTrue(b.chain().reason(WasapiMode.SHARED_LOW).contains("IAudioClient3"), b.chain().summary());
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.SHARED, b.renderMode());
+        assertEquals(WasapiMode.SHARED, b.captureMode());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("format"), b.modeSummary());
+        assertTrue(b.renderChain().reason(WasapiMode.SHARED_LOW).contains("IAudioClient3"), b.modeSummary());
         assertEquals("shared", f.lastClient("render").initMode);
         assertEquals(0L, f.lastClient("render").periodHns);
         b.close();
@@ -143,25 +192,102 @@ class WasapiLifecycleTest {
     void exclusiveDisabledByUserStartsAtSharedLow() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, false);
-        assertEquals(WasapiMode.SHARED_LOW, b.mode());
-        assertEquals("disabled by user setting", b.chain().reason(WasapiMode.EXCLUSIVE));
+        b.open(IN, OUT, 128, 0, false);
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertEquals(WasapiMode.SHARED_LOW, b.captureMode());
+        assertEquals("disabled by user setting", b.renderChain().reason(WasapiMode.EXCLUSIVE));
         assertTrue(f.calls.stream().noneMatch(s -> s.contains(":exclusive:")));
         b.close();
         assertBalanced(f);
     }
 
+    /** I1：默认输出（Minecraft 也可能在用）→ 渲染不独占。 */
     @Test
-    void sharedLowWithDifferentMixRatesFallsBackToSharedWithAutoConvert() throws Exception {
+    void defaultOutputIsNeverExclusive() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, "", true, ""));
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("default"), b.modeSummary());
+        assertEquals(WasapiMode.EXCLUSIVE, b.captureMode());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** I1：明确选的输出正好是 Minecraft 正在用的设备 → 不独占。 */
+    @Test
+    void outputSameAsMinecraftDeviceIsNotExclusive() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, true, "OpenAL Soft on Speakers (JAM BUDDY II)"));
+        assertNotEquals(WasapiMode.EXCLUSIVE, b.renderMode());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("Minecraft"), b.modeSummary());
+        b.close();
+        // Minecraft 用系统默认，而明确选的输出就是系统默认设备 → 同一个设备，也不独占
+        FakeWasapi g = new FakeWasapi();
+        WasapiBackend c = backend(g);
+        c.open(opts(IN, "Speakers (Realtek)", true, ""));
+        assertNotEquals(WasapiMode.EXCLUSIVE, c.renderMode());
+        c.close();
+        assertBalanced(f);
+        assertBalanced(g);
+    }
+
+    /** I1：明确选、且不是 Minecraft 用的那个 → 允许独占。 */
+    @Test
+    void distinctExplicitOutputMayBeExclusive() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, true, "OpenAL Soft on Speakers (Realtek)"));
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** I1：采集独占 + 渲染共享低延迟：采集按渲染的混音采样率协商，两侧采样率一致。 */
+    @Test
+    void captureExclusiveFollowsTheSharedRenderRate() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.renderMix = FakeWasapi.mix(44100, 2);
+        f.exclusiveRates = java.util.Set.of(44100, 48000);
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, "", true, ""));
+        assertEquals(WasapiMode.EXCLUSIVE, b.captureMode());
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertEquals(44100, b.captureFormat().rate());
+        assertEquals(44100, b.renderFormat().rate());
+        b.start((buf, n, g) -> {});
+        int w0 = f.waits.get();
+        waitFor(() -> f.waits.get() > w0 + 6);
+        assertEquals(WasapiBackend.Health.OK, b.health());
+        b.close();
+        assertBalanced(f);
+    }
+
+    @Test
+    void captureMixRateDiffersFromRenderUsesSharedCaptureWithAutoConvert() throws Exception {
         FakeWasapi f = new FakeWasapi();
         f.captureMix = FakeWasapi.mix(44100, 2);
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, false);
-        assertEquals(WasapiMode.SHARED, b.mode());
-        assertTrue(b.chain().reason(WasapiMode.SHARED_LOW).contains("rate"), b.chain().summary());
-        FakeWasapi.FakeClient r = f.lastClient("render");
-        assertEquals(44100, MixFormat.parse(r.format).rate());
-        assertNotEquals(0, r.flags & WasapiBackend.AUTOCONVERT_FLAGS);
+        b.open(IN, OUT, 128, 0, false);
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertEquals(WasapiMode.SHARED, b.captureMode());
+        assertTrue(b.captureChain().reason(WasapiMode.SHARED_LOW).contains("rate"), b.modeSummary());
+        FakeWasapi.FakeClient c = f.lastClient("capture");
+        assertEquals(48000, MixFormat.parse(c.format).rate());
+        assertNotEquals(0, c.flags & WasapiBackend.AUTOCONVERT_FLAGS);
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** M5：InitializeSharedAudioStream 之后按引擎实际周期算。 */
+    @Test
+    void sharedLowUsesTheActualEnginePeriod() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.actualSharedPeriod = 256;
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, false);
+        assertEquals(256, b.periodFrames());
         b.close();
         assertBalanced(f);
     }
@@ -171,14 +297,14 @@ class WasapiLifecycleTest {
         FakeWasapi f = new FakeWasapi();
         f.alignedFrames = 160;
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
-        assertEquals(WasapiMode.EXCLUSIVE, b.mode());
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
         assertEquals(160, b.periodFrames());
-        // 每侧：第一个客户端被释放，第二个用 hns = round(160 * 1e7 / 48000) = 33333 初始化
-        assertTrue(f.client("capture", 0).rel);
-        assertEquals(33333L, f.client("capture", 1).periodHns);
-        assertEquals(33333L, f.client("capture", 1).bufferHns);
-        assertEquals(33333L, f.client("render", 1).periodHns);
+        FakeWasapi.FakeClient c = f.lastClient("capture");
+        assertEquals(33333L, c.periodHns);   // round(160 * 1e7 / 48000)
+        assertEquals(33333L, c.bufferHns);
+        assertEquals(33333L, f.lastClient("render").periodHns);
+        assertTrue(f.clients.stream().filter(x -> x.side().equals("render")).count() >= 2, "re-activated");
         b.close();
         assertBalanced(f);
     }
@@ -187,16 +313,15 @@ class WasapiLifecycleTest {
     void parkingExclusiveReleasesTheDeviceAndResumeReopens() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         b.start((buf, n, g) -> {});
         assertTrue(b.pause());
-        // 独占暂停：设备、客户端全部释放（其他程序能用这块声卡），只剩 COM / MMCSS 和线程
         assertEquals(0, f.live(Kind.CLIENT), f.balance());
         assertEquals(0, f.live(Kind.DEVICE), f.balance());
         assertEquals(0, f.live(Kind.CAPTURE) + f.live(Kind.RENDER) + f.live(Kind.EVENT), f.balance());
         assertEquals(1, f.live(Kind.COM));
         b.resume();
-        assertEquals(WasapiMode.EXCLUSIVE, b.mode());
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
         assertEquals(2, f.live(Kind.CLIENT));
         int w0 = f.waits.get();
         waitFor(() -> f.waits.get() > w0 + 3);
@@ -208,15 +333,37 @@ class WasapiLifecycleTest {
     void parkingSharedStopsButKeepsStreamsAndResumeResetsAndStarts() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, false);
+        b.open(IN, OUT, 128, 0, false);
         b.start((buf, n, g) -> {});
+        int clients = f.acquired.get(Kind.CLIENT).get();
         assertTrue(b.pause());
         assertEquals(2, f.live(Kind.CLIENT));
         assertFalse(f.lastClient("render").started);
         b.resume();
         assertTrue(f.calls.contains("Reset:render"));
         assertTrue(f.lastClient("render").started);
-        assertEquals(2, f.acquired.get(Kind.CLIENT).get(), "no re-activation for shared resume");
+        assertEquals(clients, f.acquired.get(Kind.CLIENT).get(), "no re-activation for shared resume");
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** M8：暂停时摘掉处理器；恢复后要重新 start(p) 才会再调用（引擎在这之间重建 DSP）。 */
+    @Test
+    void pauseDetachesTheProcessorUntilStartAgain() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, false);
+        AtomicInteger calls = new AtomicInteger();
+        b.start((buf, n, g) -> calls.incrementAndGet());
+        waitFor(() -> calls.get() > 2);
+        assertTrue(b.pause());
+        b.resume();
+        int c0 = calls.get();
+        int w0 = f.waits.get();
+        waitFor(() -> f.waits.get() > w0 + 10);
+        assertEquals(c0, calls.get(), "old processor must not run after resume");
+        b.start((buf, n, g) -> calls.incrementAndGet());
+        waitFor(() -> calls.get() > c0);
         b.close();
         assertBalanced(f);
     }
@@ -225,8 +372,8 @@ class WasapiLifecycleTest {
     void joinTimeoutLeavesObjectsUnreleasedThenTheAudioThreadCleansUpItself() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = new WasapiBackend(f, 2000, 100);
-        b.open("", "", 128, 0, true);
-        f.waitMode = 2; // 音频线程卡在 WaitForSingleObject 里（驱动卡死）
+        b.open(IN, OUT, 128, 0, true);
+        f.waitMode = 2;
         b.start((buf, n, g) -> {});
         int w0 = f.waits.get();
         waitFor(() -> f.waits.get() > w0);
@@ -243,7 +390,7 @@ class WasapiLifecycleTest {
     void deviceInvalidatedMeansDisconnected() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         b.start((buf, n, g) -> {});
         f.renderHr = AUDCLNT_E_DEVICE_INVALIDATED;
         waitFor(() -> b.health() != WasapiBackend.Health.OK);
@@ -257,7 +404,7 @@ class WasapiLifecycleTest {
     void captureInvalidatedMeansDisconnectedToo() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         b.start((buf, n, g) -> {});
         f.captureHr = AUDCLNT_E_DEVICE_INVALIDATED;
         waitFor(() -> b.health() != WasapiBackend.Health.OK);
@@ -270,7 +417,7 @@ class WasapiLifecycleTest {
     void eventTimeoutMeansStalled() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         f.waitMode = 1;
         b.start((buf, n, g) -> {});
         waitFor(() -> b.health() != WasapiBackend.Health.OK);
@@ -279,17 +426,45 @@ class WasapiLifecycleTest {
         assertBalanced(f);
     }
 
+    /** I4：拔掉后事件不再来（看起来像超时）：探测一次，DEVICE_INVALIDATED → 断开而不是卡住。 */
+    @Test
+    void timeoutWithAnInvalidatedDeviceMeansDisconnected() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, true);
+        f.waitMode = 1;                               // 事件不再来
+        f.captureHr = AUDCLNT_E_DEVICE_INVALIDATED;   // 采集探测失败
+        b.start((buf, n, g) -> {});
+        waitFor(() -> b.health() != WasapiBackend.Health.OK);
+        assertEquals(WasapiBackend.Health.DISCONNECTED, b.health());
+        b.close();
+        assertBalanced(f);
+    }
+
     @Test
     void comChangedModeMovesToAFreshThreadAndDoesNotUninitializeTheFirst() throws Exception {
         FakeWasapi f = new FakeWasapi();
-        f.changedModeOnce = true;
+        f.changedModeTimes = 1;
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         assertEquals(2, f.coInitThreads.size());
         assertNotEquals(f.coInitThreads.get(0), f.coInitThreads.get(1));
         b.close();
-        assertBalanced(f); // 只有成功的那次 CoInitialize 被配对
+        assertBalanced(f);
         assertEquals(1, f.released.get(Kind.COM).get());
+    }
+
+    /** M9：新线程上又是 RPC_E_CHANGED_MODE → 打开失败（不在单线程套间里跑 WASAPI）。 */
+    @Test
+    void secondChangedModeIsAFailure() {
+        FakeWasapi f = new FakeWasapi();
+        f.changedModeTimes = 2;
+        WasapiBackend b = backend(f);
+        WasapiBackend.WasapiException e = assertThrows(WasapiBackend.WasapiException.class, () -> b.open(IN, OUT, 128, 0, true));
+        assertTrue(e.getMessage().contains("RPC_E_CHANGED_MODE"), e.getMessage());
+        b.close();
+        assertBalanced(f);
+        assertEquals(0, f.enumerators.get());
     }
 
     @Test
@@ -297,7 +472,7 @@ class WasapiLifecycleTest {
         FakeWasapi f = new FakeWasapi();
         f.mmcssWorks = false;
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         b.start((buf, n, g) -> {});
         int w0 = f.waits.get();
         waitFor(() -> f.waits.get() > w0 + 3);
@@ -313,6 +488,18 @@ class WasapiLifecycleTest {
         b.open("Nope", "", 128, 0, true);
         assertEquals("Microphone (Realtek)", b.inputName());
         assertTrue(b.warning().startsWith("gui.riffcraft.input_fallback|Nope|"), b.warning());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** M2：重开时名字必须找得到（不悄悄换成默认设备）。 */
+    @Test
+    void strictNamesFailInsteadOfFallingBack() {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        WasapiBackend.WasapiException e = assertThrows(WasapiBackend.WasapiException.class,
+                () -> b.open(new WasapiBackend.Options("Nope", OUT, 128, 0, true, "", true)));
+        assertTrue(e.getMessage().contains("Nope"), e.getMessage());
         b.close();
         assertBalanced(f);
     }
@@ -338,14 +525,15 @@ class WasapiLifecycleTest {
     }
 
     @Test
-    void latencyCombinesPlanStreamLatencyAndBacklog() throws Exception {
+    void latencyCombinesPlanStreamLatencyRenderWaitAndBacklog() throws Exception {
         FakeWasapi f = new FakeWasapi();
         WasapiBackend b = backend(f);
-        b.open("", "", 128, 0, true);
+        b.open(IN, OUT, 128, 0, true);
         var l = b.latency();
-        // 输入：周期 3 ms + 流延迟 1 ms；处理块 3 ms；设备：缓冲 3 ms + 流延迟 1 ms
+        // 输入：周期 3 ms + 流延迟 1 ms；处理块 3 ms；排队 ≥ 等下一次渲染 3 ms（M7）；设备：缓冲 3 ms + 流延迟 1 ms
         assertEquals(4.0, l.inputMs(), 0.01);
         assertEquals(3.0, l.blockMs(), 0.01);
+        assertTrue(l.outputQueueMs() >= 3.0, "render wait " + l.outputQueueMs());
         assertEquals(4.0, l.deviceMs(), 0.01);
         b.close();
     }

@@ -18,6 +18,18 @@ public final class NativeWasapiApi implements WasapiApi {
 
     @Override public int waitForSingleObject(long handle, int timeoutMs) { return WasapiNative.waitForSingleObject(handle, timeoutMs); }
 
+    /** 预分配的两个 HANDLE（只有音频线程用；一个后端一个 NativeWasapiApi）。 */
+    private final com.sun.jna.Memory handles = new com.sun.jna.Memory(16);
+    private final long handlesAddr = com.sun.jna.Pointer.nativeValue(handles);
+
+    @Override public int waitForTwo(long h0, long h1, int timeoutMs) {
+        handles.setLong(0, h0);
+        handles.setLong(8, h1);
+        int r = WasapiNative.waitForAny(2, handlesAddr, timeoutMs);
+        java.lang.ref.Reference.reachabilityFence(handles);
+        return r;
+    }
+
     @Override public long mmcssEnter(String task) { return WasapiNative.mmcssEnter(task); }
 
     @Override public void mmcssLeave(long handle) { WasapiNative.mmcssLeave(handle); }
@@ -93,6 +105,11 @@ public final class NativeWasapiApi implements WasapiApi {
 
         @Override public ComResult<AudioClient.EnginePeriod> sharedModeEnginePeriod(byte[] format) {
             return c.getSharedModeEnginePeriod(WaveFormatExtensible.fromBytes(format));
+        }
+
+        @Override public ComResult<Integer> currentSharedModeEnginePeriod() {
+            ComResult<AudioClient.CurrentEnginePeriod> r = c.getCurrentSharedModeEnginePeriod();
+            return r.ok() ? ComResult.of(r.hr(), r.value().periodFrames()) : ComResult.fail(r.hr());
         }
 
         @Override public int initialize(int shareMode, int streamFlags, long bufferHns, long periodHns, byte[] format) {

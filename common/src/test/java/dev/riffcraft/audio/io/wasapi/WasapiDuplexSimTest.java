@@ -1,5 +1,6 @@
 package dev.riffcraft.audio.io.wasapi;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -11,66 +12,96 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 假时钟模拟：采集端每 10 ms 来一个 480 帧的包（48 kHz 正弦），渲染端按 periodFrames 取，时钟偏 ±0.01%。
- * 模拟 10 分钟：积压不增长、不越界，输出没有硬切（正弦相邻样本差不超过阈值），循环体零分配。
+ * 假时钟、事件驱动的模拟：采集设备按自己的时钟每 capPeriod 帧产生一个包，放进只有 capBuffer 帧的设备缓冲
+ * （没读走的旧包被覆盖，下一个包带 DATA_DISCONTINUITY）；采集事件、渲染事件各自按时钟触发，和真循环一样
+ * 采集事件 → {@link WasapiDuplex#captureWake}，渲染事件 → {@link WasapiDuplex#renderWake}。
+ * 可以给渲染唤醒加抖动、给整个音频线程加一段停顿。检查：不丢采集包、积压不增长不越界、输出没有硬切、循环零分配。
  */
 class WasapiDuplexSimTest {
-    private static final int RATE = 48000, PACKET = 480;
+    private static final int RATE = 48000;
     private static final double FREQ = 440, AMP = 0.5;
 
-    /** 采集：按模拟时间"到达"的包，交错 float32 立体声，声道 0 是正弦、声道 1 是噪声样的反相。 */
+    /** 采集设备：capBuffer 帧的缓冲，按包覆盖。 */
     static final class SimCapture implements WasapiApi.Capture {
         final WasapiFormat.Format fmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2);
-        final byte[] pkt = new byte[PACKET * 8];
-        final ByteBuffer bb = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN);
-        long arrived, delivered, sample;
-        boolean inBuffer;
+        final int period, capacityPackets;
+        final byte[] pkt;
+        final ByteBuffer bb;
+        long produced, read;
+        boolean lost, inBuffer;
+        long lostPackets;
+
+        SimCapture(int period, int capBuffer) {
+            this.period = period;
+            this.capacityPackets = Math.max(1, capBuffer / period);
+            pkt = new byte[period * 8];
+            bb = ByteBuffer.wrap(pkt).order(ByteOrder.LITTLE_ENDIAN);
+        }
+
+        /** 设备时钟走到 n 个包。 */
+        void produceUpTo(long n) {
+            while (produced < n) {
+                produced++;
+                if (produced - read > capacityPackets) {   // 覆盖最旧的
+                    read = produced - capacityPackets;
+                    lost = true;
+                    lostPackets++;
+                }
+            }
+        }
 
         @Override public int getNextPacketSize() { return S_OK; }
-        @Override public int nextPacketFrames() { return delivered < arrived ? PACKET : 0; }
+        @Override public int nextPacketFrames() { return produced > read ? period : 0; }
         @Override public int getBuffer() {
-            if (delivered >= arrived) return AUDCLNT_S_BUFFER_EMPTY;
-            for (int i = 0; i < PACKET; i++) {
-                float v = (float) (AMP * Math.sin(2 * Math.PI * FREQ * (sample + i) / RATE));
+            if (produced <= read) return AUDCLNT_S_BUFFER_EMPTY;
+            long s0 = read * period;
+            for (int i = 0; i < period; i++) {
+                float v = (float) (AMP * Math.sin(2 * Math.PI * FREQ * (s0 + i) / RATE));
                 bb.putFloat(i * 8, v);
                 bb.putFloat(i * 8 + 4, -v);
             }
             inBuffer = true;
             return S_OK;
         }
-        @Override public int frames() { return PACKET; }
-        @Override public int flags() { return 0; }
+        @Override public int frames() { return period; }
+        @Override public int flags() {
+            int f = lost ? AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY : 0;
+            return f;
+        }
         @Override public void copy(byte[] dst, int bytes) { System.arraycopy(pkt, 0, dst, 0, bytes); }
         @Override public int releaseBuffer(int frames) {
             if (!inBuffer) return 0x88890009; // AUDCLNT_E_OUT_OF_ORDER
             inBuffer = false;
-            delivered++;
-            sample += frames;
+            lost = false;
+            read++;
             return S_OK;
         }
         @Override public boolean isDirect() { return true; }
         @Override public void release() {}
     }
 
-    /** 渲染：收下写入的数据，逐样本检查声道 0 的跳变。 */
+    /** 渲染：收下写入的数据，逐样本检查声道 0 的跳变。tooLargeOnce：下一次 GetBuffer 返回 BUFFER_TOO_LARGE。 */
     static final class SimRender implements WasapiApi.Render {
         final byte[] buf;
         final ByteBuffer bb;
         int requested;
-        float prev;
-        float maxJump;
-        long frames;
-        long checkFrom;
+        float prev, maxJump;
+        long frames, checkFrom;
+        boolean tooLargeOnce;
 
         SimRender(int maxFrames) {
             buf = new byte[maxFrames * 4 * 2];
             bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
         }
 
-        @Override public int getBuffer(int n) { requested = n; return S_OK; }
+        @Override public int getBuffer(int n) {
+            if (tooLargeOnce) { tooLargeOnce = false; return AUDCLNT_E_BUFFER_TOO_LARGE; }
+            requested = n;
+            return S_OK;
+        }
         @Override public void write(byte[] src, int bytes) { System.arraycopy(src, 0, buf, 0, bytes); }
         @Override public int releaseBuffer(int n, int flags) {
-            if (n != requested) return 0x88890006; // AUDCLNT_E_INVALID_SIZE
+            if (n != requested) return 0x88890006;
             for (int i = 0; i < n; i++) {
                 float v = bb.getFloat(i * 8);
                 if (frames >= checkFrom) {
@@ -92,12 +123,12 @@ class WasapiDuplexSimTest {
         SimClient(int padding) { this.padding = padding; }
         @Override public int currentPadding() { return S_OK; }
         @Override public int paddingFrames() { return padding; }
-        // 冷路径方法在模拟里用不到
         @Override public boolean hasClient3() { return false; }
         @Override public int isFormatSupportedExclusive(byte[] f) { throw new UnsupportedOperationException(); }
         @Override public ComResult<MixFormat> mixFormat() { throw new UnsupportedOperationException(); }
         @Override public ComResult<AudioClient.DevicePeriod> devicePeriod() { throw new UnsupportedOperationException(); }
         @Override public ComResult<AudioClient.EnginePeriod> sharedModeEnginePeriod(byte[] f) { throw new UnsupportedOperationException(); }
+        @Override public ComResult<Integer> currentSharedModeEnginePeriod() { throw new UnsupportedOperationException(); }
         @Override public int initialize(int a, int b, long c, long d, byte[] f) { throw new UnsupportedOperationException(); }
         @Override public int initializeSharedAudioStream(int a, int b, byte[] f) { throw new UnsupportedOperationException(); }
         @Override public ComResult<Integer> bufferSize() { throw new UnsupportedOperationException(); }
@@ -116,53 +147,136 @@ class WasapiDuplexSimTest {
         return ((com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean()).getCurrentThreadAllocatedBytes();
     }
 
-    @ParameterizedTest(name = "exclusive={0} period={1} drift={2}")
-    @CsvSource({"true, 144, 0.0001", "true, 144, -0.0001", "false, 128, 0.0001", "false, 480, -0.0001"})
-    void tenMinutesOfDriftNeitherGrowsNorCuts(boolean exclusive, int period, double drift) {
-        SimCapture cap = new SimCapture();
-        int renBuffer = exclusive ? period : 2 * period;
-        SimRender ren = new SimRender(renBuffer);
-        SimClient client = new SimClient(exclusive ? 0 : renBuffer - period);
-        WasapiFormat.Format renFmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2);
-        WasapiDuplex d = new WasapiDuplex(cap, ren, client, cap.fmt, renFmt, 0, exclusive,
-                PACKET, PACKET * 2, period, renBuffer);
-        d.processor((buf, n, g) -> { g[0] = 1f; g[1] = 1f; });
+    /** 一次模拟的结果。 */
+    record Result(long lostPackets, int glitches, int maxBacklog, double meanFirst, double meanLast, float maxJump,
+                  int underrunsAfterWarm, int underruns, long renderedFrames, long allocated, int io, int renPeriod) {}
 
-        // 渲染时钟：每个周期 = period / (RATE·(1+drift)) 秒；采集时钟：每 10 ms 一个包（名义时钟）
-        double renderDt = period / (RATE * (1 + drift));
-        long wakes = (long) (600.0 / renderDt);
-        long warm = (long) (2.0 / renderDt);
+    /**
+     * @param capDrift  采集时钟偏差（+ = 快）
+     * @param renDrift  渲染时钟偏差
+     * @param jitterMs  渲染唤醒最多晚这么多毫秒（确定性伪随机）
+     * @param pauseAtS  在这一秒让整个音频线程停 pauseMs 毫秒（<0 = 不停）
+     */
+    static Result simulate(int capPeriod, int capBuffer, boolean renExclusive, int renPeriod, double capDrift, double renDrift,
+                           double jitterMs, double pauseAtS, double pauseMs, double seconds) {
+        SimCapture cap = new SimCapture(capPeriod, capBuffer);
+        int renBuffer = renExclusive ? renPeriod : 2 * renPeriod;
+        SimRender ren = new SimRender(renBuffer);
+        SimClient client = new SimClient(renExclusive ? 0 : renBuffer - renPeriod);
+        WasapiFormat.Format renFmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2);
+        WasapiDuplex d = new WasapiDuplex(cap, ren, client, cap.fmt, renFmt, 0, renExclusive,
+                capPeriod, capBuffer, renPeriod, renBuffer);
+        d.processor((buf, n, g) -> { g[0] = 1f; g[1] = 1f; });
         ren.checkFrom = RATE;   // 第一秒（启动淡入）之后开始检查跳变
-        int maxBacklog = 0;
-        long sumFirst = 0, sumLast = 0, nFirst = 0, nLast = 0;
-        long minuteWakes = (long) (60.0 / renderDt);
-        long allocBefore = 0, allocAfter = 0;
-        long measureFrom = warm, measureTo = warm + 20000;
-        int underrunsAfterWarm = -1;
-        for (long k = 0; k < wakes; k++) {
-            double t = (k + 1) * renderDt;
-            cap.arrived = (long) (t / 0.010);
-            if (k == measureFrom) allocBefore = allocated();
-            int hr = d.pump();
-            if (k == measureTo) allocAfter = allocated();
-            if (hr != S_OK) fail("pump failed at wake " + k + ": " + WasapiIds.name(hr));   // 不在热路径里拼字符串
-            if (k == warm) underrunsAfterWarm = d.underruns();
-            if (k > warm) {
-                int b = d.backlog();
-                if (b > maxBacklog) maxBacklog = b;
-                if (k < warm + minuteWakes) { sumFirst += b; nFirst++; }
-                if (k >= wakes - minuteWakes) { sumLast += b; nLast++; }
+
+        double capDt = capPeriod / (RATE * (1 + capDrift)), renDt = renPeriod / (RATE * (1 + renDrift));
+        double pauseFrom = pauseAtS, pauseTo = pauseAtS + pauseMs / 1000.0;
+        java.util.SplittableRandom rnd = new java.util.SplittableRandom(42);
+        long kc = 0, kr = 0;
+        double nextCap = capDt, nextRen = renDt + rnd.nextDouble() * jitterMs / 1000.0;
+        double warm = 2.0, minute = 60.0;
+        int maxBacklog = 0, underrunsAfterWarm = -1;
+        long sumFirst = 0, nFirst = 0, sumLast = 0, nLast = 0;
+        long allocBefore = -1, allocAfter = -1, renderWakes = 0;
+        while (true) {
+            boolean capFirst = nextCap <= nextRen;
+            double t = capFirst ? nextCap : nextRen;
+            if (t > seconds) break;
+            double tp = (pauseFrom >= 0 && t >= pauseFrom && t < pauseTo) ? pauseTo : t;   // 线程停着：到停顿结束才处理
+            cap.produceUpTo((long) Math.floor(tp / capDt + 1e-9));   // 浮点：第 k 个采集事件时设备正好产生了第 k 个包
+            int hr;
+            if (capFirst) {
+                hr = d.captureWake();
+                kc++;
+                nextCap = (kc + 1) * capDt;
+            } else {
+                if (renderWakes == 20_000) allocBefore = allocated();
+                hr = d.renderWake();
+                if (renderWakes == 40_000) allocAfter = allocated();
+                renderWakes++;
+                kr++;
+                nextRen = (kr + 1) * renDt + rnd.nextDouble() * jitterMs / 1000.0;
+                if (t > warm) {
+                    if (underrunsAfterWarm < 0) underrunsAfterWarm = d.underruns();
+                    int b = d.backlog();
+                    if (b > maxBacklog) maxBacklog = b;
+                    if (t < warm + minute) { sumFirst += b; nFirst++; }
+                    if (t >= seconds - minute) { sumLast += b; nLast++; }
+                }
             }
+            if (hr != S_OK) fail("wake failed at t=" + t + ": " + WasapiIds.name(hr));   // 不在热路径里拼字符串
         }
-        int io = Math.max(PACKET, period);
-        assertTrue(maxBacklog <= 2 * io + period, "backlog " + maxBacklog);
-        double meanFirst = (double) sumFirst / nFirst, meanLast = (double) sumLast / nLast;
-        assertTrue(Math.abs(meanLast - meanFirst) < 160, "backlog drifted: first-minute mean " + meanFirst + " last-minute mean " + meanLast);
-        double natural = AMP * 2 * Math.PI * FREQ / RATE;   // 正弦相邻样本的最大差
-        assertTrue(ren.maxJump < 3 * natural, "hard cut: max jump " + ren.maxJump + " (natural " + natural + ")");
-        assertEquals(underrunsAfterWarm, d.underruns(), "no underruns after warm-up");
-        assertEquals(0, d.glitches());
-        assertTrue(ren.frames > 599L * RATE, "rendered " + ren.frames);
-        assertTrue(allocAfter - allocBefore <= 1024, "loop body allocated " + (allocAfter - allocBefore) + " bytes over 20000 wakes");
+        return new Result(cap.lostPackets, d.glitches(), maxBacklog, nFirst == 0 ? 0 : (double) sumFirst / nFirst,
+                nLast == 0 ? 0 : (double) sumLast / nLast, ren.maxJump, underrunsAfterWarm, d.underruns(), ren.frames,
+                allocAfter - allocBefore, Math.max(capPeriod, renPeriod), renPeriod);
+    }
+
+    private static final double NATURAL = AMP * 2 * Math.PI * FREQ / RATE;   // 正弦相邻样本的最大差
+
+    private static void assertClean(Result r, double seconds) {
+        assertEquals(0, r.lostPackets(), "capture packets overwritten");
+        assertEquals(0, r.glitches(), "glitches");
+        assertTrue(r.maxBacklog() <= 2 * r.io() + r.renPeriod(), "backlog " + r.maxBacklog());
+        assertTrue(r.maxJump() < 3 * NATURAL, "hard cut: max jump " + r.maxJump() + " (natural " + NATURAL + ")");
+        assertEquals(r.underrunsAfterWarm(), r.underruns(), "no underruns after warm-up");
+        assertTrue(r.renderedFrames() > (seconds - 1) * RATE, "rendered " + r.renderedFrames());
+    }
+
+    /** 10 分钟、两边时钟差 ±0.01%：积压不增长、不丢包、不硬切、零分配。 */
+    @ParameterizedTest(name = "cap={0}/{1} renExclusive={2} ren={3} drift={4}")
+    @CsvSource({"128, 128, true, 144, 0.0001", "144, 144, true, 144, -0.0001",
+            "480, 960, false, 128, 0.0001", "480, 960, false, 480, -0.0001"})
+    void tenMinutesOfDriftNeitherGrowsNorCuts(int capPeriod, int capBuffer, boolean renExclusive, int renPeriod, double drift) {
+        Result r = simulate(capPeriod, capBuffer, renExclusive, renPeriod, drift, 0, 0, -1, 0, 600);
+        assertClean(r, 600);
+        assertTrue(Math.abs(r.meanLast() - r.meanFirst()) < 160,
+                "backlog drifted: first-minute mean " + r.meanFirst() + " last-minute mean " + r.meanLast());
+        // 每次唤醒哪怕分配一个最小对象（16 B）就是 20000 次 × 16 B = 320 KB；≤ 4 KB 只容得下 JIT / 运行时的一次性分配
+        assertTrue(r.allocated() >= 0 && r.allocated() <= 4096, "loop allocated " + r.allocated() + " bytes over 20000 render wakes");
+    }
+
+    /** C1：独占采集 128 帧（缓冲 = 1 个周期）对独占渲染 144 帧：采集事件上就读，一个包都不丢。 */
+    @Test
+    void exclusiveCapture128AgainstRender144LosesNothing() {
+        Result r = simulate(128, 128, true, 144, 0, 0, 0, -1, 0, 60);
+        assertClean(r, 60);
+    }
+
+    /** C1：渲染唤醒抖动（最多晚 2 ms，比采集周期还小）不影响采集。 */
+    @Test
+    void renderWakeJitterDoesNotLoseCapture() {
+        Result r = simulate(128, 128, true, 144, 0.00005, 0, 2.0, -1, 0, 60);
+        assertEquals(0, r.lostPackets());
+        assertEquals(0, r.glitches());
+    }
+
+    /** C1：音频线程停 5 ms：共享低延迟采集（缓冲 2 个周期 × 128 = 5.3 ms）不丢。 */
+    @Test
+    void fiveMillisecondPauseWithTwoPeriodCaptureBufferLosesNothing() {
+        Result r = simulate(128, 256, true, 144, 0, 0, 0, 10.0, 5.0, 30);
+        assertEquals(0, r.lostPackets());
+        assertEquals(0, r.glitches());
+    }
+
+    /** 独占采集缓冲只有 1 个周期时，停 5 ms 必然丢（物理上存不下）：要被计成 glitch，而且不硬切。 */
+    @Test
+    void lossThatCannotBeAvoidedIsCountedAndDeclicked() {
+        Result r = simulate(128, 128, true, 144, 0, 0, 0, 10.0, 5.0, 30);
+        assertTrue(r.lostPackets() > 0);
+        assertTrue(r.glitches() > 0, "overwritten capture data shows up as a glitch");
+    }
+
+    /** M1：独占渲染 GetBuffer 偶尔 BUFFER_TOO_LARGE：跳过这一次 + 计一次 glitch，不是错误。 */
+    @Test
+    void bufferTooLargeSkipsTheWakeAndCountsAGlitch() {
+        SimCapture cap = new SimCapture(144, 144);
+        SimRender ren = new SimRender(144);
+        WasapiDuplex d = new WasapiDuplex(cap, ren, new SimClient(0), cap.fmt,
+                WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2), 0, true, 144, 144, 144, 144);
+        ren.tooLargeOnce = true;
+        assertEquals(S_OK, d.renderWake());
+        assertEquals(1, d.glitches());
+        assertEquals(S_OK, d.renderWake());
+        assertEquals(1, d.glitches());
     }
 }

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 
@@ -21,14 +22,19 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  *
  * <h2>线程</h2>
  * 一个专用音频线程 {@value #THREAD_NAME} 拥有全部 COM 对象：它 CoInitializeEx(MTA)、加入 MMCSS "Pro Audio"、
- * 打开设备（按 {@link ModeChain} 逐级：独占 → 共享低延迟 → 共享）、跑循环（等渲染事件 → {@link WasapiDuplex#pump}），
- * 结束时自己 Stop → Release → CloseHandle → 退出 MMCSS → CoUninitialize。别的线程（引擎线程）只发命令
- * （open / pause / resume / close）并等应答，从不碰 COM 对象，所以没有跨线程 Release，也就不会 use-after-free。
+ * 打开设备、跑循环（WaitForMultipleObjects{采集事件, 渲染事件} → {@link WasapiDuplex#captureWake} /
+ * {@link WasapiDuplex#renderWake}），结束时自己 Stop → Release → CloseHandle → 退出 MMCSS → CoUninitialize。
+ * 别的线程（引擎线程）只发命令（open / pause / resume / close）并等应答，从不碰 COM 对象，所以没有跨线程 Release。
  * 关闭时 join 有上限：超时就记 WARN 并把对象留给音频线程（它从卡住的调用里回来后自己释放）。
  *
+ * <h2>模式（每侧独立）</h2>
+ * 先开渲染（它决定采样率：共享模式下就是混音采样率），再开采集（按渲染的采样率）。每侧各走一条 {@link ModeChain}：
+ * 独占 → 共享低延迟 → 共享。渲染只有在输出设备是明确选的、而且不是 Minecraft 正在用的那个设备时才试独占
+ * （否则独占会把游戏自己的声音挤掉）。两侧都独占时先试共同周期 max(采集最小, 渲染最小, 块)。
+ *
  * <h2>暂停（暂存）</h2>
- * 独占模式占着整块声卡：暂停时 Stop 并释放全部设备对象，别的程序能用；恢复时重新走一遍模式链打开。
- * 共享模式暂停只 Stop（对象留着），恢复时 Reset → 预填静音 → Start。
+ * 有一侧独占：暂停时 Stop 并释放全部设备对象（声卡让给别的程序），恢复时重新打开。都是共享：只 Stop，
+ * 恢复时 Reset → 预填静音 → Start。暂停时摘掉处理器，恢复后由调用者重新 {@link #start}。
  *
  * <p>所有原生操作经 {@link WasapiApi}，测试里换成假实现。
  */
@@ -37,25 +43,33 @@ public final class WasapiBackend implements AutoCloseable {
     public static final String THREAD_NAME = "RiffCraft-WASAPI";
     static final String MMCSS_TASK = "Pro Audio";
     static final int EVENT_TIMEOUT_MS = 2000;
-    /** AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY（普通共享模式下输出端采样率与输入不同时用）。 */
+    /** AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY（普通共享模式下采样率与另一侧不同时用）。 */
     static final int AUTOCONVERT_FLAGS = 0x80000000 | 0x08000000;
-    /** 采集端连续多久没有数据算卡住（与事件超时一致）。 */
-    static final int CAPTURE_STALL_MS = 2000;
+    /** 一侧的事件一直在来、另一侧多久没动静算卡住。 */
+    static final int STALL_MS = 2000;
+    private static final WasapiMode[] MODES = {WasapiMode.EXCLUSIVE, WasapiMode.SHARED_LOW, WasapiMode.SHARED};
 
     public enum Health { OK, STALLED, DISCONNECTED, ERROR }
 
-    /** 打开 / 恢复失败（消息里有每一级模式失败的原因）。 */
+    /** 打开 / 恢复失败（消息里有每一级模式失败的原因）。hang = 音频线程没在时限内应答（驱动卡死之类）。 */
     public static final class WasapiException extends Exception {
-        public WasapiException(String message) { super(message); }
+        private final boolean hang;
+        public WasapiException(String message) { this(message, false); }
+        public WasapiException(String message, boolean hang) { super(message); this.hang = hang; }
+        public boolean hang() { return hang; }
     }
+
+    /**
+     * @param minecraftDevice Minecraft 声音设置里的输出设备（"" = 系统默认）；渲染不在这个设备上独占
+     * @param strictNames     设定的设备名找不到时失败，而不是改用系统默认（断开后重开用）
+     */
+    public record Options(String input, String output, int blockFrames, int channel, boolean exclusive,
+                          String minecraftDevice, boolean strictNames) {}
 
     private final WasapiApi api;
     private final long ackTimeoutMs, joinTimeoutMs;
 
-    // 请求的设置（open 时写，音频线程读）
-    private volatile String wantIn = "", wantOut = "";
-    private volatile int blockFrames = 128, channel;
-    private volatile boolean exclusiveEnabled = true;
+    private volatile Options opts = new Options("", "", 128, 0, true, "", false);
 
     // 线程与命令
     private static final int REQ_RUN = 0, REQ_PAUSE = 1, REQ_RESUME = 2, REQ_CLOSE = 3;
@@ -64,7 +78,7 @@ public final class WasapiBackend implements AutoCloseable {
     private volatile int request = REQ_RUN;
     private volatile boolean loopRun;
     private volatile String ackError;
-    private volatile boolean joinTimedOut, opened, closed;
+    private volatile boolean ackTimedOut, joinTimedOut, opened, closed;
 
     // 只在音频线程里改
     private Stream s;
@@ -77,25 +91,29 @@ public final class WasapiBackend implements AutoCloseable {
     private volatile int lastHr;
 
     /** 打开成功后的不可变描述。 */
-    record Info(WasapiMode mode, ModeChain chain, WasapiFormat.Format capFmt, WasapiFormat.Format renFmt,
-                PeriodPlan capPlan, PeriodPlan renPlan, int capBuffer, int renBuffer, long capLatHns, long renLatHns,
-                String inName, String outName, String warning) {}
+    record Info(WasapiMode capMode, WasapiMode renMode, ModeChain capChain, ModeChain renChain,
+                WasapiFormat.Format capFmt, WasapiFormat.Format renFmt, PeriodPlan capPlan, PeriodPlan renPlan,
+                int capBuffer, int renBuffer, long capLatHns, long renLatHns, String inName, String outName, String warning) {}
 
     /** 一套打开中的流（只在音频线程里访问）。 */
     private static final class Stream {
-        ModeChain chain;
+        ModeChain capChain, renChain;
         WasapiApi.Device capDev, renDev;
         String inName = "", outName = "", warning = "";
+        MixFormat capMix, renMix;
+        AudioClient.DevicePeriod capDevPeriod, renDevPeriod;
         WasapiApi.Client capClient, renClient;
         WasapiApi.Capture capture;
         WasapiApi.Render render;
         long capEvent, renEvent;
         boolean capStarted, renStarted;
-        WasapiMode mode;
+        WasapiMode capMode, renMode;
         WasapiFormat.Format capFmt, renFmt;
         PeriodPlan capPlan, renPlan;
         int capBuffer, renBuffer;
         long capLat, renLat;
+
+        boolean anyExclusive() { return capMode == WasapiMode.EXCLUSIVE || renMode == WasapiMode.EXCLUSIVE; }
     }
 
     public WasapiBackend(WasapiApi api) { this(api, 10_000, 3_000); }
@@ -113,26 +131,30 @@ public final class WasapiBackend implements AutoCloseable {
 
     // ================================================================ 控制（引擎线程）
 
-    /**
-     * 在音频线程上打开设备并开始（处理器未设置前输出静音）。阻塞到打开完成或超时。
-     * 失败时已经释放了全部对象，抛出的消息里是模式链的原因。
-     */
+    /** 简便写法：Minecraft 用系统默认设备、名字找不到时改用默认。 */
     public void open(String inputDevice, String outputDevice, int blockFrames, int channel, boolean exclusiveEnabled)
             throws WasapiException {
+        open(new Options(inputDevice, outputDevice, blockFrames, channel, exclusiveEnabled, "", false));
+    }
+
+    /**
+     * 在音频线程上打开设备并开始（处理器未设置前输出静音）。阻塞到打开完成或超时。
+     * 失败时已经释放了全部对象（或交给了卡住的音频线程），抛出的消息里是每侧模式链的原因。
+     */
+    public void open(Options o) throws WasapiException {
         if (opened) throw new IllegalStateException("already opened");
         opened = true;
-        this.wantIn = inputDevice == null ? "" : inputDevice;
-        this.wantOut = outputDevice == null ? "" : outputDevice;
-        this.blockFrames = Math.max(1, blockFrames);
-        this.channel = Math.max(0, channel);
-        this.exclusiveEnabled = exclusiveEnabled;
+        opts = new Options(o.input() == null ? "" : o.input(), o.output() == null ? "" : o.output(),
+                Math.max(1, o.blockFrames()), Math.max(0, o.channel()), o.exclusive(),
+                o.minecraftDevice() == null ? "" : o.minecraftDevice(), o.strictNames());
         ack.drainPermits();
         loopRun = true;
         startThread(true);
         String err = awaitAck("open");
         if (err != null) {
+            boolean hang = ackTimedOut;
             close();
-            throw new WasapiException(err);
+            throw new WasapiException(err, hang);
         }
         LOG.info(describe());
     }
@@ -144,8 +166,11 @@ public final class WasapiBackend implements AutoCloseable {
         if (d != null) d.processor(p);
     }
 
-    /** 暂停并暂存：返回 false 表示流已经出过错（调用者应 close）。 */
+    /** 暂停并暂存：返回 false 表示流已经出过错（调用者应 close）。处理器被摘掉，恢复后要重新 {@link #start}。 */
     public boolean pause() {
+        processor = null;
+        WasapiDuplex d = duplex;
+        if (d != null) d.processor(null);
         Thread t = thread;
         if (closed || t == null || !t.isAlive() || health != Health.OK) return false;
         ack.drainPermits();
@@ -155,7 +180,7 @@ public final class WasapiBackend implements AutoCloseable {
         return awaitAck("pause") == null;
     }
 
-    /** 恢复暂停的流（独占模式会重新打开设备）。失败抛异常，调用者应 close 再重新打开。 */
+    /** 恢复暂停的流（有一侧独占时会重新打开设备）。失败抛异常，调用者应 close 再重新打开。 */
     public void resume() throws WasapiException {
         Thread t = thread;
         if (closed || t == null || !t.isAlive()) throw new WasapiException("WASAPI audio thread is not running");
@@ -164,7 +189,7 @@ public final class WasapiBackend implements AutoCloseable {
         request = REQ_RESUME;
         cmd.release();
         String err = awaitAck("resume");
-        if (err != null) throw new WasapiException(err);
+        if (err != null) throw new WasapiException(err, ackTimedOut);
         LOG.info(describe());
     }
 
@@ -195,8 +220,12 @@ public final class WasapiBackend implements AutoCloseable {
     }
 
     private String awaitAck(String what) {
+        ackTimedOut = false;
         try {
-            if (!ack.tryAcquire(ackTimeoutMs, TimeUnit.MILLISECONDS)) return "WASAPI " + what + " timed out after " + ackTimeoutMs + " ms";
+            if (!ack.tryAcquire(ackTimeoutMs, TimeUnit.MILLISECONDS)) {
+                ackTimedOut = true;
+                return "WASAPI " + what + " timed out after " + ackTimeoutMs + " ms";
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "WASAPI " + what + " interrupted";
@@ -222,14 +251,17 @@ public final class WasapiBackend implements AutoCloseable {
             replyAndExit("CoInitializeEx failed: " + t);
             return;
         }
-        if (hr == RPC_E_CHANGED_MODE && allowComRetry) {
-            // 这个线程已经是单线程套间：换一个新线程（新线程一定能进 MTA）
-            LOG.warn("WASAPI: thread is already in a single-threaded COM apartment; using a fresh worker thread");
-            startThread(false);
+        if (hr == RPC_E_CHANGED_MODE) {
+            if (allowComRetry) {
+                // 这个线程已经是单线程套间：换一个新线程
+                LOG.warn("WASAPI: thread is already in a single-threaded COM apartment; using a fresh worker thread");
+                startThread(false);
+            } else {
+                replyAndExit("CoInitializeEx: RPC_E_CHANGED_MODE on a fresh thread too; not running WASAPI in a single-threaded apartment");
+            }
             return;
         }
-        boolean comInit = hr >= 0;
-        if (!comInit && hr != RPC_E_CHANGED_MODE) {
+        if (hr < 0) {
             replyAndExit("CoInitializeEx: " + name(hr));
             return;
         }
@@ -247,7 +279,7 @@ public final class WasapiBackend implements AutoCloseable {
                 runLoop();
                 stopClients();
                 if (request == REQ_CLOSE) return;
-                if (health != Health.OK || s.mode == WasapiMode.EXCLUSIVE) teardown();   // 独占：暂停时把声卡让出来
+                if (health != Health.OK || s.anyExclusive()) teardown();   // 独占：暂停时把声卡让出来
                 if (awaitCommand() == REQ_CLOSE) return;
                 pendingAck = true;
                 err = s != null ? restartKept() : openStreams();
@@ -266,9 +298,7 @@ public final class WasapiBackend implements AutoCloseable {
             if (mm != 0) {
                 try { api.mmcssLeave(mm); } catch (Throwable t) { LOG.warn("WASAPI MMCSS revert failed", t); }
             }
-            if (comInit) {
-                try { api.coUninitialize(); } catch (Throwable t) { LOG.warn("CoUninitialize failed", t); }
-            }
+            try { api.coUninitialize(); } catch (Throwable t) { LOG.warn("CoUninitialize failed", t); }
             if (pendingAck) reply(exitError != null ? exitError : "WASAPI audio thread ended");
             else if (exitError != null && health == Health.OK) health = Health.ERROR;
         }
@@ -295,72 +325,147 @@ public final class WasapiBackend implements AutoCloseable {
     }
 
     /**
-     * 热循环：零分配、不加锁、不打日志。等渲染事件 → pump。超时 = 卡住；DEVICE_INVALIDATED = 断开。
+     * 热循环：零分配、不加锁、不打日志。同时等采集、渲染两个事件，各自在自己的事件上处理
+     * （独占采集缓冲只有一个周期，不能等到渲染唤醒才读）。超时先探测一次：DEVICE_INVALIDATED = 断开，否则卡住。
      */
     private void runLoop() {
         WasapiDuplex d = duplex;
         Stream st = s;
         if (d == null || st == null) return;
-        long ev = st.renEvent;
-        double periodMs = st.renPlan.periodFrames() * 1000.0 / st.renPlan.rate();
-        int stallWakes = (int) Math.max(10, Math.ceil(CAPTURE_STALL_MS / Math.max(0.5, periodMs)));
+        long capEv = st.capEvent, renEv = st.renEvent;
+        int renStall = stallWakes(st.renPlan), capStall = stallWakes(st.capPlan);
+        int capWakesSinceRender = 0;
         while (loopRun) {
-            int w = api.waitForSingleObject(ev, EVENT_TIMEOUT_MS);
+            int w = api.waitForTwo(capEv, renEv, EVENT_TIMEOUT_MS);
             if (!loopRun) break;
-            if (w == WAIT_TIMEOUT) { lastHr = w; health = Health.STALLED; break; }
-            if (w != WAIT_OBJECT_0) { lastHr = w; health = Health.ERROR; break; }
-            int hr = d.pump();
+            int hr;
+            if (w == WAIT_OBJECT_0) {
+                hr = d.captureWake();
+                capWakesSinceRender++;
+            } else if (w == WAIT_OBJECT_0 + 1) {
+                hr = d.renderWake();
+                capWakesSinceRender = 0;
+            } else if (w == WAIT_TIMEOUT) {
+                timeoutOrGone(d, w);
+                break;
+            } else {
+                lastHr = w;
+                health = Health.ERROR;
+                break;
+            }
             if (hr < 0) {
                 lastHr = hr;
                 health = hr == AUDCLNT_E_DEVICE_INVALIDATED ? Health.DISCONNECTED : Health.ERROR;
                 break;
             }
-            if (d.emptyWakes() > stallWakes) { health = Health.STALLED; break; }
+            if (d.renderWakesWithoutCapture() > renStall || capWakesSinceRender > capStall) {
+                timeoutOrGone(d, WAIT_TIMEOUT);
+                break;
+            }
         }
+    }
+
+    /** 事件不来 / 一侧没动静：拔掉的设备常常就是这样。探测一次区分断开和卡住。 */
+    private void timeoutOrGone(WasapiDuplex d, int why) {
+        int p = d.probe();
+        lastHr = p != S_OK ? p : why;
+        health = p == AUDCLNT_E_DEVICE_INVALIDATED ? Health.DISCONNECTED : Health.STALLED;
+    }
+
+    private static int stallWakes(PeriodPlan p) {
+        double periodMs = p.periodFrames() * 1000.0 / p.rate();
+        return (int) Math.max(10, Math.ceil(STALL_MS / Math.max(0.5, periodMs)));
     }
 
     // ---------------------------------------------------------------- 打开
 
-    /** 枚举 → 按名字匹配 → 按模式链逐级初始化 → 事件 / 服务 / 预填 / Start。返回 null 表示成功，否则是原因。 */
+    /**
+     * 枚举 → 按名字匹配 → 探测两侧（混音格式、设备周期）→ 渲染走自己的模式链 → 采集按渲染的采样率走自己的模式链
+     * → 事件 / 服务 / 预填 / Start（失败就把出错那一侧降一级再来）。返回 null 表示成功，否则是原因。
+     */
     private String openStreams() {
+        Options o = opts;
         Stream st = new Stream();
         s = st;
-        st.chain = new ModeChain(exclusiveEnabled, false);
+        st.capChain = new ModeChain(o.exclusive(), false);
+        st.renChain = new ModeChain(o.exclusive(), false);
         ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
         if (!er.ok()) return "device enumerator: " + name(er.hr());
         WasapiApi.Enumerator en = er.value();
         try {
-            String err = resolve(en, st, true);
+            String err = resolve(en, st, o, true);
             if (err != null) return err;
-            err = resolve(en, st, false);
+            err = resolve(en, st, o, false);
             if (err != null) return err;
         } finally {
             en.release();
         }
-        for (WasapiMode m = st.chain.next(); m != WasapiMode.OPENAL; m = st.chain.next()) {
-            String why = tryMode(st, m);
-            if (why == null) {
-                st.chain.succeeded(m);
-                st.mode = m;
+        String err = probeSide(st, true);
+        if (err != null) return "capture: " + err;
+        err = probeSide(st, false);
+        if (err != null) return "render: " + err;
+
+        List<WasapiMode> renModes = modes(st.renChain), capModes = modes(st.capChain);
+        int ri = 0, ci = 0;
+        while (true) {
+            if (ri >= renModes.size()) return "no WASAPI mode could be opened: " + summary(st.capChain, st.renChain);
+            WasapiMode rm = renModes.get(ri);
+            err = openSide(st, false, rm, o);
+            if (err != null) {
+                st.renChain.fail(rm, err);
+                releaseClient(st, false);
+                ri++;
+                continue;
+            }
+            WasapiMode cm = null;
+            while (ci < capModes.size()) {
+                cm = capModes.get(ci);
+                err = openSide(st, true, cm, o);
+                if (err == null) break;
+                st.capChain.fail(cm, err);
+                releaseClient(st, true);
+                ci++;
+                cm = null;
+            }
+            if (cm == null) return "no WASAPI mode could be opened: " + summary(st.capChain, st.renChain);
+            err = finishStreams(st);
+            if (err == null) {
+                st.renChain.succeeded(rm);
+                st.capChain.succeeded(cm);
+                st.renMode = rm;
+                st.capMode = cm;
                 publish(st);
                 return null;
             }
-            st.chain.fail(m, why);
             releaseStreamObjects(st);
+            boolean cap = err.startsWith("capture:"), ren = err.startsWith("render:");
+            if (cap || !ren) { st.capChain.fail(cm, err); ci++; }
+            if (ren || !cap) { st.renChain.fail(rm, err); ri++; }
         }
-        return "no WASAPI mode could be opened: " + st.chain.summary();
     }
 
-    private String resolve(WasapiApi.Enumerator en, Stream st, boolean capture) {
+    private static List<WasapiMode> modes(ModeChain c) {
+        List<WasapiMode> l = new ArrayList<>(3);
+        for (WasapiMode m : MODES) if (c.reason(m) == null) l.add(m);
+        return l;
+    }
+
+    private static String summary(ModeChain cap, ModeChain ren) {
+        return "capture " + cap.summary() + "; render " + ren.summary();
+    }
+
+    private String resolve(WasapiApi.Enumerator en, Stream st, Options o, boolean capture) {
         String side = capture ? "capture" : "render";
         int flow = capture ? E_CAPTURE : E_RENDER;
-        String want = capture ? wantIn : wantOut;
+        String want = capture ? o.input() : o.output();
         ComResult<List<MMDeviceEnumerator.DeviceInfo>> lr = en.enumerate(flow);
         if (!lr.ok()) return side + " endpoints: " + name(lr.hr());
         List<MMDeviceEnumerator.DeviceInfo> list = lr.value();
         List<String> names = new ArrayList<>(list.size());
         for (MMDeviceEnumerator.DeviceInfo d : list) names.add(d.name());
         String hit = DeviceNames.resolve(want, names);
+        if (hit == null && o.strictNames())
+            return side + " device '" + want + "' not found";   // 断开后重开：设备真的没了，不悄悄换成默认设备
         ComResult<WasapiApi.Device> dr;
         String name;
         if (hit != null && !hit.isEmpty()) {
@@ -372,53 +477,106 @@ public final class WasapiBackend implements AutoCloseable {
         }
         if (!dr.ok()) return side + " device: " + name(dr.hr());
         WasapiApi.Device dev = dr.value();
-        if (name == null) {
-            String id = dev.id();
-            name = "";
-            for (MMDeviceEnumerator.DeviceInfo d : list) if (d.id().equals(id)) name = d.name();
-        }
+        if (name == null) name = nameOf(list, dev.id());
         if (capture) { st.capDev = dev; st.inName = name; } else { st.renDev = dev; st.outName = name; }
         // 设定的设备没找到：改用系统默认，并告诉玩家实际用的是哪个（与 CoreAudio 相同的提示格式）
         if (hit == null && st.warning.isEmpty())
             st.warning = "gui.riffcraft." + (capture ? "input" : "output") + "_fallback|" + want + "|" + name;
+        if (!capture && o.exclusive()) {
+            String why = renderExclusiveBlocked(en, o, want, hit, dev, name, names);
+            if (why != null) st.renChain.fail(WasapiMode.EXCLUSIVE, why);
+        }
         return null;
     }
 
-    /** 两侧都按同一模式打开；任何一侧不行就整个模式失败（原因带上是哪一侧）。 */
-    private String tryMode(Stream st, WasapiMode m) {
-        String e = openSide(st, m, true);
-        if (e != null) return "capture: " + e;
-        e = openSide(st, m, false);
-        if (e != null) return "render: " + e;
-        return finishStreams(st);
+    /** 渲染能不能独占：只有明确选了输出设备、而且不是 Minecraft 正在用的那个。返回不能的原因或 null。 */
+    private static String renderExclusiveBlocked(WasapiApi.Enumerator en, Options o, String want, String hit,
+                                                 WasapiApi.Device dev, String name, List<String> names) {
+        if (want.isEmpty() || hit == null || hit.isEmpty())
+            return "output is the system default device (Minecraft may be using it)";
+        String mc = o.minecraftDevice();
+        boolean same;
+        if (mc.isEmpty()) {   // Minecraft 跟随系统默认：看我们选的是不是正好就是默认设备
+            ComResult<WasapiApi.Device> def = en.defaultDevice(E_RENDER);
+            if (!def.ok()) return null;
+            try {
+                String id = def.value().id();
+                same = id != null && id.equals(dev.id());
+            } finally {
+                def.value().release();
+            }
+        } else {
+            String mcHit = DeviceNames.resolve(mc, names);
+            same = mcHit != null && mcHit.equals(name);
+        }
+        return same ? "output is the device Minecraft plays through" : null;
     }
 
-    private String openSide(Stream st, WasapiMode m, boolean capture) {
+    private static String nameOf(List<MMDeviceEnumerator.DeviceInfo> list, String id) {
+        for (MMDeviceEnumerator.DeviceInfo d : list) if (d.id().equals(id)) return d.name();
+        return "";
+    }
+
+    /** 激活一个客户端读混音格式与设备周期；这个客户端留着给第一次尝试用。 */
+    private String probeSide(Stream st, boolean capture) {
         WasapiApi.Device dev = capture ? st.capDev : st.renDev;
         ComResult<WasapiApi.Client> cr = dev.activate();
         if (!cr.ok()) return "activate: " + name(cr.hr());
-        setClient(st, capture, cr.value());
-        ComResult<MixFormat> mr = cr.value().mixFormat();
+        WasapiApi.Client c = cr.value();
+        setClient(st, capture, c);
+        ComResult<MixFormat> mr = c.mixFormat();
         if (!mr.ok()) return "GetMixFormat: " + name(mr.hr());
-        MixFormat mix = mr.value();
+        ComResult<AudioClient.DevicePeriod> pr = c.devicePeriod();
+        if (!pr.ok()) return "GetDevicePeriod: " + name(pr.hr());
+        if (capture) { st.capMix = mr.value(); st.capDevPeriod = pr.value(); }
+        else { st.renMix = mr.value(); st.renDevPeriod = pr.value(); }
+        return null;
+    }
+
+    /** 这一侧可用的客户端：探测留下的（还没初始化过），否则新激活一个。 */
+    private static ComResult<WasapiApi.Client> client(Stream st, boolean capture) {
+        WasapiApi.Client c = capture ? st.capClient : st.renClient;
+        if (c != null) return ComResult.of(S_OK, c);
+        ComResult<WasapiApi.Client> cr = (capture ? st.capDev : st.renDev).activate();
+        if (cr.ok()) setClient(st, capture, cr.value());
+        return cr;
+    }
+
+    private String openSide(Stream st, boolean capture, WasapiMode m, Options o) {
+        ComResult<WasapiApi.Client> cr = client(st, capture);
+        if (!cr.ok()) return "activate: " + name(cr.hr());
+        WasapiApi.Client c = cr.value();
+        MixFormat mix = capture ? st.capMix : st.renMix;
         return switch (m) {
-            case EXCLUSIVE -> openExclusive(st, capture, dev, cr.value(), mix);
-            case SHARED_LOW -> openSharedLow(st, capture, cr.value(), mix);
-            case SHARED -> openShared(st, capture, cr.value(), mix);
+            case EXCLUSIVE -> openExclusive(st, capture, c, mix, o);
+            case SHARED_LOW -> openSharedLow(st, capture, c, mix, o);
+            case SHARED -> openShared(st, capture, c, mix);
             default -> "not a WASAPI mode";
         };
     }
 
-    private String openExclusive(Stream st, boolean capture, WasapiApi.Device dev, WasapiApi.Client first, MixFormat mix) {
-        int[] rates = capture ? new int[]{48000, 44100, mix.rate()} : new int[]{st.capFmt.rate()};
-        WasapiApi.Client probe = first;
-        Optional<WasapiFormat.Format> fo = WasapiFormat.negotiate(rates, mix.channels(),
-                f -> probe.isFormatSupportedExclusive(WaveFormatExtensible.encode(f)) == S_OK);
-        if (fo.isEmpty()) return "no supported exclusive format" + (capture ? "" : " at " + st.capFmt.rate() + " Hz");
+    private String openExclusive(Stream st, boolean capture, WasapiApi.Client first, MixFormat mix, Options o) {
+        // 渲染先开：48 k / 44.1 k / 混音采样率里挑设备支持的；采集只能用渲染定下的采样率
+        int[] rates = capture ? new int[]{st.renFmt.rate()} : new int[]{48000, 44100, mix.rate()};
+        int[] realHr = {0};
+        Optional<WasapiFormat.Format> fo = WasapiFormat.negotiate(rates, mix.channels(), f -> {
+            int hr = first.isFormatSupportedExclusive(WaveFormatExtensible.encode(f));
+            if (hr < 0 && hr != AUDCLNT_E_UNSUPPORTED_FORMAT) realHr[0] = hr;   // 设备被占用 / 不允许独占：保留真正原因
+            return hr == S_OK;
+        });
+        if (fo.isEmpty()) {
+            if (realHr[0] != 0) return "IsFormatSupported: " + name(realHr[0]);
+            return "no supported exclusive format" + (capture ? " at " + st.renFmt.rate() + " Hz" : "");
+        }
         WasapiFormat.Format fmt = fo.get();
-        ComResult<AudioClient.DevicePeriod> pr = first.devicePeriod();
-        if (!pr.ok()) return "GetDevicePeriod: " + name(pr.hr());
-        PeriodPlan plan = PeriodPlan.exclusive(pr.value().minHns(), fmt.rate(), blockFrames);
+        AudioClient.DevicePeriod dp = capture ? st.capDevPeriod : st.renDevPeriod;
+        // 共同周期：两侧都独占时先试 max(采集最小, 渲染最小, 块)
+        int floor = o.blockFrames();
+        if (!capture && st.capChain.reason(WasapiMode.EXCLUSIVE) == null)
+            floor = Math.max(floor, PeriodPlan.hnsToFrames(st.capDevPeriod.minHns(), fmt.rate()));
+        if (capture && st.renMode == null && st.renPlan != null && st.renPlan.mode() == WasapiMode.EXCLUSIVE)
+            floor = Math.max(floor, st.renPlan.periodFrames());
+        PeriodPlan plan = PeriodPlan.exclusive(dp.minHns(), fmt.rate(), floor);
         byte[] wf = WaveFormatExtensible.encode(fmt);
         WasapiApi.Client c = first;
         int hr = c.initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, plan.periodHns(), plan.periodHns(), wf);
@@ -426,12 +584,10 @@ public final class WasapiBackend implements AutoCloseable {
             // 微软文档流程：取对齐后的帧数 → 释放 → 重新激活 → 用对齐的时长再初始化
             ComResult<Integer> bs = c.bufferSize();
             if (!bs.ok()) return "GetBufferSize after BUFFER_SIZE_NOT_ALIGNED: " + name(bs.hr());
-            c.release();
-            setClient(st, capture, null);
-            ComResult<WasapiApi.Client> cr = dev.activate();
+            releaseClient(st, capture);
+            ComResult<WasapiApi.Client> cr = client(st, capture);
             if (!cr.ok()) return "re-activate after BUFFER_SIZE_NOT_ALIGNED: " + name(cr.hr());
             c = cr.value();
-            setClient(st, capture, c);
             plan = PeriodPlan.exclusiveRetry(bs.value(), fmt.rate());
             hr = c.initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, plan.periodHns(), plan.periodHns(), wf);
         }
@@ -439,18 +595,25 @@ public final class WasapiBackend implements AutoCloseable {
         return setSide(st, capture, c, fmt, plan);
     }
 
-    private String openSharedLow(Stream st, boolean capture, WasapiApi.Client c, MixFormat mix) {
+    private String openSharedLow(Stream st, boolean capture, WasapiApi.Client c, MixFormat mix, Options o) {
         if (!c.hasClient3()) return "IAudioClient3 unavailable (Windows 10 1607+ needed)";
         Optional<WasapiFormat.Format> fo = mix.toFormat();
         if (fo.isEmpty()) return "unsupported mix format " + mix;
-        if (!capture && mix.rate() != st.capFmt.rate())
-            return "mix rates differ (capture " + st.capFmt.rate() + " Hz, render " + mix.rate() + " Hz)";
+        if (capture && mix.rate() != st.renFmt.rate())
+            return "mix rates differ (capture " + mix.rate() + " Hz, render " + st.renFmt.rate() + " Hz)";
         ComResult<AudioClient.EnginePeriod> ep = c.sharedModeEnginePeriod(mix.raw());
         if (!ep.ok()) return "GetSharedModeEnginePeriod: " + name(ep.hr());
         AudioClient.EnginePeriod e = ep.value();
-        PeriodPlan plan = PeriodPlan.sharedLow(e.fundamentalFrames(), e.minFrames(), e.maxFrames(), blockFrames, mix.rate());
+        PeriodPlan plan = PeriodPlan.sharedLow(e.fundamentalFrames(), e.minFrames(), e.maxFrames(), o.blockFrames(), mix.rate());
         int hr = c.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, plan.periodFrames(), mix.raw());
         if (hr < 0) return "InitializeSharedAudioStream(" + plan.periodFrames() + " frames): " + name(hr);
+        // 引擎周期可能已经被别的程序定了（更大）：按实际的算
+        ComResult<Integer> cur = c.currentSharedModeEnginePeriod();
+        if (cur.ok() && cur.value() > 0 && cur.value() != plan.periodFrames()) {
+            LOG.info("WASAPI {}: requested a {}-frame engine period, the engine runs at {} frames", capture ? "capture" : "render",
+                    plan.periodFrames(), cur.value());
+            plan = new PeriodPlan(WasapiMode.SHARED_LOW, mix.rate(), cur.value(), 2 * cur.value(), 0);
+        }
         return setSide(st, capture, c, fo.get(), plan);
     }
 
@@ -460,15 +623,14 @@ public final class WasapiBackend implements AutoCloseable {
         WasapiFormat.Format fmt = fo.get();
         byte[] wf = mix.raw();
         int flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-        if (!capture && mix.rate() != st.capFmt.rate()) {
-            // 输出设备混音采样率与输入不同：让 Windows 转换（只有普通共享模式支持）
-            fmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, st.capFmt.rate(), mix.channels());
+        if (capture && mix.rate() != st.renFmt.rate()) {
+            // 输入设备混音采样率与输出不同：让 Windows 转换（只有普通共享模式支持）
+            fmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, st.renFmt.rate(), mix.channels());
             wf = WaveFormatExtensible.encode(fmt);
             flags |= AUTOCONVERT_FLAGS;
         }
-        ComResult<AudioClient.DevicePeriod> pr = c.devicePeriod();
-        if (!pr.ok()) return "GetDevicePeriod: " + name(pr.hr());
-        PeriodPlan plan = PeriodPlan.shared(pr.value().defaultHns(), fmt.rate());
+        AudioClient.DevicePeriod dp = capture ? st.capDevPeriod : st.renDevPeriod;
+        PeriodPlan plan = PeriodPlan.shared(dp.defaultHns(), fmt.rate());
         int hr = c.initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, wf);
         if (hr < 0) return "Initialize(shared): " + name(hr);
         return setSide(st, capture, c, fmt, plan);
@@ -485,6 +647,12 @@ public final class WasapiBackend implements AutoCloseable {
 
     private static void setClient(Stream st, boolean capture, WasapiApi.Client c) {
         if (capture) st.capClient = c; else st.renClient = c;
+    }
+
+    private static void releaseClient(Stream st, boolean capture) {
+        WasapiApi.Client c = capture ? st.capClient : st.renClient;
+        if (c != null) c.release();
+        setClient(st, capture, null);
     }
 
     /** 事件 → SetEventHandle → GetService → 流延迟 → 预填静音 → Start。 */
@@ -523,7 +691,7 @@ public final class WasapiBackend implements AutoCloseable {
         return null;
     }
 
-    /** 共享模式从暂停恢复：Reset 清掉旧数据 → 预填 → Start。 */
+    /** 都是共享模式时从暂停恢复：Reset 清掉旧数据 → 预填 → Start。 */
     private String restartKept() {
         Stream st = s;
         int hr = st.capClient.reset();
@@ -536,10 +704,10 @@ public final class WasapiBackend implements AutoCloseable {
     }
 
     private void publish(Stream st) {
-        WasapiDuplex d = new WasapiDuplex(st.capture, st.render, st.renClient, st.capFmt, st.renFmt, channel,
-                st.mode == WasapiMode.EXCLUSIVE, st.capPlan.periodFrames(), st.capBuffer, st.renPlan.periodFrames(), st.renBuffer);
-        info = new Info(st.mode, st.chain, st.capFmt, st.renFmt, st.capPlan, st.renPlan, st.capBuffer, st.renBuffer,
-                st.capLat, st.renLat, st.inName, st.outName, st.warning);
+        WasapiDuplex d = new WasapiDuplex(st.capture, st.render, st.renClient, st.capFmt, st.renFmt, opts.channel(),
+                st.renMode == WasapiMode.EXCLUSIVE, st.capPlan.periodFrames(), st.capBuffer, st.renPlan.periodFrames(), st.renBuffer);
+        info = new Info(st.capMode, st.renMode, st.capChain, st.renChain, st.capFmt, st.renFmt, st.capPlan, st.renPlan,
+                st.capBuffer, st.renBuffer, st.capLat, st.renLat, st.inName, st.outName, st.warning);
         duplex = d;
         d.processor(processor);
         health = Health.OK;
@@ -564,8 +732,8 @@ public final class WasapiBackend implements AutoCloseable {
         st.capStarted = st.renStarted = false;
         if (st.capture != null) { st.capture.release(); st.capture = null; }
         if (st.render != null) { st.render.release(); st.render = null; }
-        if (st.capClient != null) { st.capClient.release(); st.capClient = null; }
-        if (st.renClient != null) { st.renClient.release(); st.renClient = null; }
+        releaseClient(st, true);
+        releaseClient(st, false);
         if (st.capEvent != 0) { api.closeHandle(st.capEvent); st.capEvent = 0; }
         if (st.renEvent != 0) { api.closeHandle(st.renEvent); st.renEvent = 0; }
     }
@@ -588,15 +756,27 @@ public final class WasapiBackend implements AutoCloseable {
 
     public boolean joinTimedOut() { return joinTimedOut; }
 
-    public WasapiMode mode() { Info i = info; return i == null ? null : i.mode(); }
+    public WasapiMode captureMode() { Info i = info; return i == null ? null : i.capMode(); }
 
-    public ModeChain chain() { Info i = info; return i == null ? null : i.chain(); }
+    public WasapiMode renderMode() { Info i = info; return i == null ? null : i.renMode(); }
 
-    public double sampleRate() { Info i = info; return i == null ? 48000 : i.capFmt().rate(); }
+    public ModeChain captureChain() { Info i = info; return i == null ? null : i.capChain(); }
 
+    public ModeChain renderChain() { Info i = info; return i == null ? null : i.renChain(); }
+
+    /** 例如 "capture using exclusive; render using shared-low (exclusive: output is the system default device ...)"。 */
+    public String modeSummary() { Info i = info; return i == null ? "" : summary(i.capChain(), i.renChain()); }
+
+    public double sampleRate() { Info i = info; return i == null ? 48000 : i.renFmt().rate(); }
+
+    /** 渲染周期（帧）。 */
     public int periodFrames() { Info i = info; return i == null ? 0 : i.renPlan().periodFrames(); }
 
+    public int capturePeriodFrames() { Info i = info; return i == null ? 0 : i.capPlan().periodFrames(); }
+
     public WasapiFormat.Format captureFormat() { Info i = info; return i == null ? null : i.capFmt(); }
+
+    public WasapiFormat.Format renderFormat() { Info i = info; return i == null ? null : i.renFmt(); }
 
     public String inputName() { Info i = info; return i == null ? "" : i.inName(); }
 
@@ -604,82 +784,92 @@ public final class WasapiBackend implements AutoCloseable {
 
     public String warning() { Info i = info; return i == null ? "" : i.warning(); }
 
-    /** 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲积压；设备 = 渲染缓冲 + 渲染流延迟。估算值。 */
+    /**
+     * 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲积压 + 等下一次渲染唤醒（最多一个渲染周期）；
+     * 设备 = 渲染缓冲 + 渲染流延迟。估算值。
+     */
     public LatencyEstimate latency() {
         Info i = info;
         if (i == null) return LatencyEstimate.UNKNOWN;
-        double rate = i.capFmt().rate();
+        double rate = i.renFmt().rate();
         WasapiDuplex d = duplex;
+        double renPeriodMs = i.renPlan().periodFrames() * 1000.0 / rate;
         double in = i.capPlan().periodFrames() * 1000.0 / rate + i.capLatHns() / 10_000.0;
-        double block = i.renPlan().periodFrames() * 1000.0 / rate;
-        double queue = d == null ? 0 : d.backlog() * 1000.0 / rate;
+        double queue = (d == null ? 0 : d.backlog() * 1000.0 / rate) + renPeriodMs;
         double dev = i.renBuffer() * 1000.0 / rate + i.renLatHns() / 10_000.0;
-        return new LatencyEstimate(in, block, queue, dev);
+        return new LatencyEstimate(in, renPeriodMs, queue, dev);
     }
 
-    /** 启动时的一行：模式、格式、采样率、周期、缓冲、估算往返延迟、设备名。 */
+    /** 启动时的一行：每侧模式、格式、采样率、周期、缓冲、估算往返延迟、设备名、回退原因。 */
     public String describe() {
         Info i = info;
         if (i == null) return "WASAPI not open";
-        double rate = i.capFmt().rate();
+        double rate = i.renFmt().rate();
         return String.format(Locale.ROOT,
-                "WASAPI started: mode=%s format=%s/%dch -> %s/%dch rate=%d period=%d frames (%.2f ms) in, %d frames (%.2f ms) out, "
-                        + "buffer=%d/%d frames, est. round trip=%.1f ms, in='%s' out='%s' [%s]",
-                i.mode().label(), i.capFmt().kind(), i.capFmt().channels(), i.renFmt().kind(), i.renFmt().channels(), (int) rate,
-                i.capPlan().periodFrames(), i.capPlan().periodFrames() * 1000.0 / rate,
-                i.renPlan().periodFrames(), i.renPlan().periodFrames() * 1000.0 / rate,
-                i.capBuffer(), i.renBuffer(), latency().totalMs(), i.inName(), i.outName(), i.chain().summary());
+                "WASAPI started: capture=%s render=%s format=%s/%dch -> %s/%dch rate=%d period=%d frames (%.2f ms) in, "
+                        + "%d frames (%.2f ms) out, buffer=%d/%d frames, est. round trip=%.1f ms, in='%s' out='%s' [%s]",
+                i.capMode().label(), i.renMode().label(), i.capFmt().kind(), i.capFmt().channels(), i.renFmt().kind(),
+                i.renFmt().channels(), (int) rate, i.capPlan().periodFrames(), i.capPlan().periodFrames() * 1000.0 / rate,
+                i.renPlan().periodFrames(), i.renPlan().periodFrames() * 1000.0 / rate, i.capBuffer(), i.renBuffer(),
+                latency().totalMs(), i.inName(), i.outName(), summary(i.capChain(), i.renChain()));
     }
 
     /** 附在每秒/每分钟电平日志后面的计数。 */
     public String stats() {
         Info i = info;
         WasapiDuplex d = duplex;
-        if (i == null || d == null) return "mode=" + (i == null ? "none" : i.mode().label()) + " (stopped)";
-        return String.format(Locale.ROOT, "mode=%s period=%d glitches=%d underruns=%d drops=%d drift=+%d/-%d ring=%d outPeak=%.3f",
-                i.mode().label(), i.renPlan().periodFrames(), d.glitches(), d.underruns(), d.drops(),
-                d.driftDrops(), d.driftDups(), d.backlog(), d.takeOutPeak());
+        if (i == null || d == null) return "mode=" + (i == null ? "none" : i.capMode().label() + "/" + i.renMode().label()) + " (stopped)";
+        return String.format(Locale.ROOT, "mode=%s/%s period=%d/%d glitches=%d underruns=%d drops=%d drift=+%d/-%d ring=%d outPeak=%.3f",
+                i.capMode().label(), i.renMode().label(), i.capPlan().periodFrames(), i.renPlan().periodFrames(),
+                d.glitches(), d.underruns(), d.drops(), d.driftDrops(), d.driftDups(), d.backlog(), d.takeOutPeak());
     }
 
     private static String name(int hr) { return WasapiIds.name(hr); }
 
     // ================================================================ 设备列表（K 菜单）
 
-    public static List<String> listInputDevices() throws Exception { return listDevices(new NativeWasapiApi(), true); }
-
-    public static List<String> listOutputDevices() throws Exception { return listDevices(new NativeWasapiApi(), false); }
-
     /**
-     * 在一个新的工作线程上（CoInitializeEx(MTA)）枚举设备名：调用者可能是渲染线程，它已经是 STA（GLFW 的 OleInitialize）。
+     * 在一个新的工作线程上（CoInitializeEx(MTA)）枚举设备名，不阻塞调用者：调用者可能是渲染线程（GLFW 的 OleInitialize
+     * 让它是 STA，而且不能卡）。完成后在工作线程上回调 done 或 failed。
      */
-    static List<String> listDevices(WasapiApi api, boolean input) throws Exception {
-        AtomicReference<List<String>> out = new AtomicReference<>();
-        AtomicReference<Throwable> err = new AtomicReference<>();
+    public static Thread enumerateAsync(WasapiApi api, boolean input, Consumer<List<String>> done, Consumer<Throwable> failed) {
         Thread t = new Thread(() -> {
             boolean init = false;
+            List<String> names = null;
+            Throwable err = null;
             try {
                 int hr = api.coInitializeMta();
                 init = hr >= 0;
-                if (!init && hr != RPC_E_CHANGED_MODE) throw new IllegalStateException("CoInitializeEx: " + name(hr));
+                if (!init) throw new IllegalStateException("CoInitializeEx: " + name(hr));
                 ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
                 if (!er.ok()) throw new IllegalStateException("device enumerator: " + name(er.hr()));
                 try {
                     ComResult<List<MMDeviceEnumerator.DeviceInfo>> lr = er.value().enumerate(input ? E_CAPTURE : E_RENDER);
                     if (!lr.ok()) throw new IllegalStateException("EnumAudioEndpoints: " + name(lr.hr()));
-                    List<String> names = new ArrayList<>();
+                    names = new ArrayList<>();
                     for (MMDeviceEnumerator.DeviceInfo d : lr.value()) names.add(d.name());
-                    out.set(names);
                 } finally {
                     er.value().release();
                 }
             } catch (Throwable e) {
-                err.set(e);
+                err = e;
             } finally {
-                if (init) api.coUninitialize();
+                if (init) {
+                    try { api.coUninitialize(); } catch (Throwable ignored) { /* 尽力 */ }
+                }
             }
+            if (err != null) failed.accept(err); else done.accept(names);
         }, THREAD_NAME + "-Enum");
         t.setDaemon(true);
         t.start();
+        return t;
+    }
+
+    /** 同步版本（等最多 3 秒）；测试和非渲染线程用。 */
+    public static List<String> listDevices(WasapiApi api, boolean input) throws Exception {
+        AtomicReference<List<String>> out = new AtomicReference<>();
+        AtomicReference<Throwable> err = new AtomicReference<>();
+        Thread t = enumerateAsync(api, input, out::set, err::set);
         t.join(3000);
         if (t.isAlive()) throw new IllegalStateException("WASAPI device enumeration timed out");
         if (err.get() != null) throw new IllegalStateException(err.get().getMessage(), err.get());

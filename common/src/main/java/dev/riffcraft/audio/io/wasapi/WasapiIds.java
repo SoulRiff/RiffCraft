@@ -27,7 +27,10 @@ public final class WasapiIds {
     public static final int E_POINTER = 0x80004003;
     public static final int E_NOTFOUND = 0x80070490; // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)：无默认设备
     public static final int RPC_E_CHANGED_MODE = 0x80010106;
+    public static final int AUDCLNT_E_NOT_INITIALIZED = 0x88890001;
     public static final int AUDCLNT_E_DEVICE_INVALIDATED = 0x88890004;
+    public static final int AUDCLNT_E_BUFFER_TOO_LARGE = 0x88890006;
+    public static final int AUDCLNT_E_EVENTHANDLE_NOT_SET = 0x88890014;
     public static final int AUDCLNT_E_UNSUPPORTED_FORMAT = 0x88890008;
     public static final int AUDCLNT_E_DEVICE_IN_USE = 0x8889000A;
     public static final int AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED = 0x8889000E;
@@ -62,7 +65,10 @@ public final class WasapiIds {
             case E_POINTER -> "E_POINTER";
             case E_NOTFOUND -> "E_NOTFOUND";
             case RPC_E_CHANGED_MODE -> "RPC_E_CHANGED_MODE";
+            case AUDCLNT_E_NOT_INITIALIZED -> "AUDCLNT_E_NOT_INITIALIZED";
             case AUDCLNT_E_DEVICE_INVALIDATED -> "AUDCLNT_E_DEVICE_INVALIDATED";
+            case AUDCLNT_E_BUFFER_TOO_LARGE -> "AUDCLNT_E_BUFFER_TOO_LARGE";
+            case AUDCLNT_E_EVENTHANDLE_NOT_SET -> "AUDCLNT_E_EVENTHANDLE_NOT_SET";
             case AUDCLNT_E_UNSUPPORTED_FORMAT -> "AUDCLNT_E_UNSUPPORTED_FORMAT";
             case AUDCLNT_E_DEVICE_IN_USE -> "AUDCLNT_E_DEVICE_IN_USE";
             case AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED -> "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED";
