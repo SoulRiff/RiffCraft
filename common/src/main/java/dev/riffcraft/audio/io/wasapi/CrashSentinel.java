@@ -16,9 +16,10 @@ public final class CrashSentinel {
 
     private final Path lock;
     private final LongSupplier clockNanos;
-    private long initNanos;
-    private boolean armed;
-    private boolean healthy;
+    // volatile：引擎线程写，JVM 退出钩子线程也会 disarm
+    private volatile long initNanos;
+    private volatile boolean armed;
+    private volatile boolean healthy;
 
     public CrashSentinel(Path lock, LongSupplier clockNanos) {
         this.lock = lock;
@@ -52,6 +53,7 @@ public final class CrashSentinel {
             if (parent != null) Files.createDirectories(parent);
             Files.write(lock, "wasapi-init\n".getBytes(StandardCharsets.UTF_8));
             initNanos = clockNanos.getAsLong();
+            healthy = false;   // 每次（重新）初始化都重新计时：上一条流"健康"过不代表这一次也是
             armed = true;
             return true;
         } catch (IOException | RuntimeException e) {

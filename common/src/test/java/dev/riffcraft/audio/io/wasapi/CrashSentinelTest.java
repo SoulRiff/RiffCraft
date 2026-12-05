@@ -28,6 +28,22 @@ class CrashSentinelTest {
         assertTrue(s.markHealthy(now[0] + 6 * S)); // 幂等
     }
 
+    /** 同一个哨兵给下一条流重新武装：要重新计时、重新删锁（上一条流健康过不算数）。 */
+    @Test void reArmAfterHealthyStartsOver() {
+        Path lock = dir.resolve("riffcraft-wasapi.lock");
+        long[] now = {0};
+        CrashSentinel s = new CrashSentinel(lock, () -> now[0]);
+        s.beforeInit();
+        assertTrue(s.markHealthy(5 * S));
+        now[0] = 100 * S;
+        s.beforeInit();
+        assertTrue(Files.exists(lock));
+        assertFalse(s.markHealthy(101 * S));
+        assertTrue(Files.exists(lock));
+        assertTrue(s.markHealthy(105 * S));
+        assertFalse(Files.exists(lock));
+    }
+
     @Test void leftoverDetectedByNextRun() {
         Path lock = dir.resolve("riffcraft-wasapi.lock");
         new CrashSentinel(lock, System::nanoTime).beforeInit(); // 模拟崩溃：未 markHealthy
