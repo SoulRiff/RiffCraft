@@ -196,10 +196,10 @@ public class AudioSettingsScreen extends Screen {
         String backend = ClientConfig.BACKEND.get();
         inputs = new ArrayList<>();
         inputs.add("");
-        inputs.addAll(AudioEngine.listInputDevices(backend));
+        inputs.addAll(ClientAudio.ENGINE.inputDevices(backend));
         outputs = new ArrayList<>();
         outputs.add("");
-        outputs.addAll(AudioEngine.listOutputDevices(backend));
+        outputs.addAll(ClientAudio.ENGINE.outputDevices(backend));
         String in = dev.riffcraft.audio.io.DeviceNames.resolve(ClientConfig.INPUT_DEVICE.get(), inputs.subList(1, inputs.size()));
         inputIndex = Math.max(0, inputs.indexOf(in == null ? ClientConfig.INPUT_DEVICE.get() : in));
         outputIndex = Math.max(0, outputs.indexOf(ClientConfig.OUTPUT_DEVICE.get()));

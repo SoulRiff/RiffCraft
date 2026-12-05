@@ -30,7 +30,11 @@ import net.minecraft.world.phys.Vec3;
 /** 管理本地玩家的弹奏状态，每 tick 把世界里的效果器板/箱头状态整理成信号链快照。 */
 public final class ClientAudio {
     public static final AudioEngine ENGINE = new AudioEngine();
-    static { ENGINE.setWasapiExclusive(ClientConfig.WASAPI_EXCLUSIVE::get); }
+    static {
+        ENGINE.setWasapiExclusive(ClientConfig.WASAPI_EXCLUSIVE::get);
+        // WASAPI 渲染不在 Minecraft 自己的输出设备上独占（否则游戏声音会被挤掉）
+        ENGINE.setMinecraftOutputDevice(() -> net.minecraft.client.Minecraft.getInstance().options.soundDevice().get());
+    }
     private static boolean playing;
     private static ChainConfig lastConfig = ChainConfig.DRY;
     private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> playDimension;

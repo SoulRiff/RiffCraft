@@ -11,12 +11,17 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 引擎接入 WASAPI（假绑定层）：成功运行、暂存/恢复、失败退回 OpenAL、崩溃哨兵、断开/卡住语义。 */
+/** 引擎接入 WASAPI（假绑定层）：运行、暂存/恢复、退回 OpenAL、崩溃哨兵、断开/卡住、锁定与重试、K 菜单设备列表。 */
 class AudioEngineWasapiTest {
+    private static final String IN = "Microphone (JAM BUDDY II)", OUT = "Speakers (JAM BUDDY II)";
+    private static final List<String> FALLBACK_LIST = List.of("", "OpenAL Soft on Fallback");
     @TempDir Path dir;
 
     /** "OpenAL" 替身：一直读到静音块。 */
@@ -32,26 +37,35 @@ class AudioEngineWasapiTest {
     }
 
     private final AtomicInteger created = new AtomicInteger();
+    private volatile long ackTimeoutMs = 2000;
+
+    private Path lock() { return dir.resolve("riffcraft-wasapi.lock"); }
+    private Path enumLock() { return dir.resolve("riffcraft-wasapi-enum.lock"); }
 
     private AudioEngine engine(FakeWasapi f) {
         AudioEngine e = new AudioEngine();
-        e.testWasapiFactory = () -> { created.incrementAndGet(); return new WasapiBackend(f, 2000, 500); };
+        e.testWasapiFactory = () -> { created.incrementAndGet(); return new WasapiBackend(f, ackTimeoutMs, 500); };
+        e.testWasapiApi = () -> f;
         e.testBackendFactory = FallbackFake::new;
-        e.wasapiSentinel = new CrashSentinel(dir.resolve("riffcraft-wasapi.lock"), System::nanoTime);
+        e.testFallbackLister = input -> FALLBACK_LIST;
+        e.wasapiSentinel = new CrashSentinel(lock(), System::nanoTime);
+        e.wasapiEnumSentinel = new CrashSentinel(enumLock(), System::nanoTime);
         FallbackFake.opens.set(0);
         return e;
     }
 
     private static void waitFor(java.util.function.BooleanSupplier c) throws Exception {
-        long end = System.currentTimeMillis() + 4000;
+        long end = System.currentTimeMillis() + 5000;
         while (!c.getAsBoolean()) {
             if (System.currentTimeMillis() > end) fail("timed out");
             Thread.sleep(5);
         }
     }
 
-    private static void start(AudioEngine e) {
-        e.start("", "", "wasapi", 0, 128, 1, 1, -100);
+    private static void start(AudioEngine e) { start(e, "", "", 128); }
+
+    private static void start(AudioEngine e, String in, String out, int block) {
+        e.start(in, out, "wasapi", 0, block, 1, 1, -100);
     }
 
     @Test
@@ -62,23 +76,38 @@ class AudioEngineWasapiTest {
         waitFor(() -> "OK".equals(e.status()));
         assertTrue(e.backendName().startsWith("WASAPI"), e.backendName());
         assertTrue(e.isRunning());
-        assertTrue(Files.exists(dir.resolve("riffcraft-wasapi.lock")), "armed during the first 5 s");
+        assertTrue(Files.exists(lock()), "armed during the first 5 s");
         assertEquals(0, FallbackFake.opens.get());
         e.stop();
         waitFor(e::devicesKept);
-        assertFalse(Files.exists(dir.resolve("riffcraft-wasapi.lock")), "disarmed when stopped");
-        // 再开始：从暂存恢复，不新建后端
+        assertFalse(Files.exists(lock()), "disarmed when stopped");
         start(e);
         waitFor(() -> "OK".equals(e.status()) && e.isRunning());
-        assertEquals(1, created.get());
+        assertEquals(1, created.get(), "resumed from park, not re-created");
         e.stop();
         waitFor(e::devicesKept);
         e.shutdown();
         waitFor(() -> f.totalLive() == 0);
     }
 
+    /** I5：DSP 采样率跟着设备走（44.1 kHz 的设备就按 44100 处理）。 */
     @Test
-    void wasapiFailureFallsBackToOpenAlWithReason() throws Exception {
+    void dspRateFollowsA441kDevice() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.captureMix = FakeWasapi.mix(44100, 2);
+        f.renderMix = FakeWasapi.mix(44100, 2);
+        f.exclusiveKinds = java.util.EnumSet.noneOf(dev.riffcraft.audio.io.wasapi.WasapiFormat.Kind.class);
+        AudioEngine e = engine(f);
+        start(e);
+        waitFor(() -> "OK".equals(e.status()));
+        assertEquals(44100f, e.dspRate());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    @Test
+    void wasapiFailureFallsBackToOpenAlWithReasonButIsRetriedNextTime() throws Exception {
         FakeWasapi f = new FakeWasapi();
         f.fail("createEnumerator", WasapiIds.E_NOINTERFACE);
         AudioEngine e = engine(f);
@@ -86,56 +115,181 @@ class AudioEngineWasapiTest {
         waitFor(() -> FallbackFake.opens.get() == 1 && "OK".equals(e.status()));
         assertEquals("OpenAL", e.backendName());
         assertTrue(e.warning().contains("WASAPI"), e.warning());
-        assertFalse(Files.exists(dir.resolve("riffcraft-wasapi.lock")));
+        assertFalse(Files.exists(lock()));
         e.stop();
+        waitFor(() -> !e.isRunning());
+        // I6：普通失败不锁定：下次开始照样再试 WASAPI
+        f.clearFail("createEnumerator");
+        start(e);
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.backendName().startsWith("WASAPI"));
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** I6：只有"卡死"（打开等不到应答）才在本次游戏里锁定；改设置或 retryWasapi() 解除。 */
+    @Test
+    void hangLocksOutUntilSettingsChangeOrRetry() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean blockOnce = new AtomicBoolean(true);
+        f.onCreateEnumerator = () -> {
+            if (blockOnce.getAndSet(false)) {
+                try { release.await(); } catch (InterruptedException ignored) { }
+            }
+        };
+        ackTimeoutMs = 300;
+        AudioEngine e = engine(f);
+        try {
+            start(e);
+            waitFor(() -> FallbackFake.opens.get() == 1 && "OK".equals(e.status()));
+            e.stop();
+            waitFor(() -> !e.isRunning());
+            start(e);   // 同一套设置：不再试 WASAPI
+            waitFor(() -> FallbackFake.opens.get() >= 1 && "OK".equals(e.status()) && e.isRunning());
+            Thread.sleep(100);
+            assertEquals(1, created.get());
+            e.stop();
+            waitFor(() -> !e.isRunning());
+            start(e, "", "", 256);   // 改了缓冲：解除锁定
+            waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.backendName().startsWith("WASAPI"));
+            e.stop();
+            waitFor(() -> !e.isRunning());
+            // 再锁一次，然后用 retryWasapi() 解除
+            blockOnce.set(true);
+            start(e);
+            waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && "OpenAL".equals(e.backendName()));
+            e.stop();
+            waitFor(() -> !e.isRunning());
+            e.retryWasapi();
+            start(e);
+            waitFor(() -> created.get() == 4 && "OK".equals(e.status()) && e.backendName().startsWith("WASAPI"));
+            e.stop();
+        } finally {
+            release.countDown();
+        }
         e.shutdown();
         waitFor(() -> f.totalLive() == 0);
     }
 
     @Test
     void leftOverLockSkipsWasapiForThisRunAndRaisesTheNotice() throws Exception {
-        Files.writeString(dir.resolve("riffcraft-wasapi.lock"), "wasapi-init\n");
+        Files.writeString(lock(), "wasapi-init\n");
         FakeWasapi f = new FakeWasapi();
         AudioEngine e = engine(f);
         start(e);
         waitFor(() -> FallbackFake.opens.get() == 1 && "OK".equals(e.status()));
         assertEquals(0, created.get(), "WASAPI not attempted after a crash");
         assertTrue(e.wasapiCrashNotice());
-        assertFalse(Files.exists(dir.resolve("riffcraft-wasapi.lock")));
+        assertFalse(Files.exists(lock()));
         e.stop();
-        // 同一次游戏里再开始也不碰 WASAPI
         start(e);
         waitFor(() -> FallbackFake.opens.get() >= 1 && "OK".equals(e.status()) && e.isRunning());
         assertEquals(0, created.get());
         e.stop();
+        // I3：K 菜单设备列表也不碰 WASAPI
+        assertEquals(FALLBACK_LIST, e.inputDevices("wasapi"));
+        assertEquals(0, f.enumerators.get());
+    }
+
+    @Test
+    void leftOverEnumerationLockAlsoDisablesWasapi() throws Exception {
+        Files.writeString(enumLock(), "wasapi-init\n");
+        FakeWasapi f = new FakeWasapi();
+        AudioEngine e = engine(f);
+        assertEquals(FALLBACK_LIST, e.inputDevices("wasapi"));
+        assertTrue(e.wasapiCrashNotice());
+        assertEquals(0, f.enumerators.get());
+    }
+
+    /** I3：原生枚举期间武装哨兵（独立的锁文件），完成后解除；结果缓存。 */
+    @Test
+    void deviceListingIsGuardedByTheSentinelAndCached() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        AtomicBoolean lockSeen = new AtomicBoolean();
+        f.onEnumerate = () -> lockSeen.set(Files.exists(enumLock()));
+        AudioEngine e = engine(f);
+        List<String> in = e.inputDevices("wasapi");
+        waitFor(() -> e.inputDevices("wasapi").contains("Microphone (JAM BUDDY II)"));
+        assertTrue(lockSeen.get(), "sentinel armed during native enumeration");
+        waitFor(e::wasapiListingIdle);
+        assertFalse(Files.exists(enumLock()), "disarmed after enumeration");
+        assertNotNull(in);
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** I3 / M13：枚举很慢时 K 菜单（渲染线程）不会被卡住：先给备用列表，之后给缓存。 */
+    @Test
+    void slowEnumerationNeverBlocksTheCaller() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.onEnumerate = () -> { try { Thread.sleep(800); } catch (InterruptedException ignored) { } };
+        AudioEngine e = engine(f);
+        long t0 = System.nanoTime();
+        List<String> first = e.inputDevices("wasapi");
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        assertTrue(ms < 600, "blocked " + ms + " ms");
+        assertEquals(FALLBACK_LIST, first);
+        waitFor(() -> e.inputDevices("wasapi").contains("Microphone (JAM BUDDY II)"));
+        waitFor(e::wasapiListingIdle);
     }
 
     @Test
     void healthyAfterFiveSecondsDeletesTheLockWhileRunning() throws Exception {
         FakeWasapi f = new FakeWasapi();
         AudioEngine e = engine(f);
-        // 哨兵时钟往回拨 10 秒：初始化时刻看起来是 10 秒前，第一轮监视就算健康
-        e.wasapiSentinel = new CrashSentinel(dir.resolve("riffcraft-wasapi.lock"), () -> System.nanoTime() - 10_000_000_000L);
+        e.wasapiSentinel = new CrashSentinel(lock(), () -> System.nanoTime() - 10_000_000_000L);
         start(e);
         waitFor(() -> "OK".equals(e.status()));
-        waitFor(() -> !Files.exists(dir.resolve("riffcraft-wasapi.lock")));
+        waitFor(() -> !Files.exists(lock()));
         assertTrue(e.isRunning());
         e.stop();
         e.shutdown();
         waitFor(() -> f.totalLive() == 0);
     }
 
+    /** M2：DEVICE_INVALIDATED（格式变了 / 被别的程序独占）先按名字重开一次，成功就接着弹。 */
     @Test
-    void deviceInvalidatedReportsDisconnected() throws Exception {
+    void invalidatedDeviceIsReopenedByNameOnce() throws Exception {
         FakeWasapi f = new FakeWasapi();
         AudioEngine e = engine(f);
-        start(e);
+        start(e, IN, OUT, 128);
         waitFor(() -> "OK".equals(e.status()));
+        f.onCreateEnumerator = () -> f.renderHr = WasapiIds.S_OK;   // 重开时设备又好了
+        f.renderHr = WasapiIds.AUDCLNT_E_DEVICE_INVALIDATED;
+        waitFor(() -> created.get() == 2);
+        Thread.sleep(200);
+        assertTrue(e.isRunning());
+        assertEquals("OK", e.status());
+        assertEquals(0, FallbackFake.opens.get());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** M2 / I4：设备真的没了（重开时按名字找不到）→ 报断开，不退回 OpenAL、不锁定 WASAPI。 */
+    @Test
+    void goneDeviceReportsDisconnectedWithoutFallbackOrLockOut() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        AudioEngine e = engine(f);
+        start(e, IN, OUT, 128);
+        waitFor(() -> "OK".equals(e.status()));
+        f.onCreateEnumerator = () -> f.renderDevices.removeIf(d -> d.name().equals(OUT));
         f.renderHr = WasapiIds.AUDCLNT_E_DEVICE_INVALIDATED;
         waitFor(() -> "gui.riffcraft.device_disconnected".equals(e.status()));
         waitFor(() -> !e.isRunning());
+        assertEquals(0, FallbackFake.opens.get());
         waitFor(() -> f.totalLive() == 0);
         assertFalse(e.devicesKept(), "a disconnected stream is closed, not parked");
+        // 插回去再开始：照样用 WASAPI
+        f.onCreateEnumerator = null;
+        f.renderHr = WasapiIds.S_OK;
+        f.renderDevices.add(new dev.riffcraft.audio.io.wasapi.MMDeviceEnumerator.DeviceInfo("ren-1", OUT));
+        int c = created.get();
+        start(e, IN, OUT, 128);
+        waitFor(() -> created.get() == c + 1 && "OK".equals(e.status()) && e.backendName().startsWith("WASAPI"));
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
     }
 
     @Test
@@ -148,6 +302,21 @@ class AudioEngineWasapiTest {
         waitFor(() -> "gui.riffcraft.input_stalled".equals(e.status()));
         assertEquals(2, created.get(), "reopened once before giving up");
         waitFor(() -> !e.isRunning());
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** I4：卡住后重开失败 → 报 input_stalled，不悄悄换成 OpenAL。 */
+    @Test
+    void failedStallReopenReportsStalledNotOpenAl() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        AudioEngine e = engine(f);
+        start(e);
+        waitFor(() -> "OK".equals(e.status()));
+        f.onCreateEnumerator = () -> f.fail("createEnumerator", WasapiIds.E_NOINTERFACE);
+        f.waitMode = 1;
+        waitFor(() -> "gui.riffcraft.input_stalled".equals(e.status()));
+        waitFor(() -> !e.isRunning());
+        assertEquals(0, FallbackFake.opens.get());
         waitFor(() -> f.totalLive() == 0);
     }
 }

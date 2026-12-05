@@ -32,6 +32,18 @@ public final class AudioEngine implements Runnable {
     java.util.function.Supplier<WasapiBackend> testWasapiFactory;
     /** WASAPI 崩溃哨兵（null = 第一次用 WASAPI 时按配置目录创建）；测试可以换成临时目录里的。 */
     CrashSentinel wasapiSentinel;
+    /** K 菜单枚举设备用的哨兵（单独的锁文件：和流的哨兵互不干扰）；测试可换。 */
+    CrashSentinel wasapiEnumSentinel;
+    /** 仅测试用：K 菜单枚举设备用的绑定层（非空时不管是什么系统都走 WASAPI 列表）。 */
+    java.util.function.Supplier<dev.riffcraft.audio.io.wasapi.WasapiApi> testWasapiApi;
+    /** 仅测试用：备用（OpenAL / Java Sound）设备列表。 */
+    java.util.function.Function<Boolean, List<String>> testFallbackLister;
+
+    /** 测试用：没有正在跑的 WASAPI 设备枚举。 */
+    boolean wasapiListingIdle() { return wasapiEnumerating.isEmpty(); }
+
+    /** 测试用：当前 DSP 采样率（跟着设备走）。 */
+    float dspRate() { return sampleRate; }
     public static final float DEFAULT_SAMPLE_RATE = 48000f;
     private static final int MAX_PEDALS = 16;
 
@@ -78,8 +90,16 @@ public final class AudioEngine implements Runnable {
      * WASAPI 打不开的那套设置（backendKey+声道+独占开关）：本次游戏里不再重试，直接用 OpenAL，OpenAL 的预热/暂存照常
      * （否则每次开始演奏都要先关掉暂存的 OpenAL 再试 WASAPI，又回到"开设备卡画面"）。改设置或重启游戏会再试。
      */
-    private String wasapiFailedKey = "", wasapiFailedReason = "";
+    private volatile String wasapiFailedKey = "";
+    private String wasapiFailedReason = "", lastWasapiKey = "";
+    /** 本次游戏里 WASAPI 打开失败过（K 菜单改列 OpenAL 的设备）；retryWasapi() 清掉。 */
+    private volatile boolean wasapiFailedThisSession;
+    private volatile java.util.function.Supplier<String> minecraftOutputDevice = () -> "";
     private CaptureStallPolicy wasapiStalls = new CaptureStallPolicy();
+    /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
+    private enum Reopen { NONE, STALL, DISCONNECT }
+    private Reopen wasapiReopen = Reopen.NONE;
+    private boolean wasapiDisconnectReopenUsed;
 
     private String deviceName = "", outputDeviceName = "", backendChoice = "auto";
     private volatile LatencyEstimate latency = LatencyEstimate.UNKNOWN;
@@ -122,10 +142,8 @@ public final class AudioEngine implements Runnable {
         return new String[]{"auto", "openal", "javasound"};
     }
 
+    /** 非 WASAPI 的输入设备列表（CoreAudio / OpenAL / Java Sound）。Windows 上的 WASAPI 列表见 {@link #inputDevices}。 */
     public static List<String> listInputDevices(String backend) {
-        if (useWasapi(backend)) {
-            try { return WasapiBackend.listInputDevices(); } catch (Throwable t) { LOG.warn("WASAPI device list failed", t); }
-        }
         if (useCoreAudio(backend)) {
             try { return CoreAudioBackend.listInputDevices(); } catch (Throwable t) { LOG.warn("CoreAudio device list failed", t); }
         }
@@ -136,9 +154,6 @@ public final class AudioEngine implements Runnable {
     }
 
     public static List<String> listOutputDevices(String backend) {
-        if (useWasapi(backend)) {
-            try { return WasapiBackend.listOutputDevices(); } catch (Throwable t) { LOG.warn("WASAPI device list failed", t); }
-        }
         if (useCoreAudio(backend)) {
             try { return CoreAudioBackend.listOutputDevices(); } catch (Throwable t) { LOG.warn("CoreAudio device list failed", t); }
         }
@@ -146,6 +161,102 @@ public final class AudioEngine implements Runnable {
             try { return OpenAlBackend.listOutputDevices(); } catch (Throwable t) { LOG.warn("OpenAL device list failed", t); }
         }
         return JavaSoundBackend.listOutputDevices();
+    }
+
+    // ---- K 菜单设备列表（WASAPI：异步枚举 + 缓存，渲染线程最多等 300 ms，不会被卡 3 秒） ----
+    private final java.util.Map<Boolean, List<String>> wasapiDeviceCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<Boolean> wasapiEnumerating = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Object wasapiCacheLock = new Object();
+    private int wasapiEnumArmed;
+    static final long DEVICE_LIST_WAIT_MS = 300;
+
+    /** K 菜单的输入设备列表。Windows 上 auto / wasapi 列 WASAPI 的设备名（崩溃过或本次失败过就列 OpenAL 的）。 */
+    public List<String> inputDevices(String backend) { return devices(backend, true); }
+
+    public List<String> outputDevices(String backend) { return devices(backend, false); }
+
+    private List<String> devices(String backend, boolean input) {
+        boolean wasapi = testWasapiApi != null ? !"openal".equals(backend) && !"javasound".equals(backend) : useWasapi(backend);
+        if (wasapi) {
+            try {
+                wasapiSentinel();   // 第一次：检查上次有没有在 WASAPI 里崩溃
+                if (!wasapiDisabledByCrash && !wasapiFailedThisSession) {
+                    refreshWasapiDevices(input);
+                    List<String> c = wasapiDeviceCache.get(input);
+                    if (c == null) {
+                        long end = System.nanoTime() + DEVICE_LIST_WAIT_MS * 1_000_000L;
+                        synchronized (wasapiCacheLock) {
+                            while ((c = wasapiDeviceCache.get(input)) == null && wasapiEnumerating.contains(input)) {
+                                long left = (end - System.nanoTime()) / 1_000_000L;
+                                if (left <= 0) break;
+                                wasapiCacheLock.wait(left);
+                            }
+                        }
+                    }
+                    if (c != null) return c;
+                }
+            } catch (Throwable t) {
+                LOG.warn("WASAPI device list failed", t);
+            }
+        }
+        if (testFallbackLister != null) return testFallbackLister.apply(input);
+        return input ? listInputDevices(backend) : listOutputDevices(backend);
+    }
+
+    /** 在后台线程上枚举（崩溃哨兵武装着），完成后更新缓存；同一方向同时只跑一个。 */
+    private void refreshWasapiDevices(boolean input) {
+        if (!wasapiEnumerating.add(input)) return;
+        dev.riffcraft.audio.io.wasapi.WasapiApi api = testWasapiApi != null ? testWasapiApi.get()
+                : new dev.riffcraft.audio.io.wasapi.NativeWasapiApi();
+        Thread t = new Thread(() -> {
+            boolean finished = false;
+            try {
+                armEnumSentinel();
+                wasapiDeviceCache.put(input, List.copyOf(WasapiBackend.listDevices(api, input)));
+                finished = true;
+            } catch (Throwable e) {
+                // 超时（原生调用卡住）：哨兵留着武装——如果接着崩溃，下次启动能发现；正常退出时关闭钩子会解除
+                finished = !(e.getMessage() != null && e.getMessage().contains("timed out"));
+                LOG.warn("WASAPI device list failed: {}", e.toString());
+            } finally {
+                if (finished) disarmEnumSentinel();
+                wasapiEnumerating.remove(input);
+                synchronized (wasapiCacheLock) { wasapiCacheLock.notifyAll(); }
+            }
+        }, "RiffCraft-WASAPI-List");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 输入、输出两个枚举可能同时在跑：计数，第一个武装、最后一个解除。 */
+    private synchronized void armEnumSentinel() {
+        wasapiSentinel();   // 确保已创建、已检查残留
+        if (wasapiEnumArmed++ == 0) wasapiEnumSentinel.beforeInit();
+    }
+
+    private synchronized void disarmEnumSentinel() {
+        if (wasapiEnumArmed > 0 && --wasapiEnumArmed == 0) wasapiEnumSentinel.disarm();
+    }
+
+    /** K 菜单"重新尝试 WASAPI"按钮（Task 4）：清掉本次游戏里的失败记录（崩溃哨兵的禁用不清）。 */
+    public void retryWasapi() {
+        wasapiFailedKey = "";
+        wasapiFailedThisSession = false;
+        wasapiDeviceCache.clear();
+    }
+
+    /** Minecraft 声音设置里的输出设备（"" = 系统默认）：WASAPI 渲染不在这个设备上独占。 */
+    public void setMinecraftOutputDevice(java.util.function.Supplier<String> source) {
+        minecraftOutputDevice = source == null ? () -> "" : source;
+    }
+
+    private String minecraftDevice() {
+        try {
+            String d = minecraftOutputDevice.get();
+            return d == null ? "" : d;
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** 开始演奏（立刻返回；设备在音频线程里打开或从暂存里恢复）。 */
@@ -478,25 +589,30 @@ public final class AudioEngine implements Runnable {
     }
 
     /** 第一次用到时创建哨兵并检查上次有没有崩溃（consumeLeftOver 一定在任何 beforeInit 之前）。 */
-    private CrashSentinel wasapiSentinel() {
-        if (wasapiSentinel == null) {
-            java.nio.file.Path lock = null;
+    private synchronized CrashSentinel wasapiSentinel() {
+        if (wasapiSentinel == null || wasapiEnumSentinel == null) {
+            java.nio.file.Path dir = null;
             try {
-                lock = dev.riffcraft.platform.Platform.get().configDir().resolve("riffcraft-wasapi.lock");
+                dir = dev.riffcraft.platform.Platform.get().configDir();
             } catch (Throwable t) {
                 LOG.warn("No config directory for the WASAPI crash sentinel; running without it", t);
             }
-            wasapiSentinel = new CrashSentinel(lock, System::nanoTime);
+            if (wasapiSentinel == null)
+                wasapiSentinel = new CrashSentinel(dir == null ? null : dir.resolve("riffcraft-wasapi.lock"), System::nanoTime);
+            if (wasapiEnumSentinel == null)
+                wasapiEnumSentinel = new CrashSentinel(dir == null ? null : dir.resolve("riffcraft-wasapi-enum.lock"), System::nanoTime);
         }
         if (!wasapiCrashChecked) {
             wasapiCrashChecked = true;
-            CrashSentinel s = wasapiSentinel;
-            if (s.consumeLeftOver()) {
+            CrashSentinel s = wasapiSentinel, e = wasapiEnumSentinel;
+            boolean stream = s.consumeLeftOver(), list = e.consumeLeftOver();   // 两个都要消费掉
+            if (stream || list) {
                 wasapiDisabledByCrash = true;
-                LOG.warn("The previous session crashed while WASAPI was starting or running; using OpenAL for this session");
+                LOG.warn("The previous session crashed while WASAPI was {}; using OpenAL for this session",
+                        stream ? "starting or running" : "listing devices");
             }
-            try {   // 正常退出游戏时（还在演奏、不到 5 秒）不要留下锁文件被误判为崩溃；原生崩溃不会跑这个钩子
-                Runtime.getRuntime().addShutdownHook(new Thread(s::disarm, "RiffCraft-WASAPI-Sentinel"));
+            try {   // 正常退出游戏时不要留下锁文件被误判为崩溃；原生崩溃不会跑这个钩子
+                Runtime.getRuntime().addShutdownHook(new Thread(() -> { s.disarm(); e.disarm(); }, "RiffCraft-WASAPI-Sentinel"));
             } catch (Throwable ignored) {
                 // JVM 正在退出
             }
@@ -534,7 +650,8 @@ public final class AudioEngine implements Runnable {
             if (wb == null) {
                 wb = testWasapiFactory != null ? testWasapiFactory.get() : WasapiBackend.createNative();
                 sentinel.beforeInit();
-                wb.open(deviceName, outputDeviceName, blockFrames, channel, wasapiExclusive.getAsBoolean());
+                wb.open(new WasapiBackend.Options(deviceName, outputDeviceName, blockFrames, channel,
+                        wasapiExclusive.getAsBoolean(), minecraftDevice(), wasapiReopen != Reopen.NONE));
             }
             sampleRate = (float) wb.sampleRate();
             resetDsp();
@@ -544,18 +661,29 @@ public final class AudioEngine implements Runnable {
                 try { wb.close(); } catch (Throwable ignored) { /* 已经在失败路径上 */ }
             }
             sentinel.disarm();
+            wasapiSummary = "";
+            if (wasapiReopen != Reopen.NONE) {
+                // 卡住 / 断开后重开失败：照实报告，不悄悄换成 OpenAL，也不锁定 WASAPI（插回去再开始就好）
+                status = wasapiReopen == Reopen.DISCONNECT ? "gui.riffcraft.device_disconnected" : stalledStatusKey("WASAPI");
+                LOG.warn("WASAPI reopen after {} failed: {}", wasapiReopen, t.getMessage());
+                return WaResult.DONE;
+            }
             if (t instanceof WasapiBackend.WasapiException) LOG.warn("WASAPI backend failed, falling back to OpenAL: {}", t.getMessage());
             else LOG.warn("WASAPI backend failed, falling back to OpenAL", t);
             fallbackReason = "WASAPI: " + t.getMessage();
-            wasapiSummary = "";
-            wasapiFailedKey = key;
-            wasapiFailedReason = fallbackReason;
+            wasapiFailedThisSession = true;
+            if (t instanceof WasapiBackend.WasapiException we && we.hang()) {
+                // 只有卡死（音频线程不应答）才在本次游戏里锁定这套设置：再试可能又卡住，而每次都要等超时
+                wasapiFailedKey = key;
+                wasapiFailedReason = fallbackReason;
+            }
             return WaResult.NOT_STARTED;
         }
+        wasapiReopen = Reopen.NONE;
         backendName = "WASAPI";
         actualInput = wb.inputName();
         actualOutput = wb.outputName();
-        wasapiSummary = wb.chain() == null ? "" : wb.chain().summary();
+        wasapiSummary = wb.modeSummary();
         warning = wasapiWarning(wb);
         status = "OK";
         boolean clean = false;
@@ -571,6 +699,14 @@ public final class AudioEngine implements Runnable {
                 if (line != null) LOG.info("{} (backend=WASAPI, after input gain) {}", line, wb.stats());
                 WasapiBackend.Health h = wb.health();
                 if (h == WasapiBackend.Health.DISCONNECTED) {
+                    // DEVICE_INVALIDATED 也可能是格式改了 / 被别的程序独占：先按名字重开一次，找不到才算真的拔掉了
+                    if (!wasapiDisconnectReopenUsed) {
+                        wasapiDisconnectReopenUsed = true;
+                        wasapiReopen = Reopen.DISCONNECT;
+                        LOG.warn("WASAPI device invalidated ({}): input='{}' output='{}'; reopening by name once",
+                                wb.lastError(), wb.inputName(), wb.outputName());
+                        return WaResult.REOPEN;
+                    }
                     status = "gui.riffcraft.device_disconnected";
                     LOG.warn("WASAPI device disconnected ({}): input='{}' output='{}'", wb.lastError(), wb.inputName(), wb.outputName());
                     return WaResult.DONE;
@@ -579,7 +715,10 @@ public final class AudioEngine implements Runnable {
                     // 渲染事件 2 秒没来 / 采集 2 秒没数据 / 其他错误：与 OpenAL 采集卡住同样处理——重开一次，还不行就报告
                     boolean retry = wasapiStalls.onStall(false) == CaptureStallPolicy.Action.REOPEN;
                     LOG.warn("WASAPI stream {} ({}); {}", h, wb.lastError(), retry ? "reopening" : "giving up");
-                    if (retry) return WaResult.REOPEN;
+                    if (retry) {
+                        wasapiReopen = Reopen.STALL;
+                        return WaResult.REOPEN;
+                    }
                     status = stalledStatusKey(backendName);
                     return WaResult.DONE;
                 }
@@ -637,9 +776,18 @@ public final class AudioEngine implements Runnable {
         try {
             fallbackReason = "";
             wasapiSummary = "";
+            if (wasapiPath()) {
+                String k = wasapiKey();
+                if (!k.equals(lastWasapiKey)) {   // 玩家改了后端 / 独占开关 / 设备 / 缓冲：解除"卡死"锁定
+                    lastWasapiKey = k;
+                    wasapiFailedKey = "";
+                }
+            }
             if (wasapiWanted()) {
                 closeParkedOpenAl();   // 从 OpenAL 换到 WASAPI：暂存的 OpenAL 设备会占着声卡（独占模式打不开）
                 wasapiStalls = new CaptureStallPolicy();
+                wasapiReopen = Reopen.NONE;
+                wasapiDisconnectReopenUsed = false;
                 WaResult r;
                 do { r = runWasapiSafely(); } while (r == WaResult.REOPEN && alive());
                 if (r != WaResult.NOT_STARTED) return;
