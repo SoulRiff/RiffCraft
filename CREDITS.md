@@ -35,3 +35,7 @@ Jam audio is encoded with Concentus 1.0.2, a pure-Java port of Opus, bundled and
 - 版权 Copyright：by various holding parties, including (but not limited to) Skype Limited, Xiph.Org Foundation, CSIRO, Microsoft Corporation, Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry, Logan Stromberg（与许可证文件一致）。
 - 许可证 Licence：BSD-3-Clause 风格；全文见仓库 [licenses/concentus-LICENSE.txt](licenses/concentus-LICENSE.txt)，并随每个发布 jar 打包在 `META-INF/licenses/concentus-LICENSE.txt`。
   Full text: `licenses/concentus-LICENSE.txt`, also bundled in every release jar at `META-INF/licenses/concentus-LICENSE.txt`.
+
+## Windows 音频后端 / Windows audio backend (WASAPI)
+WASAPI 后端没有新增任何依赖：它通过 Minecraft 自带的 JNA 直接调用系统的 WASAPI（COM），不打包任何原生库或额外 jar。Concentus 保持不变。
+The WASAPI backend adds no new dependency: it calls the system WASAPI (COM) through the JNA that Minecraft already bundles, and ships no native library or extra jar. Concentus is unchanged.
