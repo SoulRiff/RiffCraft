@@ -70,6 +70,8 @@ public final class WasapiBackend implements AutoCloseable {
     private final long ackTimeoutMs, joinTimeoutMs;
 
     private volatile Options opts = new Options("", "", 128, 0, true, "", false);
+    /** 模式链从哪一级开始（之前的级别记为"跳过"）。只有 {@link WasapiProbe} 改它；游戏里总是 EXCLUSIVE。 */
+    private volatile WasapiMode firstMode = WasapiMode.EXCLUSIVE;
 
     // 线程与命令
     private static final int REQ_RUN = 0, REQ_PAUSE = 1, REQ_RESUME = 2, REQ_CLOSE = 3;
@@ -389,6 +391,12 @@ public final class WasapiBackend implements AutoCloseable {
         s = st;
         st.capChain = new ModeChain(o.exclusive(), false);
         st.renChain = new ModeChain(o.exclusive(), false);
+        WasapiMode first = firstMode;
+        for (WasapiMode m : MODES) {
+            if (m.ordinal() >= first.ordinal()) break;
+            st.capChain.fail(m, "skipped (probe starts at " + first.label() + ")");
+            st.renChain.fail(m, "skipped (probe starts at " + first.label() + ")");
+        }
         ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
         if (!er.ok()) return "device enumerator: " + name(er.hr());
         WasapiApi.Enumerator en = er.value();
@@ -783,6 +791,16 @@ public final class WasapiBackend implements AutoCloseable {
     public String outputName() { Info i = info; return i == null ? "" : i.outName(); }
 
     public String warning() { Info i = info; return i == null ? "" : i.warning(); }
+
+    public int captureBufferFrames() { Info i = info; return i == null ? 0 : i.capBuffer(); }
+
+    public int renderBufferFrames() { Info i = info; return i == null ? 0 : i.renBuffer(); }
+
+    /** 仅 {@link WasapiProbe}：打开前设置模式链的起点。 */
+    void probeFirstMode(WasapiMode m) { firstMode = m == null || m == WasapiMode.OPENAL ? WasapiMode.EXCLUSIVE : m; }
+
+    /** 仅 {@link WasapiProbe}：当前循环体（关闭后为 null），读计数用。 */
+    WasapiDuplex probeDuplex() { return duplex; }
 
     /**
      * 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲积压 + 等下一次渲染唤醒（最多一个渲染周期）；

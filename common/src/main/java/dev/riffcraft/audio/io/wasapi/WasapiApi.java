@@ -42,6 +42,9 @@ public interface WasapiApi {
 
         ComResult<Device> defaultDevice(int dataFlow);
 
+        /** GetDefaultAudioEndpoint(dataFlow, role)（eConsole / eMultimedia）。默认实现忽略 role。 */
+        default ComResult<Device> defaultDevice(int dataFlow, int role) { return defaultDevice(dataFlow); }
+
         ComResult<Device> device(String id);
 
         void release();
@@ -50,6 +53,9 @@ public interface WasapiApi {
     interface Device {
         /** 端点 id；读不到返回 null。 */
         String id();
+
+        /** IMMDevice::GetState（DEVICE_STATE_*）；读不到返回 -1。 */
+        default int state() { return -1; }
 
         /** Activate(IID_IAudioClient) + 尝试 QueryInterface(IID_IAudioClient3)。 */
         ComResult<Client> activate();

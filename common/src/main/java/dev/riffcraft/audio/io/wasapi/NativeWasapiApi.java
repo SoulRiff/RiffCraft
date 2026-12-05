@@ -63,6 +63,10 @@ public final class NativeWasapiApi implements WasapiApi {
             return wrap(e.getDefault(dataFlow, WasapiIds.E_CONSOLE));
         }
 
+        @Override public ComResult<Device> defaultDevice(int dataFlow, int role) {
+            return wrap(e.getDefault(dataFlow, role));
+        }
+
         @Override public ComResult<Device> device(String id) { return wrap(e.getDevice(id)); }
 
         private static ComResult<Device> wrap(ComResult<MMDevice> r) {
@@ -79,6 +83,11 @@ public final class NativeWasapiApi implements WasapiApi {
         @Override public String id() {
             ComResult<String> r = d.getId();
             return r.ok() ? r.value() : null;
+        }
+
+        @Override public int state() {
+            ComResult<Integer> r = d.getState();
+            return r.ok() ? r.value() : -1;
         }
 
         @Override public ComResult<Client> activate() {
