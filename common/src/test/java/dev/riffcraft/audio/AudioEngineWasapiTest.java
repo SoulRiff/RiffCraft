@@ -233,6 +233,25 @@ class AudioEngineWasapiTest {
         waitFor(e::wasapiListingIdle);
     }
 
+    /** Task 3 复查 #3：枚举超时一次之后，本次游戏里 K 菜单一直用备用列表，不再起新的枚举。 */
+    @Test
+    void afterOneEnumerationTimeoutNoMoreEnumerationsStart() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.onEnumerate = () -> { try { Thread.sleep(600); } catch (InterruptedException ignored) { } };
+        AudioEngine e = engine(f);
+        e.wasapiEnumTimeoutMs = 100;
+        assertEquals(FALLBACK_LIST, e.inputDevices("wasapi"));
+        waitFor(e::wasapiListingIdle);
+        int n = f.enumerators.get();
+        assertTrue(n >= 1);
+        Thread.sleep(700);   // 卡住的那次已经结束，缓存也不该被它填上
+        assertEquals(FALLBACK_LIST, e.inputDevices("wasapi"));
+        assertEquals(FALLBACK_LIST, e.outputDevices("wasapi"));
+        Thread.sleep(100);
+        assertEquals(n, f.enumerators.get(), "no new enumeration after a timeout");
+        assertTrue(e.wasapiListingIdle());
+    }
+
     @Test
     void healthyAfterFiveSecondsDeletesTheLockWhileRunning() throws Exception {
         FakeWasapi f = new FakeWasapi();

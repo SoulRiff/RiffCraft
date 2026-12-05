@@ -233,6 +233,25 @@ class WasapiLifecycleTest {
         assertBalanced(g);
     }
 
+    /** Task 3 复查 #1：Minecraft 的设备名在 WASAPI 里找不到（它实际退回系统默认）→ 按默认设备比较，选默认设备不独占。 */
+    @Test
+    void unresolvableMinecraftDeviceIsTreatedAsTheSystemDefault() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, "Speakers (Realtek)", true, "OpenAL Soft on Some Unplugged Device"));
+        assertNotEquals(WasapiMode.EXCLUSIVE, b.renderMode(), b.modeSummary());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("Minecraft"), b.modeSummary());
+        b.close();
+        // 选的不是默认设备：照样可以独占
+        FakeWasapi g = new FakeWasapi();
+        WasapiBackend c = backend(g);
+        c.open(opts(IN, OUT, true, "OpenAL Soft on Some Unplugged Device"));
+        assertEquals(WasapiMode.EXCLUSIVE, c.renderMode(), c.modeSummary());
+        c.close();
+        assertBalanced(f);
+        assertBalanced(g);
+    }
+
     /** I1：明确选、且不是 Minecraft 用的那个 → 允许独占。 */
     @Test
     void distinctExplicitOutputMayBeExclusive() throws Exception {

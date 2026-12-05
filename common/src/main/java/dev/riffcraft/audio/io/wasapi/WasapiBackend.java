@@ -506,8 +506,10 @@ public final class WasapiBackend implements AutoCloseable {
         if (want.isEmpty() || hit == null || hit.isEmpty())
             return "output is the system default device (Minecraft may be using it)";
         String mc = o.minecraftDevice();
+        // Minecraft 的设备名为空、或在 WASAPI 渲染设备里找不到（它会退回系统默认）：都按"跟随系统默认"算
+        String mcHit = mc.isEmpty() ? null : DeviceNames.resolve(mc, names);
         boolean same;
-        if (mc.isEmpty()) {   // Minecraft 跟随系统默认：看我们选的是不是正好就是默认设备
+        if (mcHit == null) {
             ComResult<WasapiApi.Device> def = en.defaultDevice(E_RENDER);
             if (!def.ok()) return null;
             try {
@@ -517,8 +519,7 @@ public final class WasapiBackend implements AutoCloseable {
                 def.value().release();
             }
         } else {
-            String mcHit = DeviceNames.resolve(mc, names);
-            same = mcHit != null && mcHit.equals(name);
+            same = mcHit.equals(name);
         }
         return same ? "output is the device Minecraft plays through" : null;
     }
@@ -909,10 +910,14 @@ public final class WasapiBackend implements AutoCloseable {
 
     /** 同步版本（等最多 3 秒）；测试和非渲染线程用。 */
     public static List<String> listDevices(WasapiApi api, boolean input) throws Exception {
+        return listDevices(api, input, 3000);
+    }
+
+    public static List<String> listDevices(WasapiApi api, boolean input, long timeoutMs) throws Exception {
         AtomicReference<List<String>> out = new AtomicReference<>();
         AtomicReference<Throwable> err = new AtomicReference<>();
         Thread t = enumerateAsync(api, input, out::set, err::set);
-        t.join(3000);
+        t.join(timeoutMs);
         if (t.isAlive()) throw new IllegalStateException("WASAPI device enumeration timed out");
         if (err.get() != null) throw new IllegalStateException(err.get().getMessage(), err.get());
         return out.get();

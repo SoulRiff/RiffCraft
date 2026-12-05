@@ -3,6 +3,7 @@ package dev.riffcraft.client.screen;
 import dev.riffcraft.ClientConfig;
 import dev.riffcraft.audio.AudioEngine;
 import dev.riffcraft.audio.io.LatencyEstimate;
+import dev.riffcraft.audio.io.wasapi.WasapiNotice;
 import dev.riffcraft.client.ClientAudio;
 import net.minecraft.client.gui.GuiGraphics;
 import dev.riffcraft.jam.client.HeardPlayers;
@@ -11,6 +12,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.FormattedCharSequence;
 
 import java.util.ArrayList;
@@ -35,6 +37,10 @@ public class AudioSettingsScreen extends Screen {
     private final List<net.minecraft.client.gui.components.AbstractWidget> othersWidgets = new ArrayList<>();
     private List<HeardPlayers.Row> shownRows = List.of();
     private int left, rowCap = 4, hiddenRows;
+    /** Windows 且当前后端会走 WASAPI：多一行独占开关 + 状态行。 */
+    private boolean wasapiUi;
+    private int wasapiStatusY = -1;
+    private Button retryButton;
     private float peakHoldDb = -60f;
     private long peakHoldAt;
 
@@ -67,16 +73,17 @@ public class AudioSettingsScreen extends Screen {
         }).bounds(left + 152, y, 148, 20).build());
         y += 24;
 
+        boolean win = java.util.Arrays.asList(BACKENDS).contains("wasapi");   // Windows：后端名更长，给它多留点宽度
         addRenderableWidget(Button.builder(channelLabel(), b -> {
             ClientConfig.INPUT_CHANNEL.set(1 - ClientConfig.INPUT_CHANNEL.get());
             b.setMessage(channelLabel());
             restartIfRunning();
-        }).bounds(left, y, 96, 20).build());
+        }).bounds(left, y, win ? 72 : 96, 20).build());
         addRenderableWidget(Button.builder(bufferLabel(), b -> {
             ClientConfig.BUFFER_FRAMES.set(next(BUFFERS, ClientConfig.BUFFER_FRAMES.get()));
             b.setMessage(bufferLabel());
             restartIfRunning();
-        }).bounds(left + 100, y, 96, 20).build());
+        }).bounds(left + (win ? 76 : 100), y, 96, 20).build());
         addRenderableWidget(Button.builder(backendLabel(), b -> {
             String cur = ClientConfig.BACKEND.get();
             int i = 0;
@@ -86,8 +93,27 @@ public class AudioSettingsScreen extends Screen {
             // 设备名在不同后端里不一样：切换后重新枚举
             rebuildWidgets();
             restartIfRunning();
-        }).bounds(left + 200, y, 100, 20).build());
+        }).bounds(left + (win ? 176 : 200), y, win ? 124 : 100, 20).build());
         y += 24;
+        wasapiUi = AudioEngine.usesWasapi(ClientConfig.BACKEND.get());
+        wasapiStatusY = -1;
+        retryButton = null;
+        if (wasapiUi) {
+            addRenderableWidget(Button.builder(exclusiveLabel(), b -> {
+                ClientConfig.WASAPI_EXCLUSIVE.set(!ClientConfig.WASAPI_EXCLUSIVE.get());
+                b.setMessage(exclusiveLabel());
+                restartIfRunning();   // 开关是 WASAPI 设置键的一部分：不在播放就下次开始时自动重试
+            }).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.riffcraft.wasapi_exclusive.tip")))
+                    .bounds(left, y, 148, 20).build());
+            retryButton = addRenderableWidget(Button.builder(Component.translatable("gui.riffcraft.wasapi_retry"), b -> {
+                ClientAudio.ENGINE.retryWasapi();
+                rebuildWidgets();   // 设备列表缓存清了：重新枚举
+                restartIfRunning();
+            }).bounds(left + 152, y, 148, 20).build());
+            retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry();
+            y += 24;
+            if (height >= 314) { wasapiStatusY = y; y += 11; }   // 矮窗口：状态行放到底部信息区，不挤占控件
+        }
         levelY = y;
 
         addRenderableWidget(new KnobSlider(left, y, 148, Component.translatable("gui.riffcraft.input_gain"),
@@ -167,6 +193,52 @@ public class AudioSettingsScreen extends Screen {
         shownHeard = ids;
     }
 
+    private Component exclusiveLabel() {
+        return Component.translatable("gui.riffcraft.wasapi_exclusive",
+                ClientConfig.WASAPI_EXCLUSIVE.get() ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF);
+    }
+
+    /** WASAPI 状态行（一行）：返回 文字 + 颜色；没有可说的就是 null。 */
+    private Component wasapiLine(int[] color) {
+        WasapiNotice.State st = ClientAudio.ENGINE.wasapiState();
+        WasapiNotice.Line l = WasapiNotice.line(st);
+        switch (l.kind()) {
+            case ACTIVE -> {
+                Component modes = l.split()
+                        ? Component.translatable("gui.riffcraft.wasapi.split", Component.translatable(WasapiNotice.modeKey(l.modeA())),
+                                Component.translatable(WasapiNotice.modeKey(l.modeB())))
+                        : Component.translatable(WasapiNotice.modeKey(l.modeB()));
+                MutableComponent c = Component.translatable("gui.riffcraft.wasapi.status", modes, l.period(), l.roundTrip());
+                if (l.reason() != null) c.append(" · ").append(Component.translatable(l.reason().langKey()));
+                color[0] = l.reason() == null ? 0xFF80C080 : 0xFFE0C040;
+                return c;
+            }
+            case FALLBACK -> {
+                color[0] = 0xFFE0C040;
+                return Component.translatable("gui.riffcraft.wasapi.fallback", Component.translatable(l.reason().langKey()));
+            }
+            default -> {
+                color[0] = 0xFF888888;
+                return Component.translatable("gui.riffcraft.wasapi.idle");
+            }
+        }
+    }
+
+    private void drawWasapiLine(GuiGraphics g, int x, int y, int mouseX, int mouseY) {
+        int[] color = new int[1];
+        Component line = wasapiLine(color);
+        String full = line.getString();
+        g.drawString(font, net.minecraft.locale.Language.getInstance().getVisualOrder(font.substrByWidth(line, W - 4)),
+                x + 2, y, color[0], false);
+        if (mouseX >= x && mouseX < x + W && mouseY >= y - 1 && mouseY < y + 10) {
+            String sum = ClientAudio.ENGINE.wasapiSummary();
+            Component tip = ClientAudio.ENGINE.wasapiCrashNotice()
+                    ? Component.translatable("message.riffcraft.wasapi_crash")
+                    : Component.literal(sum.isEmpty() ? full : full + "\n" + sum);
+            g.renderTooltip(font, font.split(tip, 260), mouseX, mouseY);
+        }
+    }
+
     private Component hearLabel() {
         return Component.translatable("gui.riffcraft.hear_others",
                 ClientConfig.HEAR_OTHERS.get() ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF);
@@ -185,6 +257,7 @@ public class AudioSettingsScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
+        if (retryButton != null) retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry();
         List<java.util.UUID> now = new ArrayList<>();
         for (HeardPlayers.Row r : HeardPlayers.rows(System.nanoTime(), HEARD_WINDOW_NANOS)) now.add(r.id());
         now = now.subList(0, Math.min(now.size(), rowCap));
@@ -314,7 +387,9 @@ public class AudioSettingsScreen extends Screen {
                     String.format("%.0f", ClientConfig.GATE_THRESHOLD_DB.get())), mouseX, mouseY);
         }
 
+        if (wasapiUi && wasapiStatusY >= 0) drawWasapiLine(g, left, wasapiStatusY, mouseX, mouseY);
         int y = infoY;
+        if (wasapiUi && wasapiStatusY < 0) { drawWasapiLine(g, left, y, mouseX, mouseY); y += 11; }
         if (ClientAudio.ENGINE.isRunning()) {
             LatencyEstimate l = ClientAudio.ENGINE.latency();
             double ms = l.totalMs();

@@ -149,10 +149,15 @@ public final class ClientAudio {
     }
 
     private static int errorShownTicks;
+    private static boolean crashNoticeShown;
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
+        if (player != null && !crashNoticeShown && ENGINE.wasapiCrashNotice()) {   // 上次在 WASAPI 里崩溃：本次游戏只提醒一次
+            crashNoticeShown = true;
+            player.displayClientMessage(Component.translatable("message.riffcraft.wasapi_crash").withStyle(ChatFormatting.YELLOW), false);
+        }
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调

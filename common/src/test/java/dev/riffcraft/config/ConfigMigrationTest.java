@@ -35,6 +35,7 @@ class ConfigMigrationTest {
         ClientConfig.reloadFrom(dir);
         assertEquals("", ClientConfig.INPUT_DEVICE.get());
         assertEquals("auto", ClientConfig.BACKEND.get());
+        assertTrue(ClientConfig.WASAPI_EXCLUSIVE.get());
         assertEquals(0, ClientConfig.INPUT_CHANNEL.get());
         assertEquals(128, ClientConfig.BUFFER_FRAMES.get());
         assertEquals(1.0, ClientConfig.INPUT_GAIN.get());
