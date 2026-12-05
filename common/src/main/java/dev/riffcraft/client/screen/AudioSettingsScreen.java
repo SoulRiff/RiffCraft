@@ -18,8 +18,7 @@ import java.util.List;
 
 /** 按 K 打开：防回声提醒、输入/输出设备、通道、缓冲、后端、增益、电平表、估算延迟。 */
 public class AudioSettingsScreen extends Screen {
-    private static final String[] BACKENDS = System.getProperty("os.name", "").toLowerCase().contains("mac")
-            ? new String[]{"auto", "coreaudio", "openal", "javasound"} : new String[]{"auto", "openal", "javasound"};
+    private static final String[] BACKENDS = AudioEngine.backendChoices();
     private static final int[] BUFFERS = {64, 128, 256, 512};
     private static final int W = 300;
     /** 多久之内有声音就算"正在听到"。 */

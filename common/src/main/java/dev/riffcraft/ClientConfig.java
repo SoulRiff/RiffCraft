@@ -18,9 +18,11 @@ public final class ClientConfig {
     public static final Value<String> INPUT_DEVICE = CONFIG.string("audio", "inputDevice", "", v -> true);
     /** 输出设备名；空 = 系统默认。 */
     public static final Value<String> OUTPUT_DEVICE = CONFIG.string("audio", "outputDevice", "", v -> true);
-    /** auto（macOS: CoreAudio，其余 OpenAL；失败退到 OpenAL 再到 Java Sound）、coreaudio、openal、javasound。 */
+    /** auto（macOS: CoreAudio，Windows: WASAPI，其余 OpenAL；失败退到 OpenAL 再到 Java Sound）、coreaudio、wasapi、openal、javasound。 */
     public static final Value<String> BACKEND = CONFIG.string("audio", "backend", "auto",
-            v -> v.equals("auto") || v.equals("coreaudio") || v.equals("openal") || v.equals("javasound"));
+            v -> v.equals("auto") || v.equals("coreaudio") || v.equals("wasapi") || v.equals("openal") || v.equals("javasound"));
+    /** Windows WASAPI 先试独占模式（延迟最低；独占时其他程序不能同时用这块声卡）。关掉就从共享低延迟模式开始。 */
+    public static final Value<Boolean> WASAPI_EXCLUSIVE = CONFIG.bool("audio", "wasapiExclusive", true);
     /** 输入声道：0 = 左/输入 1，1 = 右/输入 2。 */
     public static final Value<Integer> INPUT_CHANNEL = CONFIG.intRange("audio", "inputChannel", 0, 0, 1);
     /** 音频块大小（帧）：越小延迟越低、CPU 越高。 */

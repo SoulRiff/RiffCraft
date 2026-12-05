@@ -69,6 +69,7 @@
  "gui.riffcraft.echo_from_fx": "There's a delay or reverb in your chain — the echo may be coming from it",
  "gui.riffcraft.device_disconnected": "Audio device disconnected",
  "gui.riffcraft.backend.coreaudio": "CoreAudio",
+ "gui.riffcraft.backend.wasapi": "WASAPI",
  "item.riffcraft.pick": "Guitar Pick",
  "message.riffcraft.need_pick": "Hold a pick in your main hand and right-click to play",
  "message.riffcraft.guitar_offhand": "Put the guitar in your off hand",

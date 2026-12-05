@@ -69,6 +69,7 @@
  "gui.riffcraft.echo_from_fx": "效果器板上开着延迟/混响，回声感可能来自它们",
  "gui.riffcraft.device_disconnected": "音频设备已断开",
  "gui.riffcraft.backend.coreaudio": "CoreAudio",
+ "gui.riffcraft.backend.wasapi": "WASAPI",
  "item.riffcraft.pick": "拨片",
  "message.riffcraft.need_pick": "右手拿拨片，右键开始演奏",
  "message.riffcraft.guitar_offhand": "把吉他放在左手（副手）",

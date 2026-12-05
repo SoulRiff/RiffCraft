@@ -89,7 +89,7 @@ class ConfigMigrationTest {
     void outOfRangeIsClampedAndBadValuesRejected(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("riffcraft-client.json"), """
                 {"audio": {"bufferFrames": 99999, "inputGain": -3, "inputChannel": 7, "gateThresholdDb": -500,
-                           "backend": "wasapi", "realPickup": "banjo", "outputVolume": "loud"}}
+                           "backend": "asio", "realPickup": "banjo", "outputVolume": "loud"}}
                 """);
         ClientConfig.reloadFrom(dir);
         assertEquals(1024, ClientConfig.BUFFER_FRAMES.get());
@@ -102,8 +102,11 @@ class ConfigMigrationTest {
 
         ClientConfig.BUFFER_FRAMES.set(10);
         assertEquals(64, ClientConfig.BUFFER_FRAMES.get());
-        ClientConfig.BACKEND.set("wasapi");
+        ClientConfig.BACKEND.set("asio");
         assertEquals("auto", ClientConfig.BACKEND.get());
+        ClientConfig.BACKEND.set("wasapi");
+        assertEquals("wasapi", ClientConfig.BACKEND.get());
+        assertTrue(ClientConfig.WASAPI_EXCLUSIVE.get(), "WASAPI exclusive defaults to on");
         ClientConfig.BACKEND.set("javasound");
         assertEquals("javasound", ClientConfig.BACKEND.get());
     }
