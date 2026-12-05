@@ -16,8 +16,11 @@ public interface WasapiApi {
 
     void coUninitialize();
 
-    /** 自动复位事件；失败返回 0。 */
+    /** 自动复位事件；失败返回 0（原因见 {@link #lastOsError()}）。 */
     long createEvent();
+
+    /** 本线程上一次原生调用后的 GetLastError（JNA 保存的值）；只在失败路径上调用。默认 0 = 不知道。 */
+    default int lastOsError() { return 0; }
 
     void closeHandle(long handle);
 

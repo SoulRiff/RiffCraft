@@ -633,6 +633,18 @@ class WasapiLifecycleTest {
         assertBalanced(f);
     }
 
+    /** 终审 #6：CreateEvent 失败的原因里带上 GetLastError（之前 WasapiNative.getLastError() 没有生产调用者）。 */
+    @Test
+    void createEventFailureReportsGetLastError() {
+        FakeWasapi f = new FakeWasapi();
+        f.fail("createEvent", E_POINTER);
+        f.createEventOsError = 1450;   // ERROR_NO_SYSTEM_RESOURCES
+        WasapiBackend b = backend(f);
+        WasapiBackend.WasapiException e = assertThrows(WasapiBackend.WasapiException.class, () -> b.open(opts(IN, OUT, true, "")));
+        assertTrue(e.getMessage().contains("CreateEvent failed (GetLastError=1450)"), e.getMessage());
+        assertBalanced(f);
+    }
+
     /** 终审 #2：共享低延迟 480 帧：只预填"一个周期 + 余量"，估算的设备部分按这个水位算（不是整个缓冲）。 */
     @Test
     void sharedLow480PrefillsOnlyTheTargetAndEstimatesFromIt() throws Exception {

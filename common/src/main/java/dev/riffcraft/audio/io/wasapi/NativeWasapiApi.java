@@ -14,6 +14,8 @@ public final class NativeWasapiApi implements WasapiApi {
 
     @Override public long createEvent() { return WasapiNative.createEvent(); }
 
+    @Override public int lastOsError() { return WasapiNative.getLastError(); }
+
     @Override public void closeHandle(long handle) { WasapiNative.closeHandle(handle); }
 
     @Override public int waitForSingleObject(long handle, int timeoutMs) { return WasapiNative.waitForSingleObject(handle, timeoutMs); }

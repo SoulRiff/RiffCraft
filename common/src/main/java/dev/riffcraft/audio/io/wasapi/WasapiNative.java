@@ -120,7 +120,7 @@ public final class WasapiNative {
         return handle != 0 && Kernel32.CloseHandle(handle) != 0;
     }
 
-    /** JNA 在每次原生调用后保存的 GetLastError（本线程）。 */
+    /** JNA 在每次原生调用后保存的 GetLastError（本线程）。CreateEvent 失败时写进原因里（{@link NativeWasapiApi#lastOsError}）。 */
     public static int getLastError() {
         requireSupported();
         return Native.getLastError();

@@ -617,6 +617,8 @@ public final class WasapiProbe {
             return h;
         }
 
+        @Override public int lastOsError() { return d.lastOsError(); }
+
         @Override public void closeHandle(long handle) {
             if (handle != 0) r(K.EVENT);
             d.closeHandle(handle);

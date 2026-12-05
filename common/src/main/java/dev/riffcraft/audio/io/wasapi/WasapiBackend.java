@@ -693,9 +693,9 @@ public final class WasapiBackend implements AutoCloseable {
     /** 事件 → SetEventHandle → GetService → 流延迟 → 预填静音 → Start。 */
     private String finishStreams(Stream st) {
         st.capEvent = api.createEvent();
-        if (st.capEvent == 0) return "CreateEvent failed";
+        if (st.capEvent == 0) return createEventFailed();
         st.renEvent = api.createEvent();
-        if (st.renEvent == 0) return "CreateEvent failed";
+        if (st.renEvent == 0) return createEventFailed();
         int hr = st.capClient.setEventHandle(st.capEvent);
         if (hr < 0) return "capture: SetEventHandle: " + name(hr);
         hr = st.renClient.setEventHandle(st.renEvent);
@@ -713,6 +713,12 @@ public final class WasapiBackend implements AutoCloseable {
     }
 
     /** 预填静音：独占 = 整个缓冲（一个周期）；共享 = 只到水位（一个周期 + 余量，见 {@link WasapiDuplex#sharedTarget}）。 */
+    private String createEventFailed() {
+        int err;
+        try { err = api.lastOsError(); } catch (Throwable t) { err = 0; }
+        return "CreateEvent failed (GetLastError=" + err + ")";
+    }
+
     private static String prefillAndStart(Stream st, int sharedTarget) {
         int fill = st.renPlan.mode() == WasapiMode.EXCLUSIVE ? st.renBuffer : Math.min(st.renBuffer, sharedTarget);
         int hr = st.render.getBuffer(fill);

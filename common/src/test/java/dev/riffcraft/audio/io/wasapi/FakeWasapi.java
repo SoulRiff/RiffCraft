@@ -142,8 +142,14 @@ public final class FakeWasapi implements WasapiApi {
 
     @Override public void coUninitialize() { rel(Kind.COM); coUninitThread = Thread.currentThread().getName(); }
 
+    /** createEvent 失败后 lastOsError() 给的值（像 GetLastError）。 */
+    public volatile int createEventOsError;
+    private volatile int lastOsError;
+
+    @Override public int lastOsError() { return lastOsError; }
+
     @Override public long createEvent() {
-        if (check("createEvent") < 0) return 0;
+        if (check("createEvent") < 0) { lastOsError = createEventOsError; return 0; }
         acq(Kind.EVENT);
         return 1000 + acquired.get(Kind.EVENT).get();
     }
