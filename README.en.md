@@ -35,7 +35,7 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.1 · [中文说明](README.md
 
 On Windows the native WASAPI backend is the default ("Backend: auto"). On a USB interface with exclusive mode the round trip is about **22 ms**, against roughly 100 ms on the old OpenAL path.
 
-- Exclusive mode is used only when your guitar output device is **not** the one Minecraft plays its own sound through, so game audio is never taken away or muted. When they are the same device, output falls back to shared low-latency (about a 10 ms period). You can switch exclusive mode off in the K menu at any time.
+- For exclusive output, pick the interface **explicitly as Output** in the K menu (leaving Output on Default never goes exclusive). Exclusive mode is used only when your guitar output device is **not** the one Minecraft plays its own sound through, so game audio is never taken away or muted. When they are the same device, output falls back to shared low-latency (about a 10 ms period). You can switch exclusive mode off in the K menu at any time.
 - Recommended setup: a wired interface plus headphones, game sound on a different device (Options → Music & Sounds → Output Device), Direct Monitor off on the interface, and no Bluetooth headset microphone.
 - Crash protection: before WASAPI starts, a lock file (`config/riffcraft-wasapi.lock`) is written and removed after a few stable seconds. If the previous run crashed inside WASAPI, this launch uses OpenAL instead and tells you once in chat.
 - Any failure falls back to OpenAL rather than crashing the game. The K menu has a **Retry WASAPI** button, so after changing or replugging a device you don't need to restart.

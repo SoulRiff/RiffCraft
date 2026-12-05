@@ -154,17 +154,17 @@ Needs two clients (two computers, or two clients on one machine against a LAN/lo
 
 ## W. Windows WASAPI（仅 Windows）
 
-在 Windows 10/11 上测。准备：一块 USB 声卡（输入输出同一块）、耳机、吉他；游戏声音（选项 → 音乐和声音 → 输出设备）设成另一个设备（电脑扬声器或另一块声卡）；声卡直接监听关掉。日志在 `logs/latest.log`，搜 `WASAPI`。NF = NeoForge，FB = Fabric。
-参考（JAM BUDDY II，Windows 11）：独占两侧周期 3 ms（144 帧），往返约 22 ms，glitches 0；共享低延迟约 65 ms；共享约 72 ms；以前的 OpenAL 约 100 ms。
+在 Windows 10/11 上测。准备：一块 USB 声卡（输入输出同一块）、耳机、吉他；K 菜单里把这块声卡**明确选为输入和输出**（输出选"默认"不会独占）；游戏声音（选项 → 音乐和声音 → 输出设备）设成另一个设备（电脑扬声器或另一块声卡）；声卡直接监听关掉。日志在 `logs/latest.log`，搜 `WASAPI`。NF = NeoForge，FB = Fabric。
+参考（JAM BUDDY II，Windows 11）：独占两侧周期 3 ms（144 帧），往返约 22 ms，glitches 0；共享低延迟改前约 65 ms、共享改前约 72 ms（共享渲染以前每次补满整个缓冲）；限制共享渲染水位（一个周期 + 1.5 ms）之后，估算共享低延迟约 56 ms、共享约 61 ms（待真机确认）；以前的 OpenAL 约 100 ms。
 
-- [ ] **W1 启动日志**：开始演奏后日志里有 `WASAPI started: capture=exclusive render=exclusive …`，`WASAPI hot path: … direct=true`，估算往返（est. round trip）小于 25 ms；K 菜单显示"WASAPI 独占 · … ms 周期 · 往返约 … ms"。 NF [ ] FB [ ]
-- [ ] **W2 十分钟稳定**：连续弹 10 分钟，每分钟的电平日志里 `glitches=0`，`underruns` 每分钟维持在个位数的低位；没有越来越慢，没有爆音。 NF [ ] FB [ ]
+- [ ] **W1 启动日志**：K 菜单里把声卡明确选为输出（不是"默认"），开始演奏后日志里有 `WASAPI started: capture=exclusive render=exclusive …`，`WASAPI hot path: … direct=true`，估算往返（est. round trip）小于 25 ms；K 菜单显示"WASAPI 独占 · … ms 周期 · 往返约 … ms"。 NF [ ] FB [ ]
+- [ ] **W2 十分钟稳定**：连续弹 10 分钟，每分钟的电平日志里 `glitches=0`，看探针或日志里的欠载分项：稳态下 renderWantsMore / afterLateWake 应接近 0，开始时的 gatePriming 是正常的；没有越来越慢，没有爆音。 NF [ ] FB [ ]
 - [ ] **W3 游戏声音不受影响**：弹琴时游戏自己的声音（音乐、脚步、方块声）继续从它自己的设备正常播放。 NF [ ] FB [ ]
 - [ ] **W4 演奏中拔掉声卡**：K 菜单状态显示"设备已断开"（`device_disconnected`），不会悄悄换成别的麦克风；插回后能重新选择并恢复。 NF [ ] FB [ ]
 - [ ] **W5 Discord/浏览器同卡共享**：Discord 或浏览器（播放视频）使用同一块声卡的共享模式，同时弹琴；两边都正常，没有爆音。 NF [ ] FB [ ]
 - [ ] **W6 独占开关**：K 菜单"独占模式"关闭后，日志/状态变成共享低延迟（延迟变高）；其他程序能同时使用这块声卡；再开回独占，延迟回到 W1 的水平。 NF [ ] FB [ ]
-- [ ] **W7 失败后重试**：先让它失败（例如另一个程序独占着这块声卡，或把声音设备设成和输出同一个），K 菜单显示"WASAPI 未启用，已改用 OpenAL · 原因"；排除原因后点"重试 WASAPI"，不重启就回到 WASAPI。 NF [ ] FB [ ]
-- [ ] **W8 崩溃哨兵**：演奏中用任务管理器强制结束 javaw；`config/riffcraft-wasapi.lock` 残留；再启动游戏，聊天栏提示"上次启动时 Windows 低延迟音频出错……"，本次走 OpenAL，锁文件被删；K 菜单点重试可恢复。正常退出游戏后 `config/` 里没有 `riffcraft-wasapi.lock` 和 `riffcraft-wasapi-enum.lock`。 NF [ ] FB [ ]
+- [ ] **W7 失败后重试**：先让它失败（例如另一个程序独占着这块声卡），K 菜单显示"WASAPI 未启用，已改用 OpenAL · 原因"；排除原因后点"重试 WASAPI"，不重启就回到 WASAPI。 NF [ ] FB [ ]
+- [ ] **W8 崩溃哨兵**：开始演奏后 5 秒内用任务管理器强制结束 javaw（5 秒后锁文件已经删掉，测不到）；`config/riffcraft-wasapi.lock` 残留；再启动游戏，聊天栏提示"上次启动时 Windows 低延迟音频出错……"，本次走 OpenAL，锁文件被删；K 菜单点重试可恢复。正常退出游戏后 `config/` 里没有 `riffcraft-wasapi.lock` 和 `riffcraft-wasapi-enum.lock`。 NF [ ] FB [ ]
 - [ ] **W9 K 菜单布局**：GUI 缩放 2、3、4 和自动下，WASAPI 状态行、独占开关、重试按钮、其余设置都不重叠、不被截断、都能点到。 NF [ ] FB [ ]
 - [ ] **W10 切换后端**：后端 自动 → openal → wasapi 来回切；每次切换后能弹、有声、状态行与日志的模式正确；切回 wasapi 时没有残留的独占占用（其他程序仍能用这块声卡）。 NF [ ] FB [ ]
 
@@ -173,10 +173,10 @@ Needs two clients (two computers, or two clients on one machine against a LAN/lo
 | 日志（搜 `WASAPI`） | 正常值 |
 |---|---|
 | `WASAPI started: capture=… render=…` | 两侧都是 `exclusive`（输出设备与游戏声音设备不同时）；`period=144 frames (3.00 ms)`；`buffer=144/144`；格式 INT16 或设备支持的格式，48000 |
-| `est. round trip=` | 独占 约 22 ms（小于 25 即通过）；共享低延迟 约 65；共享 约 72 |
+| `est. round trip=` | 独占 约 22 ms（小于 25 即通过）；共享低延迟 约 56；共享 约 61（限制共享渲染水位后的估算） |
 | `WASAPI hot path: … direct=true` | `client`、`capture`、`render` 三个都是 true（false 只是更多分配，不是错误） |
-| `mode=exclusive/exclusive period=… glitches= underruns= drops=` | `glitches=0`；`underruns` 低个位数/分钟；`drops`、`drift` 很小且不持续增长 |
+| `mode=exclusive/exclusive period=… glitches= underruns= drops=` | `glitches=0`；`underruns` 稳态不涨（开始时几个 gatePriming 正常），共享模式 `renderStarved=0`；`drops`、`drift` 很小且不持续增长 |
 | `WASAPI: could not join MMCSS` | 不应出现；出现说明线程是普通优先级 |
 | 回退原因（`WASAPI not in use` / `disabled: previous run crashed`） | 正常使用时不应出现；出现就按 W7/W8 查原因 |
 
-注意：iVCam 之类的虚拟麦克风在空闲时会持续报 DATA_DISCONTINUITY，`glitches` 会一直涨，这不是模组的 bug，换成真实声卡输入再看。
+注意：iVCam 之类的虚拟麦克风在空闲时会持续送 SILENT 包并带 DATA_DISCONTINUITY；这些计为 `idleDisc`（设备空闲，没有音频丢失），不算 glitch。

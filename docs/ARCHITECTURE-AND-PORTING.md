@@ -208,15 +208,16 @@ RiffCraft-WASAPI 线程（MTA，MMCSS Pro Audio）
   退出：停线程并 join -> Stop -> Release（不跨线程释放）-> CloseHandle -> AvRevertMmThreadCharacteristics -> CoUninitialize
 ```
 
-**每侧的模式链**：采集与渲染各自走一条链 EXCLUSIVE（事件驱动，格式按设备协商：float32 / int32 / int24-in-32 / int16，44.1/48 kHz）→ SHARED_LOW（`IAudioClient3.InitializeSharedAudioStream`，周期落在引擎的 min + k·fundamental 网格上）→ SHARED（普通共享事件驱动）→ OPENAL（终点）。K 菜单的缓冲设置是下限，再吸附到合法网格。两侧的采样率必须相同。两侧都独占时先试公共周期。
+**每侧的模式链**：采集与渲染各自走一条链 EXCLUSIVE（事件驱动，格式按设备协商：float32 / int32 / int24-in-32 / packed int24（3 字节）/ int16，44.1/48 kHz）→ SHARED_LOW（`IAudioClient3.InitializeSharedAudioStream`，周期落在引擎的 min + k·fundamental 网格上）→ SHARED（普通共享事件驱动）→ OPENAL（终点）。K 菜单的缓冲设置是下限，再吸附到合法网格。两侧的采样率必须相同。两侧都独占时先试公共周期。
+**共享渲染水位**：共享模式下每次渲染唤醒只补到"一个周期 + 1.5 ms"（`min(空闲, 水位 − padding)`），开始时也只预填这么多；以前每次都补满整个缓冲，排队一直是整个引擎缓冲（真机 1056 帧，多 ~11 ms）。唤醒时 padding 已经是 0 记一次 `renderStarved` 并把水位抬高一个余量（最多到缓冲）。独占不变（缓冲就是一个周期）。
 **渲染独占门**：只有输出设备不同于 Minecraft 当前的声音设备（且不是"系统默认"）才允许渲染端独占，否则渲染端用共享低延迟/共享；采集端可以独立独占。原因：独占会把设备从混音器拿走，游戏声音会没声或被抢。
 
 **HotBinding 直接调用**：`Function.invokeInt(Object[])` 每次调用都分配（复制参数数组、装箱返回值），音频线程不能用。`HotBinding` 把一个只有 `static native`（参数全是 long/int）的类，用 JNA 的 `OPTION_SYMBOL_PROVIDER` 把方法名解析成 vtable 槽地址，走 JNI 快速路径、零分配。JNI 的 RegisterNatives 每个类进程内只绑一次，所以后来的对象先比较自己的槽地址，不同或绑定失败就走 `ComObject` 的回退路径（会分配，但不会调错函数）。每次启动日志会打印 `WASAPI hot path: client direct=… capture direct=… render direct=…`，正常都是 true。
-**GetLastError 的教训**：直接映射的 `GetLastError` 不可靠（JNA/JVM 在两次调用之间可能已经改过线程的错误码），改用 `Native.getLastError()`（JNA 在调用后立刻保存的值）；探针里 `HotBinding` 的 `SymbolProvider` 把非 vtable 的名字交给 kernel32 解析。真机上还需确认失败调用后它非零。
+**GetLastError 的教训**：JNA 5.14 的 `NativeLibrary` 构造函数在 Windows 上、库名是 "kernel32" 时，会自己建一个 `GetLastError` 的 `Function`（JNA 的特殊处理），而这个 `Function` 通过本库的 `SymbolProvider` 查地址。我们的 `HotBinding` 绑定把 kernel32 当宿主库，以前的 `SymbolProvider` 对不是 vtable 槽的名字一律拒绝，于是 `NativeLibrary.getInstance` 在 Windows 上必然失败，三个接口全部退回会分配的慢路径（Mac/Linux 不建这个函数，单元测试看不出来）。修法在游戏代码的 `HotBinding.VtableSymbolProvider`：表里没有的名字交给 parent（JNA 默认解析）；表里的名字总是先命中，绑定前还检查 Direct 类的每个 native 方法都在表里，所以不会误绑到同名导出。另外，CreateEvent 失败时原因里带上 `WasapiNative.getLastError()`（JNA 在调用后保存的 `Native.getLastError()`），例如 `CreateEvent failed (GetLastError=1450)`。
 
 **崩溃哨兵**（`CrashSentinel`）：
 - 流：初始化前写 `config/riffcraft-wasapi.lock`，稳定运行 5 秒后在非音频线程删除；JVM 退出钩子也会删。下次启动发现残留（先 `consumeLeftOver()`，再 `beforeInit()`）就整个禁用 WASAPI，原因显示为 crash protection，聊天栏提示一次，锁已删除，下次启动重试；K 菜单的"重试 WASAPI"也能清掉。
-- 枚举：K 菜单列设备在 `RiffCraft-WASAPI-List` 线程上异步做，由 `config/riffcraft-wasapi-enum.lock` 保护（并发的输入/输出列表共用计数）；调用方最多等 300 ms，超时就先用 OpenAL 的列表，锁故意保持武装（线程可能还挂着）。残留的枚举锁同样禁用 WASAPI。
+- 枚举：K 菜单列设备在 `RiffCraft-WASAPI-List` 线程上异步做，由 `config/riffcraft-wasapi-enum.lock` 保护（并发的输入/输出列表共用计数）；K 菜单（渲染线程）最多等 300 ms，没等到就先显示 OpenAL 的列表、枚举在后台继续；只有枚举超过 `wasapiEnumTimeoutMs`（3 秒）还没回来，锁才故意保持武装（线程可能卡在驱动里），本次游戏里不再起新的枚举。残留的枚举锁同样禁用 WASAPI。
 - 所有哨兵 I/O 错误都吞掉，返回安全默认值。
 
 **WasapiProbe 自检工具**：不需要游戏和吉他，只碰 JNA（+ slf4j-api），输出为零（处理器把每块清零，绝不出声）。用普通 `java` 在 Windows 上跑：
@@ -232,8 +233,10 @@ jna 和 slf4j-api 的 jar 在 `.minecraft/libraries` 里。选项：`--list-only
 1. 独占采集和渲染周期不同时，只等渲染事件会让采集溢出 → 两个事件都等，各自排空。
 2. 渲染端独占会抢走游戏自己的设备 → 渲染独占门（见上）。
 3. 设备拔出被当成超时，会让 WASAPI 被误判不可用、静默锁死回 OpenAL → 拔出报 `device_disconnected`，不静默换麦克风。
-4. 虚拟麦克风（iVCam 之类）空闲时持续报 `DATA_DISCONTINUITY`，`glitches` 会一直涨，这不是模组的 bug。
+4. 虚拟麦克风（iVCam 之类）空闲时持续送 SILENT 包并带 `DATA_DISCONTINUITY`：这些计为 `idleDisc`（设备空闲，没有音频丢失），不算 glitch；只有持续送数据时的不连续才算。
 5. 部分 USB 声卡独占只支持 24/32 位整数 → 格式协商要覆盖 int16/int24/int32/float。
 6. 一次失败不能让 WASAPI 在本次会话里永久锁死 → K 菜单"重试 WASAPI"可清除失败状态。
 7. vtable 序号只能逐个对 Windows SDK 头文件核实；用回调式的假 vtable 测试验证 this 指针和参数。
 8. COM 在已经是 STA 的线程上会 `RPC_E_CHANGED_MODE` → 换一个新的工作线程（K 菜单枚举也一样）。
+9. JNA 5.14 给名为 "kernel32" 的库自建 `GetLastError` Function，并通过我们的 `SymbolProvider` 查它 → 拒绝非 vtable 名字会让 `NativeLibrary.getInstance` 在 Windows 上失败、热路径全部退回分配路径；`HotBinding.VtableSymbolProvider` 必须把不认识的名字交给 parent（见上文"GetLastError 的教训"）。
+10. 有些声卡暂停时停掉采集、恢复后采集就卡住 → 引擎记住这套设备，之后暂停时 `keepCaptureWhilePaused` 让采集一直开着（恢复时丢掉攒下的旧数据）；代价是暂停期间麦克风一直打开，Windows 的麦克风隐私指示也一直亮着。
