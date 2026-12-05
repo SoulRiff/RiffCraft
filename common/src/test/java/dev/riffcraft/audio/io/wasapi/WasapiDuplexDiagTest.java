@@ -141,6 +141,76 @@ class WasapiDuplexDiagTest {
         assertEquals(-1, s.padMin);                     // 独占：不读 padding
     }
 
+    /**
+     * 探针 2：独占打开时采集第一包里有 0.08–0.16 的尖峰。采集开始 / 恢复后约 20 ms 线性淡入；走完之后逐位等于原始值；
+     * 诊断里的输入峰值仍是原始值（淡入之前）。
+     */
+    @Test void captureFadesInOverTwentyMillisecondsThenIsBitExact() {
+        ScriptCapture cap = new ScriptCapture(4);
+        WasapiDuplex d = duplex(cap, true, 0);
+        float[] seen = new float[48000];
+        int[] n = {0};
+        d.processor((b, k, g) -> { for (int i = 0; i < k && n[0] < seen.length; i++) seen[n[0]++] = b[i]; });
+        float raw = 0x4000 / 32768f;   // 0.5
+        for (int w = 0; w < 40; w++) {   // 40 × 144 帧 = 120 ms
+            cap.add(int16Stereo(144, (short) 0x4000, (short) 0x4000), 0);
+            assertEquals(S_OK, d.renderWake());
+        }
+        int fade = (int) Math.round(48000 * WasapiDuplex.CAPTURE_FADE_S);
+        assertEquals(960, fade);
+        // 前两次渲染唤醒是闸门攒余量（欠载，处理器拿到 2 × 144 帧静音），采集的第 0 帧在处理器的第 288 帧
+        int off = 288;
+        for (int i = 0; i < off; i++) assertEquals(0f, seen[i], 0f);
+        // 输出去爆音的 4 ms 淡入（192 样本）之后，前 20 ms 仍在采集淡入里：低于原始值且单调上升
+        for (int i = off + 200; i < off + fade - 1; i++) {
+            assertTrue(seen[i] < raw, "frame " + i + " = " + seen[i]);
+            assertTrue(seen[i + 1] >= seen[i], "not monotonic at " + i);
+        }
+        assertEquals(raw * 480 / 960, seen[off + 480], 1e-6f);
+        // 淡入走完：逐位等于原始值
+        for (int i = off + fade; i < n[0]; i++) assertEquals(raw, seen[i], 0f, "frame " + i);
+        assertTrue(n[0] > off + 2 * fade);
+        assertEquals(raw, d.stats().inMax, 0f, "diagnostics keep the raw (pre-fade) peak");
+        // 共享模式恢复（clearBacklog）：重新淡入
+        d.clearBacklog();
+        int from = n[0];
+        for (int w = 0; w < 10; w++) {
+            cap.add(int16Stereo(144, (short) 0x4000, (short) 0x4000), 0);
+            d.renderWake();
+        }
+        assertTrue(n[0] > from + 300);
+        assertTrue(seen[from + 300] < raw * 0.5f, "fade restarts after resume: " + seen[from + 300]);
+    }
+
+    private static WasapiDuplex.Stats run(double seconds, double delivered, int urEmpty, int urShort, int urPriming) {
+        WasapiDuplex.Stats s = new WasapiDuplex.Stats();
+        s.wallNs = (long) (seconds * 1e9);
+        s.capRate = 48000;
+        s.capFrames = (long) (seconds * 48000 * delivered);
+        s.capPackets = (int) (s.capFrames / 144);
+        s.urEmpty = urEmpty;
+        s.urShort = urShort;
+        s.urPriming = urPriming;
+        s.inHist = new long[5];
+        return s;
+    }
+
+    /** 探针 2：采集送到 99.9%、只有个位数欠载（多半是启动时）→ "healthy"，不报"问题"。 */
+    @Test void fewUnderrunsWithFullDeliveryAreHealthy() {
+        String h = run(10, 0.999, 5, 0, 2).hint();
+        assertTrue(h.contains("healthy"), h);
+        assertFalse(h.contains("->  capture not delivering") || h.contains("capture not delivering in time"), h);
+        // 很多欠载、或采集送得不够：照样给出原因
+        String bad = run(60, 1.0, 200, 0, 5).hint();
+        assertTrue(bad.contains("capture not delivering in time"), bad);
+        assertFalse(bad.contains("healthy"), bad);
+        String slow = run(10, 0.95, 5, 0, 2).hint();
+        assertTrue(slow.contains("capture not delivering in time"), slow);
+        // 长时间运行：每分钟个位数也算健康
+        String longRun = run(600, 0.999, 30, 0, 2).hint();
+        assertTrue(longRun.contains("healthy"), longRun);
+    }
+
     @Test void sharedRenderRecordsPadding() {
         ScriptCapture cap = new ScriptCapture(4);
         WasapiDuplex d = duplex(cap, false, 40);

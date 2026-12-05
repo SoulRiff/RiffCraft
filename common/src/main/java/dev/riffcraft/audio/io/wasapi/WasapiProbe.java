@@ -377,7 +377,7 @@ public final class WasapiProbe {
         String line = String.format(Locale.ROOT,
                 "PROBE mode=%s result=%s pass=%s ms=%d sentinelArmed=%s %s%s releases=%s joinTimedOut=%s "
                         + "captureWakes=%d renderWakes=%d timeouts=%d waitFailed=%d discontinuities=%d stalls=%d "
-                        + "nonSilentWrites=%d processCalls=%d maxAbsIn=%.4f lastHr=%s",
+                        + "nonSilentWrites=%d processCalls=%d maxAbsProcessorIn=%.4f lastHr=%s",
                 mode, result, pass, ms, armed, ren, hot, released ? "balanced" : "LEAK[" + balance + "]", b.joinTimedOut(),
                 api.capWakes, api.renWakes, api.timeouts, api.waitFailed, api.discontinuities,
                 endHealth == WasapiBackend.Health.STALLED ? 1 : 0,
@@ -422,12 +422,13 @@ public final class WasapiProbe {
                         + "renderPadding min/max=%s",
                 mode, s.realGlitches(), s.discGlitches, s.oversizeGlitches, s.tooLargeGlitches, s.overflows,
                 s.underruns(), s.urEmpty, s.urShort, s.urPriming, s.urAfterLate, s.lateRenWakes, s.lateRenMs,
-                s.exclusiveRender ? "n/a (exclusive)" : s.padMin + "/" + s.padMax + " of " + s.renBufferFrames));
+                s.exclusiveRender ? "n/a (exclusive)" : s.padMin + "/" + s.padMax + " of " + s.renBufferFrames
+                        + " (fill target " + s.renderTarget + ", renderStarved=" + s.renderStarved + ")"));
         l.add(String.format(Locale.ROOT,
                 "DIAG mode=%s wakeMs capture min/avg/max=%.2f/%.2f/%.2f (n=%.0f) render min/avg/max=%.2f/%.2f/%.2f (n=%.0f)",
                 mode, s.cap[0], s.cap[1], s.cap[2], s.cap[3], s.ren[0], s.ren[1], s.ren[2], s.ren[3]));
         l.add(String.format(Locale.ROOT,
-                "DIAG mode=%s input(%s): max=%.4f at %.1f ms frame=%d packet#%d flags=%s nonZero=%.2f%% samples=%d "
+                "DIAG mode=%s input(%s): rawMax=%.4f at %.1f ms frame=%d packet#%d flags=%s nonZero=%.2f%% samples=%d "
                         + "hist|x| [0]=%d (0,1e-4]=%d (1e-4,1e-2]=%d (1e-2,0.5]=%d >0.5=%d firstNonSilent packet#%d flags=%s bytes=%s",
                 mode, s.capFormat, s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxPkt, flagNames(s.inMaxFlags), s.nonZeroFraction() * 100,
                 s.inSamples, s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3], s.inHist[4],
@@ -526,7 +527,11 @@ public final class WasapiProbe {
         }
     }
 
-    /** 处理器：输出永远是 0，增益 0。只记录输入峰值（证明采集在走）。 */
+    /**
+     * 处理器：输出永远是 0，增益 0。只记录输入峰值（证明采集在走）。
+     * 注意：这是<b>处理器看到的</b>峰值（PROBE 行的 maxAbsProcessorIn）：经过采集淡入、环形缓冲、去爆音、漂移纠正之后，
+     * 所以比 DIAG 行的 rawMax（采集转换后、淡入之前的原始值）小。
+     */
     static final class SilentProcessor implements RealtimeProcessor {
         volatile int calls;
         volatile float maxAbsIn;

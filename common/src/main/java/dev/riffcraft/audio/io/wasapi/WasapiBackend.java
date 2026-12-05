@@ -709,13 +709,15 @@ public final class WasapiBackend implements AutoCloseable {
         ComResult<Long> cl = st.capClient.streamLatency(), rl = st.renClient.streamLatency();
         st.capLat = cl.ok() ? cl.value() : 0;
         st.renLat = rl.ok() ? rl.value() : 0;
-        return prefillAndStart(st);
+        return prefillAndStart(st, WasapiDuplex.sharedTarget(st.renPlan.periodFrames(), st.renBuffer, st.renFmt.rate()));
     }
 
-    private static String prefillAndStart(Stream st) {
-        int hr = st.render.getBuffer(st.renBuffer);
+    /** 预填静音：独占 = 整个缓冲（一个周期）；共享 = 只到水位（一个周期 + 余量，见 {@link WasapiDuplex#sharedTarget}）。 */
+    private static String prefillAndStart(Stream st, int sharedTarget) {
+        int fill = st.renPlan.mode() == WasapiMode.EXCLUSIVE ? st.renBuffer : Math.min(st.renBuffer, sharedTarget);
+        int hr = st.render.getBuffer(fill);
         if (hr < 0) return "render: prefill GetBuffer: " + name(hr);
-        hr = st.render.releaseBuffer(st.renBuffer, AUDCLNT_BUFFERFLAGS_SILENT);
+        hr = st.render.releaseBuffer(fill, AUDCLNT_BUFFERFLAGS_SILENT);
         if (hr < 0) return "render: prefill ReleaseBuffer: " + name(hr);
         hr = st.capClient.start();
         if (hr < 0) return "capture: Start: " + name(hr);
@@ -735,7 +737,8 @@ public final class WasapiBackend implements AutoCloseable {
         if (hr < 0) return "render: Reset: " + name(hr);
         WasapiDuplex d = duplex;
         if (d != null) d.clearBacklog();
-        return prefillAndStart(st);
+        return prefillAndStart(st, d != null ? d.renderTarget()
+                : WasapiDuplex.sharedTarget(st.renPlan.periodFrames(), st.renBuffer, st.renFmt.rate()));
     }
 
     private void publish(Stream st) {
@@ -831,7 +834,7 @@ public final class WasapiBackend implements AutoCloseable {
 
     /**
      * 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲积压 + 等下一次渲染唤醒（最多一个渲染周期）；
-     * 设备 = 渲染缓冲 + 渲染流延迟。估算值。
+     * 设备 = 渲染端排队（独占：缓冲 = 一个周期；共享：水位 = 一个周期 + 余量）+ 渲染流延迟。估算值。
      */
     public LatencyEstimate latency() {
         Info i = info;
@@ -841,7 +844,9 @@ public final class WasapiBackend implements AutoCloseable {
         double renPeriodMs = i.renPlan().periodFrames() * 1000.0 / rate;
         double in = i.capPlan().periodFrames() * 1000.0 / rate + i.capLatHns() / 10_000.0;
         double queue = (d == null ? 0 : d.backlog() * 1000.0 / rate) + renPeriodMs;
-        double dev = i.renBuffer() * 1000.0 / rate + i.renLatHns() / 10_000.0;
+        int renQueued = i.renMode() == WasapiMode.EXCLUSIVE ? i.renBuffer()
+                : d != null ? d.renderTarget() : WasapiDuplex.sharedTarget(i.renPlan().periodFrames(), i.renBuffer(), (int) rate);
+        double dev = renQueued * 1000.0 / rate + i.renLatHns() / 10_000.0;
         return new LatencyEstimate(in, renPeriodMs, queue, dev);
     }
 
@@ -864,9 +869,9 @@ public final class WasapiBackend implements AutoCloseable {
         Info i = info;
         WasapiDuplex d = duplex;
         if (i == null || d == null) return "mode=" + (i == null ? "none" : i.capMode().label() + "/" + i.renMode().label()) + " (stopped)";
-        return String.format(Locale.ROOT, "mode=%s/%s period=%d/%d glitches=%d underruns=%d drops=%d drift=+%d/-%d ring=%d outPeak=%.3f",
+        return String.format(Locale.ROOT, "mode=%s/%s period=%d/%d glitches=%d underruns=%d renderStarved=%d drops=%d drift=+%d/-%d ring=%d outPeak=%.3f",
                 i.capMode().label(), i.renMode().label(), i.capPlan().periodFrames(), i.renPlan().periodFrames(),
-                d.glitches(), d.underruns(), d.drops(), d.driftDrops(), d.driftDups(), d.backlog(), d.takeOutPeak());
+                d.glitches(), d.underruns(), d.renderStarved(), d.drops(), d.driftDrops(), d.driftDups(), d.backlog(), d.takeOutPeak());
     }
 
     private static String name(int hr) { return WasapiIds.name(hr); }

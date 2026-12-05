@@ -88,6 +88,8 @@ class WasapiDuplexSimTest {
         float prev, maxJump;
         long frames, checkFrom;
         boolean tooLargeOnce;
+        /** 共享模式的引擎模型：写进来的帧加到它的 padding 上（null = 不跟踪）。 */
+        SimClient client;
 
         SimRender(int maxFrames) {
             buf = new byte[maxFrames * 4 * 2];
@@ -102,6 +104,7 @@ class WasapiDuplexSimTest {
         @Override public void write(byte[] src, int bytes) { System.arraycopy(src, 0, buf, 0, bytes); }
         @Override public int releaseBuffer(int n, int flags) {
             if (n != requested) return 0x88890006;
+            if (client != null) client.written(n);
             for (int i = 0; i < n; i++) {
                 float v = bb.getFloat(i * 8);
                 if (frames >= checkFrom) {
@@ -117,10 +120,34 @@ class WasapiDuplexSimTest {
         @Override public void release() {}
     }
 
-    /** 渲染端 IAudioClient：共享模式下稳态的 padding（= 缓冲 − 一个周期）。 */
+    /**
+     * 渲染端 IAudioClient。两种用法：固定 padding（老测试）；或共享引擎模型：每个引擎周期消耗 period 帧
+     * （不够就记一次"饿了"），写入的帧加到 padding 上。
+     */
     static final class SimClient implements WasapiApi.Client {
-        final int padding;
-        SimClient(int padding) { this.padding = padding; }
+        int padding;
+        final int enginePeriod;
+        long passes;
+        int starvedPasses, maxAfterWrite = -1, minAfterWrite = Integer.MAX_VALUE;
+        boolean trackWrites;
+        SimClient(int padding) { this(padding, 0); }
+        SimClient(int padding, int enginePeriod) { this.padding = padding; this.enginePeriod = enginePeriod; }
+        /** 引擎走到第 n 个周期。 */
+        void engineUpTo(long n) {
+            while (passes < n) {
+                if (padding < enginePeriod) starvedPasses++;
+                padding = Math.max(0, padding - enginePeriod);
+                passes++;
+            }
+        }
+        void written(int n) {
+            if (enginePeriod == 0) return;
+            padding += n;
+            if (trackWrites) {
+                if (padding > maxAfterWrite) maxAfterWrite = padding;
+                if (padding < minAfterWrite) minAfterWrite = padding;
+            }
+        }
         @Override public int currentPadding() { return S_OK; }
         @Override public int paddingFrames() { return padding; }
         @Override public boolean hasClient3() { return false; }
@@ -149,7 +176,8 @@ class WasapiDuplexSimTest {
 
     /** 一次模拟的结果。 */
     record Result(long lostPackets, int glitches, int maxBacklog, double meanFirst, double meanLast, float maxJump,
-                  int underrunsAfterWarm, int underruns, long renderedFrames, long allocated, int io, int renPeriod) {}
+                  int underrunsAfterWarm, int underruns, long renderedFrames, long allocated, int io, int renPeriod,
+                  int starvedPasses, int maxPadAfterWrite, int minPadAfterWrite, double meanPadAtWake) {}
 
     /**
      * @param capDrift  采集时钟偏差（+ = 快）
@@ -159,10 +187,19 @@ class WasapiDuplexSimTest {
      */
     static Result simulate(int capPeriod, int capBuffer, boolean renExclusive, int renPeriod, double capDrift, double renDrift,
                            double jitterMs, double pauseAtS, double pauseMs, double seconds) {
+        return simulate(capPeriod, capBuffer, renExclusive, renPeriod, renExclusive ? renPeriod : 2 * renPeriod,
+                capDrift, renDrift, jitterMs, pauseAtS, pauseMs, seconds);
+    }
+
+    /** 共享渲染时 renBuffer 可以给成设备实际的（例如 1056）；引擎每周期消耗 renPeriod 帧。 */
+    static Result simulate(int capPeriod, int capBuffer, boolean renExclusive, int renPeriod, int renBuffer, double capDrift,
+                           double renDrift, double jitterMs, double pauseAtS, double pauseMs, double seconds) {
         SimCapture cap = new SimCapture(capPeriod, capBuffer);
-        int renBuffer = renExclusive ? renPeriod : 2 * renPeriod;
         SimRender ren = new SimRender(renBuffer);
-        SimClient client = new SimClient(renExclusive ? 0 : renBuffer - renPeriod);
+        // 共享：开始时预填到后端要的水位（{@link WasapiDuplex#sharedTarget}）
+        SimClient client = renExclusive ? new SimClient(0)
+                : new SimClient(WasapiDuplex.sharedTarget(renPeriod, renBuffer, RATE), renPeriod);
+        if (!renExclusive) ren.client = client;
         WasapiFormat.Format renFmt = WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2);
         WasapiDuplex d = new WasapiDuplex(cap, ren, client, cap.fmt, renFmt, 0, renExclusive,
                 capPeriod, capBuffer, renPeriod, renBuffer);
@@ -177,7 +214,7 @@ class WasapiDuplexSimTest {
         double warm = 2.0, minute = 60.0;
         int maxBacklog = 0, underrunsAfterWarm = -1;
         long sumFirst = 0, nFirst = 0, sumLast = 0, nLast = 0;
-        long allocBefore = -1, allocAfter = -1, renderWakes = 0;
+        long allocBefore = -1, allocAfter = -1, renderWakes = 0, padSum = 0, padN = 0;
         while (true) {
             boolean capFirst = nextCap <= nextRen;
             double t = capFirst ? nextCap : nextRen;
@@ -191,6 +228,10 @@ class WasapiDuplexSimTest {
                 nextCap = (kc + 1) * capDt;
             } else {
                 if (renderWakes == 20_000) allocBefore = allocated();
+                if (!renExclusive) {
+                    client.engineUpTo((long) Math.floor(tp / renDt + 1e-9));   // 引擎按自己的时钟消耗
+                    if (t > warm) { client.trackWrites = true; padSum += client.padding; padN++; }
+                }
                 hr = d.renderWake();
                 if (renderWakes == 40_000) allocAfter = allocated();
                 renderWakes++;
@@ -208,7 +249,8 @@ class WasapiDuplexSimTest {
         }
         return new Result(cap.lostPackets, d.glitches(), maxBacklog, nFirst == 0 ? 0 : (double) sumFirst / nFirst,
                 nLast == 0 ? 0 : (double) sumLast / nLast, ren.maxJump, underrunsAfterWarm, d.underruns(), ren.frames,
-                allocAfter - allocBefore, Math.max(capPeriod, renPeriod), renPeriod);
+                allocAfter - allocBefore, Math.max(capPeriod, renPeriod), renPeriod, client.starvedPasses,
+                client.maxAfterWrite, client.minAfterWrite, padN == 0 ? -1 : (double) padSum / padN);
     }
 
     private static final double NATURAL = AMP * 2 * Math.PI * FREQ / RATE;   // 正弦相邻样本的最大差
@@ -233,6 +275,44 @@ class WasapiDuplexSimTest {
                 "backlog drifted: first-minute mean " + r.meanFirst() + " last-minute mean " + r.meanLast());
         // 每次唤醒哪怕分配一个最小对象（16 B）就是 20000 次 × 16 B = 320 KB；≤ 4 KB 只容得下 JIT / 运行时的一次性分配
         assertTrue(r.allocated() >= 0 && r.allocated() <= 4096, "loop allocated " + r.allocated() + " bytes over 20000 render wakes");
+    }
+
+    /**
+     * 终审 #2：共享渲染只填到"一个周期 + 一点余量"，不填满整个缓冲（硬件上 1056 帧的缓冲曾让排队多出 ~11 ms）。
+     * 引擎每周期消耗一个周期：10 分钟（含时钟漂移）里写完后的水位一直在目标附近、引擎一次没饿、环形缓冲没有欠载。
+     */
+    @ParameterizedTest(name = "cap={0}/{1} ren={2}/{3} drift={4}")
+    @CsvSource({"480, 960, 480, 1056, 0.0001", "480, 960, 480, 1056, -0.0001", "480, 960, 480, 960, 0.0001",
+            "128, 256, 128, 256, -0.0001", "144, 144, 480, 1056, 0.0001"})
+    void sharedRenderFillStaysNearOnePeriodForTenMinutes(int capPeriod, int capBuffer, int renPeriod, int renBuffer, double drift) {
+        Result r = simulate(capPeriod, capBuffer, false, renPeriod, renBuffer, drift, 0, 0, -1, 0, 600);
+        assertClean(r, 600);
+        int margin = (int) Math.round(RATE * 0.002);   // 余量不超过 2 ms
+        assertEquals(0, r.starvedPasses(), "shared engine starved");
+        assertTrue(r.maxPadAfterWrite() <= renPeriod + margin, "fill level " + r.maxPadAfterWrite() + " > period + 2 ms");
+        assertTrue(r.minPadAfterWrite() >= renPeriod, "fill level " + r.minPadAfterWrite() + " < one period");
+        assertTrue(r.meanPadAtWake() <= margin, "padding at wake " + r.meanPadAtWake());
+        assertTrue(r.allocated() >= 0 && r.allocated() <= 4096, "loop allocated " + r.allocated() + " bytes");
+    }
+
+    /** 终审 #2：引擎有一次多消耗（padding 见底）→ 记一次"饿了"，并把目标水位抬高一点（不超过缓冲）。 */
+    @Test
+    void starvedSharedEngineIsCountedAndRaisesTheTarget() {
+        SimCapture cap = new SimCapture(480, 960);
+        SimRender ren = new SimRender(1056);
+        SimClient client = new SimClient(0, 480);
+        ren.client = client;
+        WasapiDuplex d = new WasapiDuplex(cap, ren, client, cap.fmt, WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2), 0, false,
+                480, 960, 480, 1056);
+        int t0 = d.renderTarget();
+        assertEquals(WasapiDuplex.sharedTarget(480, 1056, RATE), t0);
+        assertEquals(S_OK, d.renderWake());   // padding 0：饿了
+        assertEquals(1, d.stats().renderStarved);
+        assertTrue(d.renderTarget() > t0 && d.renderTarget() <= 1056, "target " + d.renderTarget());
+        assertEquals(d.renderTarget(), client.padding, "filled up to the raised target");
+        client.engineUpTo(1);
+        assertEquals(S_OK, d.renderWake());   // padding > 0：正常
+        assertEquals(1, d.stats().renderStarved);
     }
 
     /** C1：独占采集 128 帧（缓冲 = 1 个周期）对独占渲染 144 帧：采集事件上就读，一个包都不丢。 */

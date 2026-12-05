@@ -158,6 +158,11 @@ class WasapiProbeTest {
         assertTrue(r.out().contains("DIAG mode=SHARED input("), r.out());
         assertTrue(r.out().contains("HINT mode=SHARED capture delivered"), r.out());
         assertTrue(r.out().contains("\"diag\": {"), r.out());
+        // 探针 2：两个"输入峰值"定义不同，名字要说清楚（处理器看到的 vs 采集原始值）
+        assertTrue(r.out().contains(" maxAbsProcessorIn="), r.out());
+        assertFalse(r.out().contains(" maxAbsIn="), r.out());
+        assertTrue(r.out().contains("DIAG mode=SHARED input(") && r.out().contains("): rawMax="), r.out());
+        assertTrue(r.out().contains("renderPadding min/max=") && r.out().contains("fill target "), r.out());
     }
 
     @Test

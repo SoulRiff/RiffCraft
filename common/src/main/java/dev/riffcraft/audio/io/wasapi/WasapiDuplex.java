@@ -18,7 +18,7 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  *
  * <ol>
  *   <li>把采集端所有包读进 {@link FloatRing}（{@link WasapiFormat#toFloat} 取所选声道；SILENT 包写 0）；</li>
- *   <li>可写帧数：独占 = 缓冲帧数；共享 = 缓冲 − padding；</li>
+ *   <li>可写帧数：独占 = 缓冲帧数；共享 = 补到水位 {@link #sharedTarget}（一个周期 + 1.5 ms），即 min(缓冲 − padding, 水位 − padding)；</li>
  *   <li>{@link RingRender} 取那么多帧（硬裁剪 + 取数闸门 + 漂移纠正 + 去爆音），交给 {@link RealtimeProcessor}；</li>
  *   <li>软限幅后 {@link WasapiFormat#fromFloat} 转成设备格式，GetBuffer → 拷贝 → ReleaseBuffer。</li>
  * </ol>
@@ -39,6 +39,12 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  * 别的线程最好在音频线程 join 之后读（运行中读只是近似值）。
  */
 final class WasapiDuplex {
+    /** 探针提示里"健康"的欠载上限：总数不超过这么多，或每分钟不超过这么多。 */
+    static final int HEALTHY_UNDERRUNS = 10, HEALTHY_UNDERRUNS_PER_MIN = 6;
+    /** 共享渲染水位余量（秒）。 */
+    static final double SHARED_MARGIN_S = 0.0015;
+    /** 采集开始 / 恢复时的淡入（秒）：独占打开时设备第一包里常有一个尖峰。 */
+    static final double CAPTURE_FADE_S = 0.020;
     /** 一次唤醒最多读多少个采集包（防止驱动异常时死循环）。 */
     static final int MAX_PACKETS_PER_WAKE = 64;
 
@@ -50,6 +56,11 @@ final class WasapiDuplex {
     private final boolean exclusive;
     private final int capBufferFrames, renBufferFrames;
     private final int renPeriodFrames;
+    private final int renMargin;
+    /** 共享渲染水位（帧）：引擎饿过一次就抬高一个余量，最多到缓冲。 */
+    private int renTarget;
+    private final int capFadeFrames;
+    private int capFadePos;
     private int inIo;
     /**
      * 给 RingRender 的额外余量（帧）：采集、渲染周期相同但时钟不同时，渲染时看到的积压每隔一段时间（相位滑过一个周期）
@@ -73,6 +84,8 @@ final class WasapiDuplex {
     private int discGlitches, oversizeGlitches, tooLargeGlitches;
     private int urEmpty, urShort, urPriming;
     private int padMin = Integer.MAX_VALUE, padMax = -1;
+    /** 共享渲染唤醒时 padding 已经是 0 的次数（引擎把我们写的全取走了 = 设备那边欠载）。 */
+    private volatile int renStarved;
     private final WakeTimer capTimer = new WakeTimer(), renTimer = new WakeTimer();
     private final long lateRenNs;
     private int lateRenWakes, urAfterLate;
@@ -102,6 +115,9 @@ final class WasapiDuplex {
         this.renBufferFrames = Math.max(1, renBufferFrames);
         this.renPeriodFrames = Math.max(1, renPeriodFrames);
         this.inIo = Math.max(1, capPeriodFrames);
+        this.renMargin = sharedMargin(renFmt.rate());
+        this.renTarget = sharedTarget(this.renPeriodFrames, this.renBufferFrames, renFmt.rate());
+        this.capFadeFrames = Math.max(1, (int) Math.round(capFmt.rate() * CAPTURE_FADE_S));
         this.ringMargin = Math.max(32, this.renPeriodFrames / 4) + 16;
         int maxIo = Math.max(this.capBufferFrames, this.renBufferFrames);
         ring = new FloatRing(Math.max(8192, 8 * maxIo));
@@ -139,7 +155,12 @@ final class WasapiDuplex {
             int pad = renClient.paddingFrames();
             if (pad < padMin) padMin = pad;
             if (pad > padMax) padMax = pad;
-            n = renBufferFrames - pad;
+            if (pad == 0) {   // 引擎把我们写的全取走了（多半已经饿了一次）：记下来，水位抬高一个余量
+                renStarved++;
+                if (renTarget < renBufferFrames) renTarget = Math.min(renBufferFrames, renTarget + renMargin);
+            }
+            // 只补到水位：min(空闲, 水位 − padding)，不是整个空闲（那会让排队一直是整个缓冲）
+            n = Math.min(renBufferFrames - pad, renTarget - pad);
         }
         if (n <= 0) return S_OK;
         if (n > renBufferFrames) n = renBufferFrames;
@@ -222,7 +243,8 @@ final class WasapiDuplex {
                     System.arraycopy(capBytes, 0, firstBytes, 0, firstBytesLen);
                 }
             }
-            inputEvidence(capTmp, use, flags);
+            inputEvidence(capTmp, use, flags);   // 原始值（淡入之前）
+            if (!silent && capFadePos < capFadeFrames) captureFade(use);
             if (disc && seenPacket) {   // 开始后第一包的不连续标志是正常的
                 if (silent) idleDiscPkts++;               // 设备报告空闲：没有音频丢失
                 else if (lastSilent) resumeDiscPkts++;    // 从空闲开始流动
@@ -241,9 +263,21 @@ final class WasapiDuplex {
         return S_OK;
     }
 
-    /** 恢复播放前（音频线程上）：丢掉环形缓冲里的旧数据。 */
+    /**
+     * 采集淡入：开始 / 恢复后的前 {@value #CAPTURE_FADE_S} 秒有数据的样本线性从 0 升到 1（设备第一包里的尖峰不进效果链）。
+     * 走完之后不再碰样本（与没有淡入时逐位相同）。零分配。
+     */
+    private void captureFade(int n) {
+        int m = Math.min(n, capFadeFrames - capFadePos);
+        float inv = 1f / capFadeFrames;
+        for (int i = 0; i < m; i++) capTmp[i] *= (capFadePos + i) * inv;
+        capFadePos += m;
+    }
+
+    /** 恢复播放前（音频线程上）：丢掉环形缓冲里的旧数据，采集重新淡入。 */
     void clearBacklog() {
         ring.clear();
+        capFadePos = 0;
         seenPacket = false;
         lastSilent = false;
         gotSinceRender = false;
@@ -254,6 +288,7 @@ final class WasapiDuplex {
     int glitches() { return glitches + overflows; }
     int underruns() { return underruns; }
     int drops() { return drops; }
+    int renderStarved() { return renStarved; }
     int driftDrops() { return render.driftDrops(); }
     int driftDups() { return render.driftDups(); }
     /** 连续多少次渲染唤醒之间没有任何采集数据（采集卡住的判据）。 */
@@ -346,6 +381,8 @@ final class WasapiDuplex {
         s.padMin = padMax < 0 ? -1 : padMin;
         s.padMax = padMax;
         s.renBufferFrames = renBufferFrames;
+        s.renderStarved = renStarved;
+        s.renderTarget = renderTarget();
         s.cap = new double[]{capTimer.minMs(), capTimer.avgMs(), capTimer.maxMs(), capTimer.n};
         s.ren = new double[]{renTimer.minMs(), renTimer.avgMs(), renTimer.maxMs(), renTimer.n};
         s.lateRenWakes = lateRenWakes;
@@ -371,7 +408,7 @@ final class WasapiDuplex {
         long wallNs, capFrames;
         int capRate, capPackets, silentPackets, discPackets, idleDiscPackets, resumeDiscPackets, tsErrPackets, pktMin, pktMax;
         int discGlitches, oversizeGlitches, tooLargeGlitches, overflows, urEmpty, urShort, urPriming;
-        int padMin, padMax, renBufferFrames;
+        int padMin, padMax, renBufferFrames, renderStarved, renderTarget;
         boolean exclusiveRender;
         int lateRenWakes, urAfterLate, inMaxPkt, inMaxFlags, firstNonSilentPkt, firstNonSilentFlags;
         double lateRenMs, inMaxMs;
@@ -406,13 +443,20 @@ final class WasapiDuplex {
             else if (discGlitches > 0)
                 h.add(discGlitches + " discontinuities while streaming -> audio was dropped (loop too slow or driver)");
             int u = underruns();
-            if (u > 0) {
+            double perMin = wallNs <= 0 ? u : u * 60e9 / wallNs;
+            // 采集送够了、欠载只有几个（多半是启动时闸门攒余量 / 头几个包）：健康，不按"问题"报
+            boolean healthy = u > 0 && ratio >= 0.99 && ratio <= 1.1 && (u <= HEALTHY_UNDERRUNS || perMin <= HEALTHY_UNDERRUNS_PER_MIN);
+            if (healthy) {
+                h.add(String.format(Locale.ROOT, "healthy: %d underruns (%.1f/min; ringEmpty=%d renderWantsMore=%d gatePriming=%d) "
+                        + "with full capture delivery -> start-up/occasional, not a problem", u, perMin, urEmpty, urShort, urPriming));
+            } else if (u > 0) {
                 if (urEmpty >= urShort && urEmpty >= urPriming) h.add("underruns mostly ring-empty -> capture not delivering in time");
                 else if (urShort >= urPriming) h.add("underruns mostly render-wants-more -> render asks for more per wake than capture supplies (period/buffer mismatch in our loop)");
                 else h.add("underruns mostly gate re-priming -> cascades after an initial underrun");
             }
             if (u == 0 && realGlitches() == 0) h.add("no real glitches or underruns");
-            if (u > 0 && urAfterLate * 2 >= u) h.add(urAfterLate + "/" + u + " underruns came right after a late render wake (> "
+            if (renderStarved > 0) h.add(renderStarved + " shared render wakes found the device queue empty -> fill target raised to " + renderTarget);
+            if (!healthy && u > 0 && urAfterLate * 2 >= u) h.add(urAfterLate + "/" + u + " underruns came right after a late render wake (> "
                     + String.format(Locale.ROOT, "%.1f", lateRenMs) + " ms) -> scheduling, not capture");
             if (inMax > 0.5f) {
                 long big = inHist == null ? 0 : inHist[inHist.length - 1];
@@ -427,6 +471,21 @@ final class WasapiDuplex {
         }
     }
     int ringMargin() { return ringMargin; }
+
+    /** 共享渲染水位的余量：1.5 ms（48 kHz 时 72 帧），至少 16 帧。 */
+    static int sharedMargin(int rate) { return Math.max(16, (int) Math.round(rate * SHARED_MARGIN_S)); }
+
+    /**
+     * 共享渲染每次写到的水位（padding 目标）：一个周期 + {@link #sharedMargin}，不超过缓冲。
+     * 引擎每个周期取走一个周期，所以唤醒时 padding ≈ 余量；填满整个缓冲只会多排队（缓冲 − 周期）帧。
+     */
+    static int sharedTarget(int period, int buffer, int rate) {
+        int b = Math.max(1, buffer);
+        return Math.min(b, Math.max(1, period) + sharedMargin(rate));
+    }
+
+    /** 当前的共享渲染水位（独占：整个缓冲）。 */
+    int renderTarget() { return exclusive ? renBufferFrames : renTarget; }
 
     /** 读并清零输出峰值（监视线程用；竞争最多丢一个峰值，无所谓）。 */
     float takeOutPeak() {

@@ -633,6 +633,26 @@ class WasapiLifecycleTest {
         assertBalanced(f);
     }
 
+    /** 终审 #2：共享低延迟 480 帧：只预填"一个周期 + 余量"，估算的设备部分按这个水位算（不是整个缓冲）。 */
+    @Test
+    void sharedLow480PrefillsOnlyTheTargetAndEstimatesFromIt() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.actualSharedPeriod = 480;
+        WasapiBackend b = backend(f);
+        b.open(opts(IN, OUT, false, ""));
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertEquals(480, b.periodFrames());
+        assertEquals(960, b.renderBufferFrames());
+        int target = WasapiDuplex.sharedTarget(480, 960, 48000);
+        assertTrue(f.calls.contains("Prefill:" + target), f.calls.toString());
+        assertFalse(f.calls.contains("Prefill:960"), f.calls.toString());
+        var l = b.latency();
+        assertEquals(target / 48.0 + 1.0, l.deviceMs(), 0.01);   // 水位 + 流延迟 1 ms
+        System.out.println("shared-low 480 estimate: " + b.describe() + " -> " + l);
+        b.close();
+        assertBalanced(f);
+    }
+
     @Test
     void latencyCombinesPlanStreamLatencyRenderWaitAndBacklog() throws Exception {
         FakeWasapi f = new FakeWasapi();
