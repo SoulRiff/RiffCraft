@@ -347,6 +347,42 @@ class AudioEngineWasapiTest {
         waitFor(() -> f.totalLive() == 0);
     }
 
+    /** 终审 #1：暂存期间 Minecraft 换了输出设备：键变了 → 关掉暂存流、按新的判断重开（两个方向）。 */
+    @Test
+    void minecraftDeviceChangeWhileParkedReopensWithTheNewGateDecision() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        AudioEngine e = engine(f);
+        java.util.concurrent.atomic.AtomicReference<String> mc = new java.util.concurrent.atomic.AtomicReference<>("OpenAL Soft on " + OUT);
+        e.setMinecraftOutputDevice(mc::get);
+        // 游戏在接口上：渲染不能独占
+        start(e, IN, OUT, 128);
+        waitFor(() -> "OK".equals(e.status()) && e.wasapiState().active() != null);
+        assertNotEquals(dev.riffcraft.audio.io.wasapi.WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+        e.stop();
+        waitFor(e::devicesKept);
+        // 游戏挪到别的设备：现在允许独占，暂存流必须重开
+        mc.set("OpenAL Soft on Speakers (Realtek)");
+        start(e, IN, OUT, 128);
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
+        assertEquals(dev.riffcraft.audio.io.wasapi.WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+        e.stop();
+        waitFor(e::devicesKept);
+        // 游戏又挪回接口：独占必须被挡住
+        mc.set("OpenAL Soft on " + OUT);
+        start(e, IN, OUT, 128);
+        waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
+        assertNotEquals(dev.riffcraft.audio.io.wasapi.WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+        e.stop();
+        waitFor(e::devicesKept);
+        // 设备没变：照样从暂存恢复
+        start(e, IN, OUT, 128);
+        waitFor(() -> "OK".equals(e.status()) && e.isRunning());
+        assertEquals(3, created.get(), "unchanged key resumes the parked stream");
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
     @Test
     void eventTimeoutReopensOnceThenReportsStalled() throws Exception {
         FakeWasapi f = new FakeWasapi();

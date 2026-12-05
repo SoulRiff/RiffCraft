@@ -621,8 +621,9 @@ public final class AudioEngine implements Runnable {
         return !wasapiDisabledByCrash && !wasapiKey().equals(wasapiFailedKey);
     }
 
+    /** 暂存的 WASAPI 流只在这些都没变时恢复；Minecraft 的设备也在里面（它决定渲染能不能独占）。 */
     private String wasapiKey() {
-        return backendKey() + "|" + channel + "|" + wasapiExclusive.getAsBoolean();
+        return backendKey() + "|" + channel + "|" + wasapiExclusive.getAsBoolean() + "|" + minecraftDevice();
     }
 
     /** 第一次用到时创建哨兵并检查上次有没有崩溃（consumeLeftOver 一定在任何 beforeInit 之前）。 */
