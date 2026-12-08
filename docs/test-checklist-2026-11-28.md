@@ -167,6 +167,15 @@ Needs two clients (two computers, or two clients on one machine against a LAN/lo
 - [ ] **W8 崩溃哨兵**：开始演奏后 5 秒内用任务管理器强制结束 javaw（5 秒后锁文件已经删掉，测不到）；`config/riffcraft-wasapi.lock` 残留；再启动游戏，聊天栏提示"上次启动时 Windows 低延迟音频出错……"，本次走 OpenAL，锁文件被删；K 菜单点重试可恢复。正常退出游戏后 `config/` 里没有 `riffcraft-wasapi.lock` 和 `riffcraft-wasapi-enum.lock`。 NF [ ] FB [ ]
 - [ ] **W9 K 菜单布局**：GUI 缩放 2、3、4 和自动下，WASAPI 状态行、独占开关、重试按钮、其余设置都不重叠、不被截断、都能点到。 NF [ ] FB [ ]
 - [ ] **W10 切换后端**：后端 自动 → openal → wasapi 来回切；每次切换后能弹、有声、状态行与日志的模式正确；切回 wasapi 时没有残留的独占占用（其他程序仍能用这块声卡）。 NF [ ] FB [ ]
+- [ ] **W11 开流静音**：独占模式进游戏、切到电吉他后，前约 0.8 秒没有声音，之后淡入，没有"噗"声；共享模式没有这段静音。 NF [ ] FB [ ]
+- [ ] **W12 看门狗不误判**：JAM BUDDY 独占模式下，进出世界 5 次，每次都保持独占（状态行约 22 ms），从不弹出"独占不稳定，已切到共享"的提示；`config/riffcraft-wasapi-exclusive.lockout` 不存在。 NF [ ] FB [ ]
+- [ ] **W13 掉线提示**：弹琴时拔掉 JAM BUDDY 的 USB（或等电池耗尽），状态显示"设备已断开"，而不是"卡住"；重新插上后点「重试 WASAPI」能恢复。 NF [ ] FB [ ]
+
+## A'. 木吉他琴箱（新）
+- [ ] **A'1 试听**：先听 `audio-demos/acoustic/`：a0 = 旧音色，a1–a3 = 默认琴箱（D/Jumbo/GA），h1–h3 = 加强版。告诉我选默认还是加强（或哪里还不像）。
+- [ ] **A'2 游戏内**：拿 D 型 / Jumbo / GA 三把木吉他各弹一段，听得出琴箱共鸣和不同箱型的差异；切换吉他时没有咔哒声；电吉他音色不变。 NF [ ] FB [ ]
+- [ ] **A'3 联机**：另一位玩家听到的木吉他也带琴箱音色（不会叠两遍）。
+
 
 ### 怎么看日志 / How to read the log
 
