@@ -49,6 +49,8 @@ public final class LiveJam {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;
         Entity e = mc.level.getEntity(entityId);
+        if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.loopback() && e == mc.player)
+            return mc.player.getUUID();   // 测试钩子 loopback：服务器把自己的声音发回来，接收端不过滤自己
         return e instanceof Player p && p != mc.player ? p.getUUID() : null;
     }
 
@@ -62,7 +64,8 @@ public final class LiveJam {
             }
             // 编码线程与输出设备都不在这里开：onTick 按 uploadAllowed / 总线上有没有声源决定
             VOICES.start();
-            LiveAudioSink.install(p -> VOICES.offer(p, System.nanoTime()));
+            LiveAudioSink sink = p -> VOICES.offer(p, System.nanoTime());
+            LiveAudioSink.install(dev.riffcraft.test.TestConfig.ACTIVE ? dev.riffcraft.test.TestHooks.wrapSink(sink) : sink);
             lastLevel = Minecraft.getInstance().level;
         } catch (Throwable t) {
             LOG.error("Live audio client setup failed", t);

@@ -1,5 +1,7 @@
 package dev.riffcraft.jam.client;
 
+import dev.riffcraft.test.TestConfig;
+import dev.riffcraft.test.TestHooks;
 import org.lwjgl.openal.AL;
 import org.lwjgl.openal.ALC;
 import org.lwjgl.openal.ALCCapabilities;
@@ -8,6 +10,7 @@ import org.lwjgl.openal.EXTDisconnect;
 import org.lwjgl.openal.EXTThreadLocalContext;
 import org.lwjgl.openal.SOFTDirectChannels;
 import org.lwjgl.openal.SOFTHRTF;
+import org.lwjgl.openal.SOFTSourceLatency;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -215,7 +218,7 @@ public final class RemoteMixOutput {
         private int freeCount, loops;
         private ShortBuffer pcm;
         private final float[] mix = new float[FRAMES * 2];
-        private boolean ctxSet, disconnectExt;
+        private boolean ctxSet, disconnectExt, sourceLatencyExt;
 
         @Override
         public String open(String name) {
@@ -243,6 +246,7 @@ public final class RemoteMixOutput {
             source = alGenSources();
             alSourcef(source, AL_GAIN, 1f);
             alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+            sourceLatencyExt = caps.AL_SOFT_source_latency;
             if (caps.AL_SOFT_direct_channels) alSourcei(source, SOFTDirectChannels.AL_DIRECT_CHANNELS_SOFT, AL_TRUE);   // 立体声原样送到左右声道
             alGenBuffers(buffers);
             System.arraycopy(buffers, 0, free, 0, NUM_BUFFERS);
@@ -256,8 +260,12 @@ public final class RemoteMixOutput {
             int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
             for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
             int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+            long aheadMicros = 0;
+            if (TestConfig.ACTIVE) aheadMicros = testLatencyMicros(queued);
             while (freeCount > 0 && queued < NUM_BUFFERS) {
                 bus.mix(mix, FRAMES);
+                if (TestConfig.ACTIVE)
+                    TestHooks.onMixBlock(mix, FRAMES, bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
                 int b = free[--freeCount];
                 alBufferData(b, AL_FORMAT_STEREO16, pcm, SR);
@@ -266,6 +274,22 @@ public final class RemoteMixOutput {
             }
             if (queued >= 2 && alGetSourcei(source, AL_SOURCE_STATE) != AL_PLAYING) alSourcePlay(source);   // 首次或欠载后
             return !(disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0);
+        }
+
+        private final double[] latencyOut = new double[2];
+
+        /**
+         * 测试钩子用：排在新块前面的播放时间之外的部分 = 设备延迟（AL_SOFT_source_latency 有则用）− 当前块已播放的样本。
+         * 再加上 queued × 10 ms 就是新块第一个样本到出声的估计。
+         */
+        private long testLatencyMicros(int queued) {
+            long played = queued > 0 ? alGetSourcei(source, org.lwjgl.openal.AL11.AL_SAMPLE_OFFSET) * 1_000_000L / SR : 0;
+            double deviceSec = 0;
+            if (sourceLatencyExt) {
+                SOFTSourceLatency.alGetSourcedvSOFT(source, SOFTSourceLatency.AL_SEC_OFFSET_LATENCY_SOFT, latencyOut);
+                deviceSec = latencyOut[1];
+            }
+            return (long) (deviceSec * 1e6) - played;
         }
 
         @Override

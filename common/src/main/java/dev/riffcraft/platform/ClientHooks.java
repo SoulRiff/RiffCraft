@@ -186,6 +186,7 @@ public final class ClientHooks {
         RemoteStates.tick();
         sendPlayState();
         LiveJam.onTick();
+        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 
     /** 按下踩钉：把绑定的效果器开关切换请求发给服务器。 */
@@ -250,6 +251,7 @@ public final class ClientHooks {
 
     /** 进世界时（加载画面期间）预热音频设备，避免第一次右键演奏时卡画面。 */
     public static void onLogin() {
+        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onLogin();
         ClientAudio.prewarm();
         LiveJam.onLogin();
     }

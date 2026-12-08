@@ -1,0 +1,214 @@
+package dev.riffcraft.test;
+
+import dev.riffcraft.ClientConfig;
+import dev.riffcraft.client.ClientAudio;
+import dev.riffcraft.jam.client.RemoteMix;
+import dev.riffcraft.jam.client.RemoteVoices;
+import dev.riffcraft.jam.net.LiveAudioSink;
+import net.minecraft.client.Minecraft;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 多人实时音频端到端延迟测试的客户端钩子。只有 {@link TestConfig#ACTIVE} 时才会被加载（各调用点都先判断它）。
+ * <ul>
+ * <li>发送端：引擎换成 {@link SyntheticClickBackend}（不用任何输入设备）；手里有拨片+副手吉他后自动开始演奏；
+ *     确保"让附近玩家听到我"开着；每个咔哒进信号链时记 {@code [rc-test] tx n=<seq> t=<epochMicros>}。</li>
+ * <li>接收端：在 RemoteMixOutput 把混好的块交给 OpenAL 之前做起音检测，记
+ *     {@code [rc-test] rx from=<player> t=<epochMicros> jb=<ms> ring=<ms> out=<ms>}。</li>
+ * </ul>
+ * 音频线程只往 {@link EventRing} 写原始类型；格式化和日志 I/O 在 RiffCraft-TestLog 线程里做。
+ */
+public final class TestHooks {
+    private TestHooks() {}
+
+    private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
+    public static final TestConfig CFG = TestConfig.CURRENT;
+    /** 发送端：(seq, epochMicros, clickIndex)。 */
+    private static final EventRing TX = new EventRing(4096, 3);
+    /** 接收端：(epochMicros, uuidMost, uuidLeast, jbMs, ringSamples, outMicros)。 */
+    private static final EventRing RX = new EventRing(4096, 6);
+    private static final OnsetDetector ONSET = new OnsetDetector(48000f, 2, CFG.onsetThreshold(), 50, 300);
+    private static volatile long txCount, rxCount;
+    private static long joinNanos = Long.MIN_VALUE;
+    private static boolean finished, waitingLogged, wasPlaying;
+    private static int ticks;
+    private static long lastRxCount, lastRxNanos;
+    /** 输出线程写、主线程读（诊断用，近似）：最近一个诊断窗口里混音块的最大/最小峰值。 */
+    private static volatile float winPeak, winFloor = Float.MAX_VALUE;
+    private static ScheduledExecutorService delayer;
+
+    static {
+        Thread t = new Thread(TestHooks::logLoop, "RiffCraft-TestLog");
+        t.setDaemon(true);
+        t.start();
+        LOG.info("[rc-test] hooks active: {} (clock = Instant.now() anchor + System.nanoTime(), epoch micros)", CFG);
+    }
+
+    // ---------------- 主线程
+
+    /** 进世界（在 ClientAudio.prewarm 之前调）。 */
+    public static void onLogin() {
+        if (CFG.sender()) ClientAudio.ENGINE.setBackendOverride(() -> new SyntheticClickBackend(CFG, TX));
+        if (joinNanos == Long.MIN_VALUE) joinNanos = System.nanoTime();
+        LOG.info("[rc-test] joined role={} t={}", CFG.role(), TestClock.epochMicros());
+    }
+
+    /** 每个客户端 tick（ClientHooks.onClientTick 末尾）。 */
+    public static void onClientTick() {
+        Minecraft mc = Minecraft.getInstance();
+        if (finished || mc.player == null || mc.getConnection() == null) return;
+        ticks++;
+        if (CFG.sender()) senderTick(mc);
+        if (CFG.receiver() && ticks % 200 == 0) {
+            LOG.info("[rc-test] diag rx={} mixPeak={} mixFloor={} voices={}", rxCount, winPeak, winFloor, voiceDiagnostics());
+            winPeak = 0f;
+            winFloor = Float.MAX_VALUE;
+        }
+        long now = System.nanoTime();
+        long rx = rxCount;
+        if (rx != lastRxCount) { lastRxCount = rx; lastRxNanos = now; }
+        boolean timeUp = CFG.durationSec() > 0 && joinNanos != Long.MIN_VALUE && now - joinNanos >= CFG.durationSec() * 1_000_000_000L;
+        boolean idle = CFG.idleQuitSec() > 0 && rx > 0 && now - lastRxNanos >= CFG.idleQuitSec() * 1_000_000_000L;
+        if (timeUp || idle) {
+            finished = true;
+            if (CFG.sender() && ClientAudio.isPlaying()) ClientAudio.stop();
+            // 让日志线程把剩下的事件写完再汇总
+            try { Thread.sleep(300); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            LOG.info("[rc-test] summary role={} reason={} tx={} rx={} txDropped={} rxDropped={} voices={}",
+                    CFG.role(), timeUp ? "duration" : "idle", txCount, rxCount, TX.dropped(), RX.dropped(), voiceDiagnostics());
+            if (CFG.quit()) {
+                LOG.info("[rc-test] quitting");
+                mc.stop();
+            }
+        }
+    }
+
+    private static void senderTick(Minecraft mc) {
+        if (!ClientConfig.SHARE_LIVE.get()) {   // 首次使用只是聊天栏提示（LiveShareNotice），没有要点的确认框；开关关着就打开
+            ClientConfig.SHARE_LIVE.set(true);
+            LOG.info("[rc-test] enabled shareLive");
+        }
+        boolean playing = ClientAudio.isPlaying();
+        if (wasPlaying && !playing) {
+            LOG.warn("[rc-test] sender stopped playing unexpectedly: engineRunning={} status='{}' screen={} paused={}",
+                    ClientAudio.ENGINE.isRunning(), ClientAudio.ENGINE.status(),
+                    mc.screen == null ? "none" : mc.screen.getClass().getName(), mc.isPaused());
+        }
+        wasPlaying = playing;
+        if (playing || ticks % 20 != 0) return;
+        var p = mc.player;
+        boolean pick = p.getMainHandItem().getItem() instanceof dev.riffcraft.item.PickItem;
+        boolean guitar = p.getOffhandItem().getItem() instanceof dev.riffcraft.item.GuitarItem
+                && dev.riffcraft.item.GuitarItem.strung(p.getOffhandItem());
+        if (!pick || !guitar) {
+            if (!waitingLogged) {
+                waitingLogged = true;
+                LOG.info("[rc-test] sender waiting for pick in main hand + strung guitar in off hand (pick={} guitar={})", pick, guitar);
+            }
+            return;
+        }
+        if (mc.screen != null) mc.setScreen(null);
+        ClientAudio.toggle();
+        LOG.info("[rc-test] sender toggle play -> playing={}", ClientAudio.isPlaying());
+    }
+
+    /** 接收端可选：给下行包加人为延迟/抖动（在调度线程里等，再交回主线程）。 */
+    public static LiveAudioSink wrapSink(LiveAudioSink sink) {
+        if (!CFG.receiver() || (CFG.netDelayMs() <= 0 && CFG.netJitterMs() <= 0)) return sink;
+        synchronized (TestHooks.class) {
+            if (delayer == null) {
+                delayer = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "RiffCraft-TestNetDelay");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+        }
+        LOG.info("[rc-test] simulated network delay {} ms + jitter 0..{} ms", CFG.netDelayMs(), CFG.netJitterMs());
+        return p -> {
+            long d = CFG.netDelayMs() * 1000L + (CFG.netJitterMs() > 0 ? ThreadLocalRandom.current().nextLong(CFG.netJitterMs() * 1000L + 1) : 0);
+            delayer.schedule(() -> Minecraft.getInstance().execute(() -> sink.accept(p)), d, TimeUnit.MICROSECONDS);
+        };
+    }
+
+    // ---------------- 输出线程（RiffCraft-JamOut）
+
+    /**
+     * RemoteMixOutput 把一块混好的交错立体声交给 OpenAL 之前调。只做起音检测 + 原始类型写入。
+     * @param outMicros 这一块第一个样本到出声的估计（排在它前面的队列 + 设备延迟）
+     */
+    public static void onMixBlock(float[] mix, int frames, RemoteMix.Bus bus, long outMicros) {
+        if (!CFG.receiver()) return;
+        float pk = 0f;
+        for (int i = 0, m = 2 * frames; i < m; i++) { float a = Math.abs(mix[i]); if (a > pk) pk = a; }
+        if (pk > winPeak) winPeak = pk;
+        if (pk < winFloor) winFloor = pk;
+        int k = ONSET.process(mix, frames);
+        if (k < 0) return;
+        long t = TestClock.epochMicros() + k * 1_000_000L / 48_000L;
+        long most = 0, least = 0, jb = -1, ring = -1;
+        for (RemoteMix.MixSource s : bus.sources()) {
+            if (s instanceof RemoteVoices.Voice v) {
+                UUID u = v.uuid();
+                most = u.getMostSignificantBits();
+                least = u.getLeastSignificantBits();
+                jb = v.jitterDepthMs();
+                ring = v.buffered();
+                break;
+            }
+        }
+        RX.put(t, most, least, jb, ring, outMicros);
+    }
+
+    // ---------------- 日志线程
+
+    private static void logLoop() {
+        long[] e = new long[6];
+        while (true) {
+            boolean any = false;
+            while (TX.poll(e)) {
+                any = true;
+                txCount++;
+                LOG.info("[rc-test] tx n={} t={} click={}", e[0], e[1], e[2]);
+            }
+            while (RX.poll(e)) {
+                any = true;
+                rxCount++;
+                LOG.info("[rc-test] rx from={} t={} jb={} ring={} out={}", name(e[1], e[2]), e[0], e[3],
+                        e[4] < 0 ? "-1" : String.format(java.util.Locale.ROOT, "%.2f", e[4] / 48.0),
+                        String.format(java.util.Locale.ROOT, "%.2f", e[5] / 1000.0));
+            }
+            if (!any) {
+                try { Thread.sleep(20); } catch (InterruptedException ie) { return; }
+            }
+        }
+    }
+
+    private static String name(long most, long least) {
+        if (most == 0 && least == 0) return "?";
+        UUID u = new UUID(most, least);
+        try {
+            var c = Minecraft.getInstance().getConnection();
+            var info = c == null ? null : c.getPlayerInfo(u);
+            if (info != null) return info.getProfile().getName();
+        } catch (Throwable ignored) {
+            // 名字只是方便看
+        }
+        return u.toString();
+    }
+
+    private static String voiceDiagnostics() {
+        StringBuilder sb = new StringBuilder("[");
+        for (RemoteMix.MixSource s : RemoteMix.global().sources()) {
+            if (s instanceof RemoteVoices.Voice v) sb.append(v.diagnostics()).append(' ');
+        }
+        return sb.append(']').toString();
+    }
+}

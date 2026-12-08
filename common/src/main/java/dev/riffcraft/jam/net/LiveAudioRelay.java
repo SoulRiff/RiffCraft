@@ -232,6 +232,9 @@ public final class LiveAudioRelay {
         noteActive(from, from.serverLevel().dimension().location().toString(), now);
         var down = new LiveAudioPayload.LiveAudioDown(from.getId(), p.seq(), p.streamEpoch(), p.frames());
         for (ServerPlayer r : recipients(from, now)) Platform.get().network().sendToPlayer(r, down);
+        // 测试钩子（服务器 JVM 上 -Driffcraft.test.loopback=true）：也发回给发送者自己，单客户端测端到端延迟
+        if (dev.riffcraft.test.TestConfig.SERVER_LOOPBACK && Platform.get().network().canSend(from, LiveAudioPayload.LiveAudioDown.TYPE))
+            Platform.get().network().sendToPlayer(from, down);
     }
 
     private static List<ServerPlayer> recipients(ServerPlayer from, long nowMs) {

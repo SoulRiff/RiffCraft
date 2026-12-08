@@ -49,6 +49,9 @@ public final class AudioEngine implements Runnable {
     /** 仅测试用：备用（OpenAL / Java Sound）设备列表。 */
     java.util.function.Function<Boolean, List<String>> testFallbackLister;
 
+    /** 端到端测试钩子（-Driffcraft.test.*）用：换成合成后端（跳过 CoreAudio/WASAPI/OpenAL/Java Sound）。 */
+    public void setBackendOverride(java.util.function.Supplier<AudioBackend> factory) { testBackendFactory = factory; }
+
     /** 测试用：没有正在跑的 WASAPI 设备枚举。 */
     boolean wasapiListingIdle() { return wasapiEnumerating.isEmpty(); }
 
