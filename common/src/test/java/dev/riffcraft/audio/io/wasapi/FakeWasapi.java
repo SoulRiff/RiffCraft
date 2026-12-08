@@ -60,6 +60,8 @@ public final class FakeWasapi implements WasapiApi {
     public volatile int waitMode;
     final CountDownLatch unblock = new CountDownLatch(1);
     public volatile int captureHr = S_OK, renderHr = S_OK;
+    /** 非 null：采集独占时每个包的标志（例如 DATA_DISCONTINUITY = 像 iVCam 那样独占时每包都丢数据；共享时照旧 SILENT）。 */
+    public volatile Integer exclusiveCaptureFlags;
     volatile boolean mmcssWorks = true;
     /** createEnumerator / enumerate 开头调用（测试里用来改状态、阻塞、检查锁文件）。 */
     public volatile Runnable onCreateEnumerator, onEnumerate;
@@ -400,7 +402,10 @@ public final class FakeWasapi implements WasapiApi {
         @Override public int nextPacketFrames() { return pending ? 48 : 0; }
         @Override public int getBuffer() { return captureHr; }
         @Override public int frames() { return 48; }
-        @Override public int flags() { return AUDCLNT_BUFFERFLAGS_SILENT; }
+        @Override public int flags() {
+            Integer x = exclusiveCaptureFlags;
+            return x != null && "exclusive".equals(client.initMode) ? x : AUDCLNT_BUFFERFLAGS_SILENT;
+        }
         @Override public void copy(byte[] dst, int bytes) {}
         @Override public int releaseBuffer(int frames) { return S_OK; }
         @Override public boolean isDirect() { return true; }

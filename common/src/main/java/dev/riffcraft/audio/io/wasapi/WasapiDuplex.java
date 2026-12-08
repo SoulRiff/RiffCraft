@@ -47,6 +47,18 @@ final class WasapiDuplex {
     static final long TARGET_DECAY_NS = 60_000_000_000L;
     /** 采集开始 / 恢复时的淡入（秒）：独占打开时设备第一包里常有一个尖峰。 */
     static final double CAPTURE_FADE_S = 0.020;
+    /**
+     * 独占采集开始后的静音保持（秒），在 20 ms 淡入之前：实测 JAM BUDDY 独占采集开始后约 0.7 s 的固定长度瞬态
+     * （(1e-2, 0.5] 约 32 900 个样本、(1e-4, 1e-2] 约 78 000 个，10/15/30 s 的运行都一样；rawMax ≈ 0.082 @ 15 ms），
+     * 只靠 20 ms 淡入会漏出约 0.071。共享采集默认 0（协调者裁定；共享路径没见到同样的瞬态）。
+     * 只把吉他信号（处理器输入）静音；原始证据（直方图、启动峰值）照常记。后端按采集模式用 {@link #captureHold} 设置。
+     */
+    static final double EXCLUSIVE_CAPTURE_HOLD_S = 0.8;
+    /** 平滑积压（延迟估算用）的时间常数（秒）。 */
+    static final double BACKLOG_TAU_S = 1.0;
+    /** 启动峰值桶：开始后的前 2 秒，每 100 ms 一个桶（原始采集、处理器输入各一组）。 */
+    static final int STARTUP_BUCKETS = 20;
+    static final double STARTUP_BUCKET_S = 0.1;
     /** 一次唤醒最多读多少个采集包（防止驱动异常时死循环）。 */
     static final int MAX_PACKETS_PER_WAKE = 64;
 
@@ -71,6 +83,15 @@ final class WasapiDuplex {
     private int renFloor;
     private final int capFadeFrames;
     private int capFadePos;
+    /** 静音保持（帧，采集开始 / 恢复后）；holdPos = 已经过的采集帧（含 SILENT 包）。 */
+    private int holdFrames, holdPos;
+    /** 平滑积压（帧）：渲染唤醒时 EMA 更新；&lt; 0 = 还没有样本。别的线程读（volatile）。 */
+    private volatile double backlogAvg = -1;
+    private final double backlogAlpha;
+    /** 启动峰值桶（预分配）：原始采集（淡入、保持之前）、处理器输入；帧计数从开始 / 恢复算起。 */
+    private final float[] startRaw = new float[STARTUP_BUCKETS], startProc = new float[STARTUP_BUCKETS];
+    private final int bucketFrames, startupFrames;
+    private int startRawPos, startProcPos;
     private int inIo;
     /**
      * 给 RingRender 的额外余量（帧）：采集、渲染周期相同但时钟不同时，渲染时看到的积压每隔一段时间（相位滑过一个周期）
@@ -142,7 +163,15 @@ final class WasapiDuplex {
         capTmp = new float[this.capBufferFrames];
         mono = new float[this.renBufferFrames];
         lateRenNs = (long) (1.5e9 * this.renPeriodFrames / Math.max(1, renFmt.rate()));
+        backlogAlpha = backlogAlpha(this.renPeriodFrames, renFmt.rate());
+        bucketFrames = Math.max(1, (int) Math.round(capFmt.rate() * STARTUP_BUCKET_S));
+        startupFrames = bucketFrames * STARTUP_BUCKETS;
     }
+
+    /** 采集开始后的静音保持（帧）；打开后、开始前由后端设置（独占采集 {@link #EXCLUSIVE_CAPTURE_HOLD_S}，共享 0）。 */
+    void captureHold(int frames) { holdFrames = Math.max(0, frames); }
+
+    int captureHoldFrames() { return holdFrames; }
 
     void processor(RealtimeProcessor p) { processor = p; }
 
@@ -190,6 +219,9 @@ final class WasapiDuplex {
         if (n > renBufferFrames) n = renBufferFrames;
         int avail = ring.available(), u0 = render.underruns();
         render.render(ring, mono, n, inIo + ringMargin, renPeriodFrames);
+        // 平滑积压：渲染之后还留在环形缓冲里的（要再等至少一次渲染的那部分）；原始类型运算，不分配
+        double ba = backlogAvg, bx = ring.available();
+        backlogAvg = ba < 0 ? bx : ema(ba, bx, backlogAlpha);
         if (render.underruns() != u0) {
             if (renTimer.lastD > lateRenNs) urAfterLate++;   // 这次渲染唤醒来晚了（> 1.5 个周期）
             if (avail == 0) urEmpty++;            // 采集环形缓冲是空的
@@ -198,6 +230,7 @@ final class WasapiDuplex {
         }
         underruns = render.underruns();
         drops = render.drops();
+        if (startProcPos < startupFrames) startProcPos = startupPeaks(startProc, startProcPos, mono, 0, n);
         RealtimeProcessor p = processor;
         float gl = 0f, gr = 0f;
         if (p != null) {
@@ -267,8 +300,15 @@ final class WasapiDuplex {
                     System.arraycopy(capBytes, 0, firstBytes, 0, firstBytesLen);
                 }
             }
-            inputEvidence(capTmp, use, flags);   // 原始值（淡入之前）
-            if (!silent && capFadePos < capFadeFrames) captureFade(use);
+            inputEvidence(capTmp, use, flags);   // 原始值（保持、淡入之前）
+            if (startRawPos < startupFrames) startRawPos = startupPeaks(startRaw, startRawPos, capTmp, 0, use);
+            int from = 0;
+            if (holdPos < holdFrames) {   // 静音保持：开头的瞬态不进效果链
+                from = Math.min(use, holdFrames - holdPos);
+                for (int i = 0; i < from; i++) capTmp[i] = 0f;
+                holdPos += from;
+            }
+            if (!silent && capFadePos < capFadeFrames && from < use) captureFade(from, use);
             if (disc && seenPacket) {   // 开始后第一包的不连续标志是正常的
                 if (silent) idleDiscPkts++;               // 设备报告空闲：没有音频丢失
                 else if (lastSilent) resumeDiscPkts++;    // 从空闲开始流动
@@ -291,17 +331,29 @@ final class WasapiDuplex {
      * 采集淡入：开始 / 恢复后的前 {@value #CAPTURE_FADE_S} 秒有数据的样本线性从 0 升到 1（设备第一包里的尖峰不进效果链）。
      * 走完之后不再碰样本（与没有淡入时逐位相同）。零分配。
      */
-    private void captureFade(int n) {
-        int m = Math.min(n, capFadeFrames - capFadePos);
+    private void captureFade(int from, int n) {
+        int m = Math.min(n - from, capFadeFrames - capFadePos);
         float inv = 1f / capFadeFrames;
-        for (int i = 0; i < m; i++) capTmp[i] *= (capFadePos + i) * inv;
+        for (int i = 0; i < m; i++) capTmp[from + i] *= (capFadePos + i) * inv;
         capFadePos += m;
+    }
+
+    /** 启动峰值桶：x[from, n) 是从 pos 帧开始的样本；只在窗口内做原始类型比较。返回新的 pos。 */
+    private int startupPeaks(float[] buckets, int pos, float[] x, int from, int n) {
+        for (int i = from; i < n && pos < startupFrames; i++, pos++) {
+            float a = Math.abs(x[i]);
+            int b = pos / bucketFrames;
+            if (a > buckets[b]) buckets[b] = a;
+        }
+        return pos;
     }
 
     /** 恢复播放前（音频线程上）：丢掉环形缓冲里的旧数据，采集重新淡入。 */
     void clearBacklog() {
         ring.clear();
         capFadePos = 0;
+        holdPos = 0;
+        backlogAvg = -1;
         seenPacket = false;
         lastSilent = false;
         gotSinceRender = false;
@@ -309,6 +361,23 @@ final class WasapiDuplex {
     }
 
     int backlog() { return ring.available(); }
+
+    /** 平滑积压（帧，EMA，时间常数约 {@value #BACKLOG_TAU_S} s）；还没渲染过时是瞬时值。延迟估算用它。 */
+    double backlogAvg() {
+        double a = backlogAvg;
+        return a < 0 ? ring.available() : a;
+    }
+
+    /** 每次渲染唤醒的 EMA 系数：一次唤醒 ≈ 一个渲染周期，所以 α = 周期 / (采样率 × τ)，不超过 1。 */
+    static double backlogAlpha(int period, int rate) {
+        return Math.min(1.0, Math.max(1, period) / (Math.max(1, rate) * BACKLOG_TAU_S));
+    }
+
+    static double ema(double avg, double x, double a) { return avg + a * (x - avg); }
+
+    /** 启动峰值桶的副本（监视线程，分配）。 */
+    float[] startupRawPeaks() { return startRaw.clone(); }
+    float[] startupProcPeaks() { return startProc.clone(); }
     int glitches() { return glitches + overflows; }
     int underruns() { return underruns; }
     int drops() { return drops; }
@@ -414,6 +483,9 @@ final class WasapiDuplex {
         s.urAfterLate = urAfterLate;
         s.lateRenMs = lateRenNs / 1e6;
         s.inMax = inMax;
+        s.startupRawPeaks = startRaw.clone();
+        s.startupProcPeaks = startProc.clone();
+        s.captureHoldFrames = holdFrames;
         s.inMaxFrame = inMaxFrame;
         s.inMaxMs = inMaxNs / 1e6;
         s.inMaxPkt = inMaxPkt;
@@ -438,6 +510,9 @@ final class WasapiDuplex {
         int lateRenWakes, urAfterLate, inMaxPkt, inMaxFlags, firstNonSilentPkt, firstNonSilentFlags;
         double lateRenMs, inMaxMs;
         float inMax;
+        /** 开始后前 2 秒每 100 ms 的峰值：原始采集 / 处理器输入。 */
+        float[] startupRawPeaks, startupProcPeaks;
+        int captureHoldFrames;
         long inMaxFrame, inSamples, inNonZero;
         long[] inHist;
         byte[] firstBytes;

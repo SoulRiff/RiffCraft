@@ -678,4 +678,81 @@ class WasapiLifecycleTest {
         assertEquals(4.0, l.deviceMs(), 0.01);
         b.close();
     }
+
+    // ---------------------------------------------------------------- 独占看门狗：锁定的一侧跳过独占
+
+    /** 看门狗锁定了采集设备：重开时采集直接走共享低延迟（不再试独占），渲染照常独占；原因能归到"独占不稳定"。 */
+    @Test
+    void lockedCaptureSideReopensAtSharedLow() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.exclusiveLockouts(java.util.Set.of(ExclusiveLockouts.key(true, IN)));
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.SHARED_LOW, b.captureMode());
+        assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
+        assertTrue(b.captureChain().reason(WasapiMode.EXCLUSIVE).contains("exclusive unstable"), b.modeSummary());
+        assertNull(b.renderChain().reason(WasapiMode.EXCLUSIVE), b.modeSummary());
+        assertEquals(WasapiNotice.Reason.EXCLUSIVE_UNSTABLE, WasapiNotice.degradeReason(b.captureChain(), b.renderChain()));
+        assertTrue(f.calls.stream().noneMatch(s -> s.startsWith("Initialize:capture:exclusive")), f.calls.toString());
+        b.close();
+        assertBalanced(f);
+    }
+
+    @Test
+    void lockedRenderSideReopensAtSharedLowAndOtherDevicesAreUnaffected() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.exclusiveLockouts(java.util.Set.of(ExclusiveLockouts.key(false, OUT), ExclusiveLockouts.key(true, "Microphone (Realtek)")));
+        b.open(IN, OUT, 128, 0, true);
+        assertEquals(WasapiMode.EXCLUSIVE, b.captureMode());
+        assertEquals(WasapiMode.SHARED_LOW, b.renderMode());
+        assertTrue(b.renderChain().reason(WasapiMode.EXCLUSIVE).contains("exclusive unstable"), b.modeSummary());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /**
+     * 看门狗接在后端上（监视线程调 pollWatchdog）：假绑定层的循环一直欠载（像 iVCam 那样一直爆音）→ 触发，
+     * 只锁采集那一侧（先怪采集），带上设备名和计数。用合成的时刻，不用等真的 1.5 秒。
+     */
+    @Test
+    void watchdogPollTripsOnAGlitchingExclusiveStreamAndBlamesCaptureFirst() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.exclusiveCaptureFlags = AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;   // 像 iVCam：独占时每包都丢数据
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, true);
+        b.start((buf, n, g) -> {});
+        long t0 = 1_000_000_000_000L;
+        assertFalse(b.pollWatchdog(t0));
+        Thread.sleep(150);
+        assertFalse(b.pollWatchdog(t0 + 600_000_000L));   // 宽限期之后的基线
+        Thread.sleep(300);
+        assertTrue(b.pollWatchdog(t0 + 1_700_000_000L), b.stats());
+        WasapiBackend.WatchdogTrip trip = b.watchdogTrip();
+        assertNotNull(trip);
+        assertTrue(trip.capture());
+        assertEquals(IN, trip.device());
+        assertTrue(trip.glitches() + trip.underruns() >= ExclusiveWatchdog.MIN_EVENTS_FOR_RATE, trip.toString());
+        assertTrue(b.watchdogTripped());
+        b.close();
+        assertBalanced(f);
+    }
+
+    /** 两侧都不是独占：看门狗不管（共享模式本来就有自己的水位逻辑）。 */
+    @Test
+    void watchdogIgnoresSharedStreams() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        WasapiBackend b = backend(f);
+        b.open(IN, OUT, 128, 0, false);
+        b.start((buf, n, g) -> {});
+        long t0 = 1_000_000_000_000L;
+        b.pollWatchdog(t0);
+        Thread.sleep(100);
+        b.pollWatchdog(t0 + 600_000_000L);
+        Thread.sleep(200);
+        assertFalse(b.pollWatchdog(t0 + 1_700_000_000L));
+        assertFalse(b.watchdogTripped());
+        b.close();
+        assertBalanced(f);
+    }
 }

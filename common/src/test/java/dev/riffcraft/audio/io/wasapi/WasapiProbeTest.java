@@ -185,6 +185,34 @@ class WasapiProbeTest {
         assertTrue(r.out().contains("unknown argument: --bogus"), r.out());
     }
 
+    /**
+     * 看门狗：假绑定层的独占循环一直欠载（像 iVCam），探针只报告（[watchdog] tripped + JSON），不改模式、不写游戏的锁定。
+     * 每个模式打印一次 describe()（探针里 slf4j 是 NOP，"WASAPI started" 那行不会出现）；JSON 里有积压 / 平滑积压 / 流延迟 / 周期。
+     */
+    @Test
+    void reportsTheWatchdogDescribeAndLatencyParts() {
+        Run r = run("--seconds", "2.2", "--mode", "EXCLUSIVE", "--in", "JAM BUDDY", "--out", "Speakers (JAM BUDDY II)");
+        String out = r.out();
+        assertTrue(out.contains("[describe] WASAPI started: capture=exclusive render=exclusive"), out);
+        assertTrue(out.contains("[watchdog] tripped "), out);
+        assertTrue(out.contains("\"watchdogTripped\": true"), out);
+        for (String k : new String[]{"\"backlog\": ", "\"backlogAvg\": ", "\"capLatMs\": 1.00", "\"renLatMs\": 1.00",
+                "\"capPeriodMs\": 3.00", "\"renPeriodMs\": 3.00", "\"startupRawPeaks\": [", "\"startupProcPeaks\": [", "\"captureHoldFrames\": 38400"})
+            assertTrue(out.contains(k), k + " missing:\n" + out);
+        assertEquals("exclusive", kv(probeLines(out).get(0), "capture"), "probe only reports; it does not switch modes");
+        try (var files = Files.list(tmp)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().contains("lockout")), "probe never writes a lock-out");
+        } catch (java.io.IOException e) { fail(e); }
+    }
+
+    @Test
+    void sharedRunsReportTheWatchdogAsNotTripped() {
+        Run r = run("--seconds", "0.3", "--mode", "SHARED_LOW", "--in", "JAM BUDDY", "--out", "Speakers (JAM BUDDY II)");
+        assertTrue(r.out().contains("\"watchdogTripped\": false"), r.out());
+        assertFalse(r.out().contains("[watchdog] tripped"), r.out());
+        assertTrue(r.out().contains("[describe] WASAPI started: capture=shared-low render=shared-low"), r.out());
+    }
+
     private static int count(String s, String sub) {
         int n = 0;
         for (int i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + 1)) n++;

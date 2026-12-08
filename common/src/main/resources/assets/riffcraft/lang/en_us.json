@@ -521,5 +521,7 @@
  "gui.riffcraft.wasapi.reason.crash": "crash protection",
  "gui.riffcraft.wasapi.reason.error": "error",
  "message.riffcraft.wasapi_crash": "RiffCraft: Windows low-latency audio failed on the last launch, so compatibility mode is used this time. You can retry from the K menu.",
- "gui.riffcraft.wasapi.reason.format": "no supported exclusive format"
+ "gui.riffcraft.wasapi.reason.format": "no supported exclusive format",
+ "gui.riffcraft.wasapi.reason.unstable": "exclusive was unstable (constant crackle), switched to shared low-latency; Retry WASAPI to try exclusive again",
+ "message.riffcraft.wasapi_unstable": "RiffCraft: exclusive mode on '%s' was unstable (constant crackle), so it switched to shared low-latency mode and remembers this device. To try exclusive again: K menu → Retry WASAPI."
 }

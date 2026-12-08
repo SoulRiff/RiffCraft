@@ -50,7 +50,8 @@ class WasapiNoticeTest {
     void everyReasonHasItsOwnLangKey() {
         java.util.Set<String> keys = new java.util.HashSet<>();
         for (Reason r : Reason.values()) assertTrue(keys.add(r.langKey()));
-        assertEquals(7, keys.size());
+        assertEquals(8, keys.size());
+        assertEquals("gui.riffcraft.wasapi.reason.unstable", Reason.EXCLUSIVE_UNSTABLE.langKey());
         assertEquals("gui.riffcraft.wasapi.reason.format", Reason.FORMAT.langKey());
     }
 
@@ -108,5 +109,23 @@ class WasapiNoticeTest {
     void modeKeysMatchTheLangFile() {
         assertEquals("gui.riffcraft.wasapi.mode.shared_low", WasapiNotice.modeKey(WasapiMode.SHARED_LOW));
         assertEquals("gui.riffcraft.wasapi.mode.openal", WasapiNotice.modeKey(WasapiMode.OPENAL));
+    }
+
+    /** 看门狗锁定写进模式链的原因归为"独占不稳定"，而且优先于渲染侧的"游戏设备"之类软原因。 */
+    @Test
+    void watchdogLockoutIsItsOwnReason() {
+        assertEquals(Reason.EXCLUSIVE_UNSTABLE, WasapiNotice.categorize(WasapiBackend.UNSTABLE_REASON));
+        ModeChain ren = new ModeChain(true, false), cap = new ModeChain(true, false);
+        ren.fail(WasapiMode.EXCLUSIVE, WasapiBackend.UNSTABLE_REASON);
+        ren.succeeded(WasapiMode.SHARED_LOW);
+        cap.succeeded(WasapiMode.EXCLUSIVE);
+        assertEquals(Reason.EXCLUSIVE_UNSTABLE, WasapiNotice.degradeReason(cap, ren));
+        // 采集被锁、渲染因为是游戏设备本来就不独占：仍然报"独占不稳定"（玩家能做的是重试）
+        ModeChain ren2 = new ModeChain(true, false), cap2 = new ModeChain(true, false);
+        ren2.fail(WasapiMode.EXCLUSIVE, "output is the system default device (Minecraft may be using it)");
+        ren2.succeeded(WasapiMode.SHARED_LOW);
+        cap2.fail(WasapiMode.EXCLUSIVE, WasapiBackend.UNSTABLE_REASON);
+        cap2.succeeded(WasapiMode.SHARED_LOW);
+        assertEquals(Reason.EXCLUSIVE_UNSTABLE, WasapiNotice.degradeReason(cap2, ren2));
     }
 }

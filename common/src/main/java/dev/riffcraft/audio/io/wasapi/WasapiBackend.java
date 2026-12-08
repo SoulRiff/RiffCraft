@@ -75,6 +75,16 @@ public final class WasapiBackend implements AutoCloseable {
     private volatile Options opts = new Options("", "", 128, 0, true, "", false);
     /** 模式链从哪一级开始（之前的级别记为"跳过"）。只有 {@link WasapiProbe} 改它；游戏里总是 EXCLUSIVE。 */
     private volatile WasapiMode firstMode = WasapiMode.EXCLUSIVE;
+    /** 看门狗锁定写进模式链的原因（{@link WasapiNotice#categorize} 认它）。 */
+    public static final String UNSTABLE_REASON =
+            "exclusive unstable on this device (glitch watchdog; use Retry WASAPI to try exclusive again)";
+    private volatile java.util.Set<String> lockoutKeys = java.util.Set.of();
+    private volatile double exclusiveHoldS = WasapiDuplex.EXCLUSIVE_CAPTURE_HOLD_S;
+    // 看门狗（只在监视线程上）
+    private ExclusiveWatchdog wd;
+    private WasapiDuplex wdFor;
+    private long wdStart;
+    private volatile WatchdogTrip trip;
 
     // 线程与命令
     private static final int REQ_RUN = 0, REQ_PAUSE = 1, REQ_RESUME = 2, REQ_CLOSE = 3;
@@ -497,6 +507,10 @@ public final class WasapiBackend implements AutoCloseable {
             String why = renderExclusiveBlocked(en, o, want, hit, dev, name, names);
             if (why != null) st.renChain.fail(WasapiMode.EXCLUSIVE, why);
         }
+        // 看门狗以前在这个设备的这一侧独占时一直爆音：直接从共享低延迟开始（"重试 WASAPI"清掉）
+        ModeChain chain = capture ? st.capChain : st.renChain;
+        if (o.exclusive() && chain.reason(WasapiMode.EXCLUSIVE) == null && lockoutKeys.contains(ExclusiveLockouts.key(capture, name)))
+            chain.fail(WasapiMode.EXCLUSIVE, UNSTABLE_REASON);
         return null;
     }
 
@@ -752,6 +766,8 @@ public final class WasapiBackend implements AutoCloseable {
                 st.renMode == WasapiMode.EXCLUSIVE, st.capPlan.periodFrames(), st.capBuffer, st.renPlan.periodFrames(), st.renBuffer);
         info = new Info(st.capMode, st.renMode, st.capChain, st.renChain, st.capFmt, st.renFmt, st.capPlan, st.renPlan,
                 st.capBuffer, st.renBuffer, st.capLat, st.renLat, st.inName, st.outName, st.warning);
+        // 独占采集开头约 0.7 s 的瞬态：处理器输入先静音保持，再淡入（共享不保持）
+        d.captureHold(st.capMode == WasapiMode.EXCLUSIVE ? (int) Math.round(st.capFmt.rate() * exclusiveHoldS) : 0);
         duplex = d;
         d.processor(processor);
         health = Health.OK;
@@ -835,21 +851,69 @@ public final class WasapiBackend implements AutoCloseable {
     /** 仅 {@link WasapiProbe}：打开前设置模式链的起点。 */
     void probeFirstMode(WasapiMode m) { firstMode = m == null || m == WasapiMode.OPENAL ? WasapiMode.EXCLUSIVE : m; }
 
+    // ---------------------------------------------------------------- 独占看门狗（监视线程）
+
+    /**
+     * 看门狗触发一次的结果：要锁定哪一侧（先怪采集：驱动合并事件 / DATA_DISCONTINUITY / 环形缓冲空都是采集侧的典型症状；
+     * 采集已经不是独占时才怪渲染——第二次触发就会锁到渲染）、设备名、窗口里的计数。
+     */
+    public record WatchdogTrip(boolean capture, String device, long glitches, long underruns, long periods, double windowSeconds) {}
+
+    /** 打开前设置："独占不稳定"锁定的键（{@link ExclusiveLockouts#key}）快照；这些设备的那一侧跳过独占。 */
+    public void exclusiveLockouts(java.util.Set<String> keys) { lockoutKeys = keys == null ? java.util.Set.of() : java.util.Set.copyOf(keys); }
+
+    /** 仅测试：改独占采集的静音保持（秒）。 */
+    void exclusiveCaptureHoldSeconds(double s) { exclusiveHoldS = Math.max(0, s); }
+
+    /**
+     * 监视线程（引擎 100 ms 循环 / 探针）调用：有一侧独占时把循环体已有的计数器喂给 {@link ExclusiveWatchdog}。
+     * 渲染周期数按时间算（周期时长 × 经过时间），不在音频线程上加计数。触发返回 true（每条流一次），之后 {@link #watchdogTrip()}。
+     * 只在一个线程上调用。
+     */
+    public boolean pollWatchdog(long nowNs) {
+        Info i = info;
+        WasapiDuplex d = duplex;
+        if (i == null || d == null || health != Health.OK) return false;
+        if (i.capMode() != WasapiMode.EXCLUSIVE && i.renMode() != WasapiMode.EXCLUSIVE) return false;
+        if (d != wdFor) {   // 新的一条流（打开 / 独占恢复都会新建循环体）：重新计宽限期
+            wdFor = d;
+            wd = new ExclusiveWatchdog(nowNs);
+            wdStart = nowNs;
+        }
+        long periods = (long) ((nowNs - wdStart) / 1e9 * i.renFmt().rate() / Math.max(1, i.renPlan().periodFrames()));
+        if (!wd.sample(nowNs, d.glitches(), d.underruns(), periods)) return false;
+        boolean cap = i.capMode() == WasapiMode.EXCLUSIVE;
+        trip = new WatchdogTrip(cap, cap ? i.inName() : i.outName(), wd.windowGlitches(), wd.windowUnderruns(),
+                wd.windowPeriods(), wd.windowSeconds());
+        return true;
+    }
+
+    /** 最近一次触发（没有为 null）。 */
+    public WatchdogTrip watchdogTrip() { return trip; }
+
+    public boolean watchdogTripped() { return trip != null; }
+
+    /** 采集 / 渲染流延迟（毫秒，GetStreamLatency）。 */
+    public double captureStreamLatencyMs() { Info i = info; return i == null ? 0 : i.capLatHns() / 10_000.0; }
+
+    public double renderStreamLatencyMs() { Info i = info; return i == null ? 0 : i.renLatHns() / 10_000.0; }
+
     /** 仅 {@link WasapiProbe}：当前循环体（关闭后为 null），读计数用。 */
     WasapiDuplex probeDuplex() { return duplex; }
 
     /**
-     * 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲积压 + 等下一次渲染唤醒（最多一个渲染周期）；
+     * 输入 = 采集周期 + 采集流延迟；处理块 = 渲染周期；排队 = 环形缓冲平滑积压（{@link WasapiDuplex#backlogAvg}）+ 等下一次渲染唤醒（最多一个渲染周期）；
      * 设备 = 渲染端排队（独占：缓冲 = 一个周期；共享：水位 = 一个周期 + 余量）+ 渲染流延迟。估算值。
      */
-    public LatencyEstimate latency() {
-        Info i = info;
+    public LatencyEstimate latency() { return estimate(info, duplex); }
+
+    static LatencyEstimate estimate(Info i, WasapiDuplex d) {
         if (i == null) return LatencyEstimate.UNKNOWN;
         double rate = i.renFmt().rate();
-        WasapiDuplex d = duplex;
         double renPeriodMs = i.renPlan().periodFrames() * 1000.0 / rate;
         double in = i.capPlan().periodFrames() * 1000.0 / rate + i.capLatHns() / 10_000.0;
-        double queue = (d == null ? 0 : d.backlog() * 1000.0 / rate) + renPeriodMs;
+        // 积压用平滑值：采集事件被合并时瞬时积压按整包跳，快照会让估算差出整个周期
+        double queue = (d == null ? 0 : d.backlogAvg() * 1000.0 / rate) + renPeriodMs;
         int renQueued = i.renMode() == WasapiMode.EXCLUSIVE ? i.renBuffer()
                 : d != null ? d.renderTarget() : WasapiDuplex.sharedTarget(i.renPlan().periodFrames(), i.renBuffer(), (int) rate);
         double dev = renQueued * 1000.0 / rate + i.renLatHns() / 10_000.0;

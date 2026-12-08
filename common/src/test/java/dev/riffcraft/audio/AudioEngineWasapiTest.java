@@ -3,6 +3,9 @@ package dev.riffcraft.audio;
 import dev.riffcraft.audio.io.AudioBackend;
 import dev.riffcraft.audio.io.LatencyEstimate;
 import dev.riffcraft.audio.io.wasapi.CrashSentinel;
+import dev.riffcraft.audio.io.wasapi.ExclusiveLockouts;
+import dev.riffcraft.audio.io.wasapi.WasapiMode;
+import dev.riffcraft.audio.io.wasapi.WasapiNotice;
 import dev.riffcraft.audio.io.wasapi.FakeWasapi;
 import dev.riffcraft.audio.io.wasapi.WasapiBackend;
 import dev.riffcraft.audio.io.wasapi.WasapiIds;
@@ -41,6 +44,7 @@ class AudioEngineWasapiTest {
 
     private Path lock() { return dir.resolve("riffcraft-wasapi.lock"); }
     private Path enumLock() { return dir.resolve("riffcraft-wasapi-enum.lock"); }
+    private Path lockouts() { return dir.resolve(ExclusiveLockouts.FILE_NAME); }
 
     private AudioEngine engine(FakeWasapi f) {
         AudioEngine e = new AudioEngine();
@@ -50,6 +54,9 @@ class AudioEngineWasapiTest {
         e.testFallbackLister = input -> FALLBACK_LIST;
         e.wasapiSentinel = new CrashSentinel(lock(), System::nanoTime);
         e.wasapiEnumSentinel = new CrashSentinel(enumLock(), System::nanoTime);
+        e.wasapiLockouts = new ExclusiveLockouts(lockouts());
+        // 假绑定层的循环一直欠载（没有真时钟）：看门狗默认关掉，只在专门的测试里打开
+        e.wasapiWatchdog = false;
         FallbackFake.opens.set(0);
         return e;
     }
@@ -408,6 +415,43 @@ class AudioEngineWasapiTest {
         waitFor(() -> "gui.riffcraft.input_stalled".equals(e.status()));
         waitFor(() -> !e.isRunning());
         assertEquals(0, FallbackFake.opens.get());
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /**
+     * 看门狗：独占采集一直爆音（假绑定层一直欠载）→ 记下"采集设备独占不稳定"（存盘）→ 走原来的重开路径，采集改共享低延迟
+     * → K 菜单状态行的原因是 EXCLUSIVE_UNSTABLE、重试按钮出现、提示消息只给一次 → "重试 WASAPI"清掉锁定（文件也删掉）。
+     */
+    @Test
+    void watchdogLocksOutTheUnstableExclusiveSideAndReopensShared() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.exclusiveCaptureFlags = dev.riffcraft.audio.io.wasapi.WasapiIds.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;   // 像 iVCam：独占时每包都丢
+        AudioEngine e = engine(f);
+        e.wasapiWatchdog = true;
+        start(e);   // 默认设备：渲染本来就不独占，只有采集独占
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
+                && e.wasapiState().active().capture() == WasapiMode.SHARED_LOW);
+        assertTrue(Files.exists(lockouts()), "lock-out persisted");
+        assertTrue(new ExclusiveLockouts(lockouts()).isLocked(true, "Microphone (Realtek)"));
+        assertEquals(WasapiNotice.Reason.EXCLUSIVE_UNSTABLE, e.wasapiState().active().degraded());
+        assertEquals(0, FallbackFake.opens.get(), "stays on WASAPI");
+        assertTrue(e.wasapiNeedsRetry());
+        assertEquals("Microphone (Realtek)", e.takeWasapiUnstableNotice());
+        assertNull(e.takeWasapiUnstableNotice(), "notice shown once");
+        Thread.sleep(2000);   // 共享了：看门狗不再管，不会再重开
+        assertEquals(2, created.get());
+        e.stop();
+        waitFor(e::devicesKept);
+        e.retryWasapi();
+        assertFalse(Files.exists(lockouts()));
+        assertFalse(e.wasapiNeedsRetry());
+        e.wasapiWatchdog = false;
+        f.exclusiveCaptureFlags = null;
+        start(e);   // 锁定清掉了：暂存的共享流不能直接恢复，要重新试独占
+        waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
+        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().capture());
+        e.stop();
+        e.shutdown();
         waitFor(() -> f.totalLive() == 0);
     }
 }

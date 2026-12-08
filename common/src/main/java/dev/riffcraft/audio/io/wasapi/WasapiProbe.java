@@ -340,13 +340,25 @@ public final class WasapiProbe {
         try {
             b.open(new WasapiBackend.Options(in, out, args.block(), 0, true, mcDevice, false));
             opened = true;
+            o.println("[describe] " + b.describe());   // slf4j 在探针里是 NOP：后端自己的 "WASAPI started" 行不会出现
             dx = b.probeDuplex();
             b.start(proc);
             long end = t0 + (long) (args.seconds() * 1e9);
             while (System.nanoTime() < end) {
                 Thread.sleep(100);
-                sentinel.markHealthy(System.nanoTime());
+                long now = System.nanoTime();
+                sentinel.markHealthy(now);
                 if (b.health() != WasapiBackend.Health.OK) break;
+                // 看门狗：只报告（不改模式、不写游戏的锁定；探针的哨兵在自己的目录里）
+                if (b.pollWatchdog(now)) {
+                    WasapiBackend.WatchdogTrip tr = b.watchdogTrip();
+                    o.println(String.format(Locale.ROOT, "[watchdog] tripped at %.1f s: %s '%s' glitches(real)=%d underruns=%d in %.1f s "
+                                    + "(%d render periods; limit %d events or >%.0f%% with at least %d) -> the game would lock out exclusive "
+                                    + "for this device/side and reopen it as shared-low",
+                            (now - t0) / 1e9, tr.capture() ? "capture" : "render", tr.device(), tr.glitches(), tr.underruns(),
+                            tr.windowSeconds(), tr.periods(), ExclusiveWatchdog.MAX_EVENTS, ExclusiveWatchdog.MAX_EVENT_RATE * 100,
+                            ExclusiveWatchdog.MIN_EVENTS_FOR_RATE));
+                }
             }
             endHealth = b.health();
             snap = Snapshot.of(b);
@@ -390,6 +402,8 @@ public final class WasapiProbe {
         o.println("  \"mode\": \"" + mode + "\", \"result\": \"" + result + "\", \"pass\": " + pass + ",");
         if (!error.isEmpty()) o.println("  \"error\": \"" + esc(error) + "\",");
         o.println("  \"lastHr\": \"" + b.lastError() + "\", \"health\": \"" + (endHealth == null ? "n/a" : endHealth) + "\",");
+        o.println("  \"watchdogTripped\": " + b.watchdogTripped() + ",");
+        if (snap != null) o.println("  \"latency\": " + snap.latencyJson() + ",");
         o.println("  \"modes\": " + (snap == null ? "null" : snap.json()) + ",");
         o.println("  \"chain\": \"" + esc(snap == null ? error : snap.chain) + "\",");
         o.println("  \"hotBinding\": { " + api.hotJson() + " },");
@@ -433,6 +447,9 @@ public final class WasapiProbe {
                 mode, s.capFormat, s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxPkt, flagNames(s.inMaxFlags), s.nonZeroFraction() * 100,
                 s.inSamples, s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3], s.inHist[4],
                 s.firstNonSilentPkt, s.firstNonSilentPkt < 0 ? "-" : flagNames(s.firstNonSilentFlags), hex(s.firstBytes)));
+        l.add("DIAG mode=" + mode + " startup peaks per 100 ms over the first 2 s (capture hold " + s.captureHoldFrames
+                + " frames, then " + (int) (WasapiDuplex.CAPTURE_FADE_S * 1000) + " ms fade): raw=" + peaks(s.startupRawPeaks)
+                + " processorIn=" + peaks(s.startupProcPeaks));
         l.add("HINT mode=" + mode + " " + s.hint());
         return l;
     }
@@ -448,12 +465,22 @@ public final class WasapiProbe {
                         + "\"captureWakeMs\": [%.3f, %.3f, %.3f], \"renderWakeMs\": [%.3f, %.3f, %.3f], "
                         + "\"inputMax\": %.4f, \"inputMaxMs\": %.1f, \"inputMaxFrame\": %d, \"inputMaxFlags\": %d, \"inputNonZero\": %.4f, "
                         + "\"inputHist\": [%d, %d, %d, %d, %d], \"firstNonSilentBytes\": \"%s\", \"firstNonSilentFlags\": %d, "
+                        + "\"captureHoldFrames\": %d, \"startupRawPeaks\": %s, \"startupProcPeaks\": %s, "
                         + "\"hint\": \"%s\" }",
                 s.capPackets, s.silentPackets, s.discPackets, s.idleDiscPackets, s.resumeDiscPackets, s.discGlitches, s.tsErrPackets,
                 s.capFrames, s.expectedFrames(), s.pktMin, s.avgPacket(), s.pktMax, s.realGlitches(), s.urEmpty, s.urShort, s.urPriming,
                 s.urAfterLate, s.lateRenWakes, s.padMin, s.padMax, s.renderStarved, s.renderTarget, s.renderFloor, s.cap[0], s.cap[1], s.cap[2], s.ren[0], s.ren[1], s.ren[2],
                 s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxFlags, s.nonZeroFraction(), s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3],
-                s.inHist[4], hex(s.firstBytes), s.firstNonSilentFlags, esc(s.hint()));
+                s.inHist[4], hex(s.firstBytes), s.firstNonSilentFlags, s.captureHoldFrames, peaks(s.startupRawPeaks),
+                peaks(s.startupProcPeaks), esc(s.hint()));
+    }
+
+    /** 启动峰值桶（每 100 ms 一个）→ JSON 数组。 */
+    static String peaks(float[] p) {
+        if (p == null) return "[]";
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < p.length; i++) sb.append(i == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%.4f", p[i]));
+        return sb.append(']').toString();
     }
 
     static String flagNames(int f) {
@@ -477,8 +504,8 @@ public final class WasapiProbe {
     /** 打开后、关闭前的一次快照（关闭后循环体就没了）。 */
     private static final class Snapshot {
         String capMode, renMode, capFmt, renFmt, chain, inName, outName, warning;
-        int rate, capPeriod, renPeriod, capBuf, renBuf, glitches, underruns, drops, maxNoCap;
-        double rtMs;
+        int rate, capPeriod, renPeriod, capBuf, renBuf, glitches, underruns, drops, maxNoCap, backlog;
+        double rtMs, backlogAvg, capLatMs, renLatMs;
 
         static Snapshot of(WasapiBackend b) {
             Snapshot s = new Snapshot();
@@ -494,6 +521,8 @@ public final class WasapiProbe {
             s.renBuf = b.renderBufferFrames();
             LatencyEstimate l = b.latency();
             s.rtMs = l.totalMs();
+            s.capLatMs = b.captureStreamLatencyMs();
+            s.renLatMs = b.renderStreamLatencyMs();
             s.chain = b.modeSummary();
             s.inName = b.inputName();
             s.outName = b.outputName();
@@ -504,6 +533,8 @@ public final class WasapiProbe {
                 s.underruns = d.underruns();
                 s.drops = d.drops();
                 s.maxNoCap = d.renderWakesWithoutCapture();
+                s.backlog = d.backlog();
+                s.backlogAvg = d.backlogAvg();
             }
             return s;
         }
@@ -516,6 +547,14 @@ public final class WasapiProbe {
                             + "capBuffer=%d renBuffer=%d roundTripMs=%.1f glitches=%d underruns=%d drops=%d in='%s' out='%s' chain='%s' ",
                     capMode, renMode, capFmt, renFmt, rate, capPeriod, ms(capPeriod), renPeriod, ms(renPeriod),
                     capBuf, renBuf, rtMs, glitches, underruns, drops, inName, outName, chain);
+        }
+
+        /** 延迟估算的组成：瞬时 / 平滑积压（帧）、两侧流延迟与周期（毫秒）。 */
+        String latencyJson() {
+            return String.format(Locale.ROOT,
+                    "{ \"backlog\": %d, \"backlogAvg\": %.1f, \"capLatMs\": %.2f, \"renLatMs\": %.2f, \"capPeriodMs\": %.2f, "
+                            + "\"renPeriodMs\": %.2f, \"roundTripMs\": %.1f }",
+                    backlog, backlogAvg, capLatMs, renLatMs, ms(capPeriod), ms(renPeriod), rtMs);
         }
 
         String json() {

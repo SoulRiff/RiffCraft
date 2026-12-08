@@ -32,6 +32,10 @@ public final class AudioEngine implements Runnable {
     java.util.function.Supplier<WasapiBackend> testWasapiFactory;
     /** WASAPI 崩溃哨兵（null = 第一次用 WASAPI 时按配置目录创建）；测试可以换成临时目录里的。 */
     CrashSentinel wasapiSentinel;
+    /** "独占不稳定"锁定（null = 第一次用到时在配置目录里创建，与崩溃哨兵同一目录）；测试可以换成临时目录里的。 */
+    dev.riffcraft.audio.io.wasapi.ExclusiveLockouts wasapiLockouts;
+    /** 独占爆音看门狗开关（只有测试会关：假绑定层的循环没有真时钟，一直欠载）。 */
+    volatile boolean wasapiWatchdog = true;
     /** K 菜单枚举设备用的哨兵（单独的锁文件：和流的哨兵互不干扰）；测试可换。 */
     CrashSentinel wasapiEnumSentinel;
     /** 仅测试用：K 菜单枚举设备用的绑定层（非空时不管是什么系统都走 WASAPI 列表）。 */
@@ -101,7 +105,9 @@ public final class AudioEngine implements Runnable {
     private volatile java.util.function.Supplier<String> minecraftOutputDevice = () -> "";
     private CaptureStallPolicy wasapiStalls = new CaptureStallPolicy();
     /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
-    private enum Reopen { NONE, STALL, DISCONNECT }
+    private enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG }
+    /** 看门狗刚锁定了哪个设备（界面提示一次后清掉）。 */
+    private final java.util.concurrent.atomic.AtomicReference<String> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
     private Reopen wasapiReopen = Reopen.NONE;
     private boolean wasapiDisconnectReopenUsed;
 
@@ -249,6 +255,8 @@ public final class AudioEngine implements Runnable {
     /** K 菜单"重试 WASAPI"按钮：清掉本次游戏里的失败记录和崩溃保护的禁用（下次开始演奏 / 重启引擎时生效）。 */
     public void retryWasapi() {
         wasapiDisabledByCrash = false;   // 玩家主动重试：本次游戏里不再按"上次崩溃"禁用
+        wasapiLockouts().clear();        // 也清掉看门狗的"独占不稳定"锁定（存盘的那份也删掉）
+        wasapiUnstableNotice.set(null);
         wasapiEnumTimedOut = false;
         clearWasapiFailure();
     }
@@ -310,7 +318,25 @@ public final class AudioEngine implements Runnable {
     public static boolean usesWasapi(String backend) { return useWasapi(backend); }
 
     /** K 菜单"重试 WASAPI"按钮要不要显示：本次失败过，或者被崩溃保护禁用了。 */
-    public boolean wasapiNeedsRetry() { return wasapiFailedThisSession || wasapiDisabledByCrash; }
+    public boolean wasapiNeedsRetry() { return wasapiFailedThisSession || wasapiDisabledByCrash || !wasapiLockouts().isEmpty(); }
+
+    /** 看门狗刚把某设备的独占锁定（改用共享低延迟）：返回设备名一次（聊天栏提示用），之后 null。 */
+    public String takeWasapiUnstableNotice() { return wasapiUnstableNotice.getAndSet(null); }
+
+    /** 第一次用到时按配置目录创建（没有配置目录就只在内存里）。 */
+    synchronized dev.riffcraft.audio.io.wasapi.ExclusiveLockouts wasapiLockouts() {
+        if (wasapiLockouts == null) {
+            java.nio.file.Path dir = null;
+            try {
+                dir = dev.riffcraft.platform.Platform.get().configDir();
+            } catch (Throwable t) {
+                LOG.warn("No config directory for the WASAPI exclusive lock-outs; keeping them in memory only", t);
+            }
+            wasapiLockouts = new dev.riffcraft.audio.io.wasapi.ExclusiveLockouts(
+                    dir == null ? null : dir.resolve(dev.riffcraft.audio.io.wasapi.ExclusiveLockouts.FILE_NAME));
+        }
+        return wasapiLockouts;
+    }
 
     /** K 菜单状态行：只读几个 volatile 字段，渲染线程可以随便调。 */
     public dev.riffcraft.audio.io.wasapi.WasapiNotice.State wasapiState() {
@@ -623,7 +649,9 @@ public final class AudioEngine implements Runnable {
 
     /** 暂存的 WASAPI 流只在这些都没变时恢复；Minecraft 的设备也在里面（它决定渲染能不能独占）。 */
     private String wasapiKey() {
-        return backendKey() + "|" + channel + "|" + wasapiExclusive.getAsBoolean() + "|" + minecraftDevice();
+        // 锁定集合的版本也在里面：锁定 / 重试之后不恢复按旧模式开的暂存流
+        return backendKey() + "|" + channel + "|" + wasapiExclusive.getAsBoolean() + "|" + minecraftDevice()
+                + "|x" + wasapiLockouts().revision();
     }
 
     /** 第一次用到时创建哨兵并检查上次有没有崩溃（consumeLeftOver 一定在任何 beforeInit 之前）。 */
@@ -688,6 +716,7 @@ public final class AudioEngine implements Runnable {
             if (wb == null) {
                 wb = testWasapiFactory != null ? testWasapiFactory.get() : WasapiBackend.createNative();
                 sentinel.beforeInit();
+                wb.exclusiveLockouts(wasapiLockouts().keys());
                 wb.open(new WasapiBackend.Options(deviceName, outputDeviceName, blockFrames, channel,
                         wasapiExclusive.getAsBoolean(), minecraftDevice(), wasapiReopen != Reopen.NONE));
             }
@@ -701,7 +730,7 @@ public final class AudioEngine implements Runnable {
             sentinel.disarm();
             wasapiSummary = "";
             wasapiActive = null;
-            if (wasapiReopen != Reopen.NONE) {
+            if (wasapiReopen == Reopen.STALL || wasapiReopen == Reopen.DISCONNECT) {
                 // 卡住 / 断开后重开失败：照实报告，不悄悄换成 OpenAL，也不锁定 WASAPI（插回去再开始就好）
                 status = wasapiReopen == Reopen.DISCONNECT ? "gui.riffcraft.device_disconnected" : stalledStatusKey("WASAPI");
                 LOG.warn("WASAPI reopen after {} failed: {}", wasapiReopen, t.getMessage());
@@ -769,6 +798,22 @@ public final class AudioEngine implements Runnable {
                     return WaResult.DONE;
                 }
                 wasapiStalls.onGoodBlock(now);
+                if (wasapiWatchdog && wb.pollWatchdog(now)) {
+                    // 独占能开、却一直爆音（驱动合并事件 / 每包 DATA_DISCONTINUITY）：锁定这个设备的这一侧，走原来的重开路径
+                    WasapiBackend.WatchdogTrip tr = wb.watchdogTrip();
+                    wasapiLockouts().lock(tr.capture(), tr.device());
+                    LOG.warn("WASAPI exclusive {} on '{}' is unstable: {} real glitches + {} underruns in {} s ({} render periods; "
+                                    + "limit {} events or >{}% with at least {}); locked out exclusive for this device and side, reopening "
+                                    + "(K menu: Retry WASAPI to try exclusive again)",
+                            tr.capture() ? "capture" : "render", tr.device(), tr.glitches(), tr.underruns(),
+                            String.format(java.util.Locale.ROOT, "%.1f", tr.windowSeconds()), tr.periods(),
+                            dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MAX_EVENTS,
+                            (int) Math.round(dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MAX_EVENT_RATE * 100),
+                            dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MIN_EVENTS_FOR_RATE);
+                    wasapiUnstableNotice.set(tr.device());
+                    wasapiReopen = Reopen.WATCHDOG;
+                    return WaResult.REOPEN;
+                }
             }
             clean = true;
             return WaResult.DONE;
