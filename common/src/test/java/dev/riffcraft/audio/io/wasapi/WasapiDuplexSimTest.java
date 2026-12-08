@@ -373,21 +373,70 @@ class WasapiDuplexSimTest {
             now[0] += 1_000_000_000L;
         }
         assertEquals(1056, d.renderTarget(), "capped at the buffer");
-        // 每 90 秒一次卡顿：锯齿，最多比初始高一个余量
-        SimClient c2 = new SimClient(0, 480);
-        WasapiDuplex d2 = sharedDuplex(c2);
-        long[] n2 = {1_000_000_000L};
-        d2.clockForTest(() -> n2[0]);
-        for (int i = 0; i < 20; i++) {
-            c2.padding = 0;
-            d2.renderWake();
-            assertEquals(init + margin, d2.renderTarget());
-            n2[0] += 61_000_000_000L;
-            c2.padding = 300;
-            d2.renderWake();
-            assertEquals(init, d2.renderTarget());
-            n2[0] += 29_000_000_000L;
+    }
+
+    /** 衰减后 60 秒内又饿：衰减前那一档是必需的，锁成下限；之后干净多久都不再衰减（不再锯齿）。 */
+    @Test
+    void starvationRightAfterADecayLatchesTheFloor() {
+        SimClient client = new SimClient(0, 480);
+        WasapiDuplex d = sharedDuplex(client);
+        long[] now = {1_000_000_000L};
+        d.clockForTest(() -> now[0]);
+        int init = d.renderTarget(), margin = WasapiDuplex.sharedMargin(RATE);
+        assertEquals(init, d.renderFloor());
+        d.renderWake();   // 饿：init + margin
+        now[0] += 61_000_000_000L;
+        client.padding = 300;
+        d.renderWake();
+        assertEquals(init, d.renderTarget(), "decayed");
+        now[0] += 29_000_000_000L;
+        client.padding = 0;
+        d.renderWake();   // 衰减后 29 秒又饿
+        assertEquals(init + margin, d.renderTarget());
+        assertEquals(init + margin, d.renderFloor(), "latched");
+        for (int i = 0; i < 5; i++) {
+            now[0] += 61_000_000_000L;
+            client.padding = 300;
+            d.renderWake();
+            assertEquals(init + margin, d.renderTarget(), "no further decay");
         }
+        assertEquals(init + margin, d.renderFloor());
+        assertEquals(2, d.stats().renderStarved);
+    }
+
+    /** 与衰减无关的单次卡顿（距上次衰减 > 60 秒）不锁：衰减照旧。 */
+    @Test
+    void anUnrelatedHitchLongAfterADecayDoesNotLatch() {
+        SimClient client = new SimClient(0, 480);
+        WasapiDuplex d = sharedDuplex(client);
+        long[] now = {1_000_000_000L};
+        d.clockForTest(() -> now[0]);
+        int init = d.renderTarget(), margin = WasapiDuplex.sharedMargin(RATE);
+        for (int i = 0; i < 5; i++) {
+            client.padding = 0;
+            d.renderWake();
+            assertEquals(init + margin, d.renderTarget());
+            now[0] += 61_000_000_000L;
+            client.padding = 300;
+            d.renderWake();
+            assertEquals(init, d.renderTarget(), "decayed");
+            assertEquals(init, d.renderFloor(), "not latched");
+            now[0] += 120_000_000_000L;   // 下一次卡顿离上次衰减很久
+        }
+    }
+
+    /** 独占：水位 = 整个缓冲，下限也是，不受影响。 */
+    @Test
+    void exclusiveTargetAndFloorAreTheWholeBuffer() {
+        SimCapture cap = new SimCapture(144, 144);
+        SimRender ren = new SimRender(144);
+        WasapiDuplex d = new WasapiDuplex(cap, ren, new SimClient(0), cap.fmt,
+                WasapiFormat.of(WasapiFormat.Kind.FLOAT32, RATE, 2), 0, true, 144, 144, 144, 144);
+        assertEquals(144, d.renderTarget());
+        assertEquals(144, d.renderFloor());
+        d.renderWake();
+        assertEquals(144, d.renderTarget());
+        assertEquals(144, d.renderFloor());
     }
 
     /** C1：独占采集 128 帧（缓冲 = 1 个周期）对独占渲染 144 帧：采集事件上就读，一个包都不丢。 */

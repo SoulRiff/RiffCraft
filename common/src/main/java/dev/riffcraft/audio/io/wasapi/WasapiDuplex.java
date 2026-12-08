@@ -65,6 +65,10 @@ final class WasapiDuplex {
     /** 水位衰减用的时钟（测试可替换；{@code System::nanoTime} 方法引用只创建一次，热路径不分配）。 */
     private java.util.function.LongSupplier clock = System::nanoTime;
     private long lastStarveNs;
+    /** 上次衰减的时刻（0 = 从没衰减过）。 */
+    private long lastDecayNs;
+    /** 水位下限：衰减后 60 秒内又饿 = 衰减前那一档是必需的，锁住；只在新建 WasapiDuplex（流重启）时复位。 */
+    private int renFloor;
     private final int capFadeFrames;
     private int capFadePos;
     private int inIo;
@@ -124,6 +128,7 @@ final class WasapiDuplex {
         this.renMargin = sharedMargin(renFmt.rate());
         this.renTarget = sharedTarget(this.renPeriodFrames, this.renBufferFrames, renFmt.rate());
         this.renTarget0 = this.renTarget;
+        this.renFloor = this.renTarget0;
         this.lastStarveNs = clock.getAsLong();
         this.capFadeFrames = Math.max(1, (int) Math.round(capFmt.rate() * CAPTURE_FADE_S));
         this.ringMargin = Math.max(32, this.renPeriodFrames / 4) + 16;
@@ -165,13 +170,17 @@ final class WasapiDuplex {
             if (pad > padMax) padMax = pad;
             if (pad == 0) {   // 引擎把我们写的全取走了（多半已经饿了一次）：记下来，水位抬高一个余量
                 renStarved++;
+                long now = clock.getAsLong();
                 if (renTarget < renBufferFrames) renTarget = Math.min(renBufferFrames, renTarget + renMargin);
-                lastStarveNs = clock.getAsLong();
-            } else if (renTarget > renTarget0) {   // 慢衰减：连续 60 秒没饿过，降回一个余量（不低于初始水位）
+                // 刚衰减完 60 秒内就又饿：衰减前那一档是必需的，锁成下限（否则每分钟 衰减→饿→抬高 地循环）
+                if (lastDecayNs != 0 && now - lastDecayNs < TARGET_DECAY_NS) renFloor = Math.max(renFloor, renTarget);
+                lastStarveNs = now;
+            } else if (renTarget > renFloor) {   // 慢衰减：连续 60 秒没饿过，降回一个余量（不低于下限）
                 long now = clock.getAsLong();
                 if (now - lastStarveNs >= TARGET_DECAY_NS) {
-                    renTarget = Math.max(renTarget0, renTarget - renMargin);
+                    renTarget = Math.max(renFloor, renTarget - renMargin);
                     lastStarveNs = now;
+                    lastDecayNs = now;
                 }
             }
             // 只补到水位：min(空闲, 水位 − padding)，不是整个空闲（那会让排队一直是整个缓冲）
@@ -398,6 +407,7 @@ final class WasapiDuplex {
         s.renBufferFrames = renBufferFrames;
         s.renderStarved = renStarved;
         s.renderTarget = renderTarget();
+        s.renderFloor = renderFloor();
         s.cap = new double[]{capTimer.minMs(), capTimer.avgMs(), capTimer.maxMs(), capTimer.n};
         s.ren = new double[]{renTimer.minMs(), renTimer.avgMs(), renTimer.maxMs(), renTimer.n};
         s.lateRenWakes = lateRenWakes;
@@ -423,7 +433,7 @@ final class WasapiDuplex {
         long wallNs, capFrames;
         int capRate, capPackets, silentPackets, discPackets, idleDiscPackets, resumeDiscPackets, tsErrPackets, pktMin, pktMax;
         int discGlitches, oversizeGlitches, tooLargeGlitches, overflows, urEmpty, urShort, urPriming;
-        int padMin, padMax, renBufferFrames, renderStarved, renderTarget;
+        int padMin, padMax, renBufferFrames, renderStarved, renderTarget, renderFloor;
         boolean exclusiveRender;
         int lateRenWakes, urAfterLate, inMaxPkt, inMaxFlags, firstNonSilentPkt, firstNonSilentFlags;
         double lateRenMs, inMaxMs;
@@ -503,6 +513,9 @@ final class WasapiDuplex {
 
     /** 当前的共享渲染水位（独占：整个缓冲）。 */
     int renderTarget() { return exclusive ? renBufferFrames : renTarget; }
+
+    /** 共享渲染水位的下限（衰减不会低于它；独占：整个缓冲）。 */
+    int renderFloor() { return exclusive ? renBufferFrames : renFloor; }
 
     /** 读并清零输出峰值（监视线程用；竞争最多丢一个峰值，无所谓）。 */
     float takeOutPeak() {

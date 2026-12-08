@@ -70,10 +70,13 @@ class ComArgsCallbackTest {
     private static long self(Pointer p) { return Pointer.nativeValue(p); }
 
     @AfterEach void unbind() {
-        assertTrue(failures.isEmpty(), "callbacks received NULL out pointers: " + failures);
-        AudioCaptureClient.BINDING.unbindForTest();
-        AudioRenderClient.BINDING.unbindForTest();
-        AudioClient.BINDING.unbindForTest();
+        try {
+            assertTrue(failures.isEmpty(), "callbacks received NULL out pointers: " + failures);
+        } finally {
+            AudioCaptureClient.BINDING.unbindForTest();
+            AudioRenderClient.BINDING.unbindForTest();
+            AudioClient.BINDING.unbindForTest();
+        }
     }
 
     // ---- IAudioCaptureClient ----
