@@ -83,12 +83,12 @@ public final class AcousticBody {
     };
 
     /** HOT 各型输出补偿（dB），在粉噪上量到 RMS 中性。 */
-    private static final double HOT_TRIM_D = 1.7, HOT_TRIM_J = 1.3, HOT_TRIM_G = 1.4;
+    private static final double HOT_TRIM_D = 1.7, HOT_TRIM_J = 1.5, HOT_TRIM_G = 1.4;   // J 比粉噪中性多 +0.2 dB：保持"Jumbo 最响"的箱型特征
 
     /**
      * 试听用的"重口"调音（审阅建议：默认调音可能太含蓄）。空气峰 +7–8 dB、Q 3–5 会"嗡"；
      * 窄面板模态（Q 6–10，≈ 220 / 450 Hz）；鼻音挖 −5–6 dB、Q 0.8、700–900 Hz；搁架 +5–6 dB；
-     * 输出重新补偿到 RMS 中性。仅包内 / 测试可见，游戏默认仍是 {@link #VOICES}，等用户 A/B 后再定。
+     * 输出重新补偿到 RMS 中性。用户 A/B 试听后选定为游戏默认（2026-12-08）；{@link #VOICES} 留作含蓄版（SUBTLE）对照。
      * 每型输出补偿见 {@link #HOT_TRIM_D} 等。
      */
     private static final Voice[] HOT_VOICES = {
@@ -106,8 +106,8 @@ public final class AcousticBody {
                     new double[]{2.0, 3.3, 4.8, 6.9}, new double[]{0.045, -0.035, 0.025, -0.015}, HOT_TRIM_G),
     };
 
-    /** 调音表：DEFAULT = 游戏用；HOT = 试听对比用的重口版。包内可见，不进公开 API。 */
-    enum Voicing { DEFAULT, HOT }
+    /** 调音表：HOT = 游戏默认（用户 A/B 选定）；SUBTLE = 最初的含蓄版，留作试听对照。包内可见，不进公开 API。 */
+    enum Voicing { SUBTLE, HOT }
 
     private static final int NONE = 0, OUT = 1, IN = 2;
     private static final double MAX_TAP_MS = 10.0;
@@ -123,7 +123,7 @@ public final class AcousticBody {
     private final float atk, rel, outStep, inStep;
 
     private volatile Type pending;
-    private Voicing voicing = Voicing.DEFAULT;
+    private Voicing voicing = Voicing.HOT;
     private Type cur;
     private int w, state;
     /** reset() 请求：下一次 process 先淡出、再清状态、再淡入。 */

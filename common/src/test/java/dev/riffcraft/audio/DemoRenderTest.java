@@ -205,6 +205,7 @@ class DemoRenderTest {
             pv.set(PickupVoice.HUMBUCKER, PickupVoice.PIEZO);
             AcousticBody body = new AcousticBody(SR);
             if (d.hot()) dev.riffcraft.audio.dsp.AcousticBodyDemoAccess.hot(body);
+            else dev.riffcraft.audio.dsp.AcousticBodyDemoAccess.subtle(body);
             body.setType(d.type());
             float[] blk = new float[BLOCK];
             for (int i = 0; i < SR / 10 / BLOCK; i++) {              // 先空跑 0.1 s，让换型淡入走完，不吃掉第一下扫弦
