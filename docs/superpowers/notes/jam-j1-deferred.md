@@ -28,3 +28,10 @@
 - Side declick: minor (deferred): deadband may exceed underrun slack with tiny input blocks; 0.5 samples/block cap per block; double drop blends phase-unrelated content; CoreAudio transport query error reads as not-BT; loose fallback tokens ("beats", "ag audio"); stale BT cache while K open; long K line may overflow at tiny widths; probe numbers report-only.
 - Task 6: minor (deferred): neoforge.mods.toml version hard-coded (template it from gradle); NeoForge runClient early window needs earlyWindowControl=false when no monitor.
 - Final: minor (deferred): JamOut close after 30 s idle may hitch main thread ≤1 s; stopEncoder ≤500 ms hitch; HEAR_OTHERS off still decodes 8 voices; O(L²) indexOf; stopped sender counts toward cap for 1 s; "unknown" server key shared; config only at login; stale root build/libs/riffcraft-0.1.0.jar.
+
+## 联机实时声延迟实测（2026-12-08，tools/mp_latency）
+Mac 本机 Fabric，零网络延迟：链路输入 → 混音交出 中位 121–143 ms，到扬声器约 180–215 ms。
+分解（两客户端）：抖动缓冲 ~60 + 每路 PCM 环 ~50（含起播 40）+ 输出队列/设备 ~62 + 凑帧/两帧一包/编解码 ~50。
+设计（spec §36–39）本就不追求实时合奏（合奏靠 loop），所以这不是缺陷；但若以后想让"听附近玩家"更跟手，
+可压缩的地方：PCM 环起播 40 → 20、RemoteMixOutput 输出队列 4×10 → 按设备实际周期（同 OutputQueuePolicy）、
+一包一帧（20 ms，代价是包数翻倍）。改前先用 mp_latency 的 netJitterMs 场景确认不增加丢失。
