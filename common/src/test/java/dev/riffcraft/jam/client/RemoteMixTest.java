@@ -56,6 +56,31 @@ class RemoteMixTest {
         for (float v : out) assertEquals(0f, v, 0f);
     }
 
+    @Test void sourceTapSeesRawPcmEvenWhenListenerGainIsZero() {
+        // 测试钩子：主音量 0（听者增益 0）时混音输出是静音，但每路的原始 PCM 照样交给 SourceTap
+        RemoteMix.Bus bus = new RemoteMix.Bus(256);
+        Const c = new Const(0.5f, new Vec3(30, 0, 0));
+        bus.add(c);
+        bus.setListener(at(0, 0, 0, 0, RemoteMix.listenerGain(true, 0, 1, 1)));
+        float[] seen = new float[1];
+        int[] calls = new int[1];
+        bus.setSourceTap((s, block, frames, has) -> {
+            assertSame(c, s);
+            assertTrue(has);
+            assertEquals(128, frames);
+            seen[0] = block[0];
+            calls[0]++;
+        });
+        float[] out = new float[2 * 128];
+        bus.mix(out, 128);
+        for (float v : out) assertEquals(0f, v, 0f);
+        assertEquals(1, calls[0]);
+        assertEquals(0.5f, seen[0], 0f);   // 没有乘距离衰减或增益
+        bus.setSourceTap(null);
+        bus.mix(out, 128);
+        assertEquals(1, calls[0]);
+    }
+
     @Test void panFollowsListenerYaw() {
         // yaw 0 = 面朝 +Z（南）：右手边是 -X（西）
         RemoteMix.Bus bus = new RemoteMix.Bus(64);

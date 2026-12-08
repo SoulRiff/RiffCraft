@@ -58,6 +58,11 @@ public final class LiveJam {
         session = true;
         OUTPUT.resetForSession();   // 上一会话的"放弃"最多持续一个会话
         try {
+            if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.sender()) {
+                CAPTURE.setForceSend(true);   // 测试：主音量 0 时木吉他的链路增益也是 0，仍然要送合成咔哒
+            }
+            if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.receiver())
+                RemoteMix.global().setSourceTap(dev.riffcraft.test.TestHooks::onSource);
             if (!tapAdded) {
                 RiffCraftApi.addOutputTap(CAPTURE);
                 tapAdded = true;

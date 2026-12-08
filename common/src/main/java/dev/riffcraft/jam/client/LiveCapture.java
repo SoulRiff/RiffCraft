@@ -29,6 +29,8 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
 
     private final PcmRing ring;
     private volatile boolean armed;
+    /** 测试钩子用：信号链增益为 0（比如主音量 0、电吉他没接音箱）时也照常送信号，而不是送静音。默认 false。 */
+    private volatile boolean forceSend;
 
     // ---- 只在音频线程里用（重采样状态）
     private final float[] scratch = new float[4096];
@@ -41,6 +43,8 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
     public PcmRing ring() { return ring; }
 
     public boolean armed() { return armed; }
+
+    public void setForceSend(boolean f) { forceSend = f; }
 
     /** 主线程：开始/结束一个演奏流（开始前必须已经发出 PlayState(true)）。 */
     public void setArmed(boolean a) { armed = a; }
@@ -56,7 +60,7 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
     @Override
     public void onBlock(float[] mono, int frames, float gainLeft, float gainRight, float sampleRate) {
         if (!armed || frames <= 0) return;
-        boolean silent = !(gainLeft + gainRight > 1e-6f);
+        boolean silent = !forceSend && !(gainLeft + gainRight > 1e-6f);
         if (sampleRate != lastRate) { lastRate = sampleRate; phase = 0; prev = 0; }
         if (sampleRate == TARGET_RATE || !(sampleRate > 0)) {
             if (!silent) { ring.write(mono, 0, frames); return; }

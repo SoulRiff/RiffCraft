@@ -111,6 +111,19 @@ class LiveCaptureRingTest {
         for (float v : out) assertEquals(0f, v, 0f);
     }
 
+    @Test void forceSendIgnoresMutedChainGain() {
+        // 测试钩子：主音量 0 → 木吉他链路增益 0，仍要把合成咔哒送出去
+        LiveCapture cap = new LiveCapture(new PcmRing(4096));
+        cap.setArmed(true);
+        cap.setForceSend(true);
+        float[] block = new float[64];
+        java.util.Arrays.fill(block, 0.5f);
+        cap.onBlock(block, 64, 0f, 0f, 48000f);
+        float[] out = new float[64];
+        assertEquals(64, cap.ring().read(out, 0, 64));
+        for (float v : out) assertEquals(0.5f, v, 0f);
+    }
+
     @Test void localOutputVolumeDoesNotChangeWhatOthersHear() {
         // M7：发出去的是"本地音量之前"的信号——本地监听音量调到 0，别人照样听得到
         LiveCapture cap = new LiveCapture(new PcmRing(4096));

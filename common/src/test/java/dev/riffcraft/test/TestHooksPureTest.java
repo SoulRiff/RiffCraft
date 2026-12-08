@@ -261,7 +261,7 @@ class TestHooksPureTest {
         List<long[]> ev = new ArrayList<>();
         while (tx.poll(e)) ev.add(e.clone());
         assertEquals(4, ev.size());
-        for (int i = 0; i < 4; i++) assertEquals(i, ev.get(i)[0]);
+        for (int i = 1; i < 4; i++) assertEquals(ev.get(0)[0] + i, ev.get(i)[0]);   // 序号连续（跨后端实例不从 0 重来）
         for (int i = 1; i < 4; i++) {
             long d = ev.get(i)[1] - ev.get(i - 1)[1];
             assertTrue(d > 30_000 && d < 150_000, "click spacing ~50 ms, was " + d + " us");

@@ -60,6 +60,15 @@ public final class RemoteMix {
         return Math.max(-1.0, Math.min(1.0, p));
     }
 
+    /**
+     * 每路声源的原始 PCM 监听（测试钩子用）：在距离衰减、听者增益（主音量等）之前调用，听者增益为 0 时也调用。
+     * 输出线程里调：必须零分配、不加锁。has = false 时 block 内容无效（这一路这一块没声音）。
+     */
+    @FunctionalInterface
+    public interface SourceTap {
+        void onSource(MixSource source, float[] block, int frames, boolean has);
+    }
+
     /** 听者快照（主线程每 tick 新建一个，整体替换）。位置是眼睛位置。 */
     public record Listener(double x, double y, double z, float yawDeg, float gain) {
         public static final Listener SILENT = new Listener(0, 0, 0, 0f, 0f);
@@ -70,6 +79,7 @@ public final class RemoteMix {
         private static final MixSource[] NONE = new MixSource[0];
         private volatile MixSource[] sources = NONE;
         private volatile Listener listener = Listener.SILENT;
+        private volatile SourceTap tap;
         private final float[] scratch;
 
         public Bus(int maxBlockFrames) { scratch = new float[Math.max(1, maxBlockFrames)]; }
@@ -102,6 +112,9 @@ public final class RemoteMix {
 
         public Listener listener() { return listener; }
 
+        /** 装上/去掉原始 PCM 监听（null = 没有；默认没有）。 */
+        public void setSourceTap(SourceTap t) { tap = t; }
+
         /**
          * 音频线程：把所有声源混成 frames 个交错立体声样本写进 out（覆盖，不累加）。零分配、无锁。
          * 每个声源每块都会被 read 一次（即使听不到），保证各自的缓冲按时间消耗。
@@ -111,6 +124,7 @@ public final class RemoteMix {
             MixSource[] src = sources;
             if (src.length == 0) return;
             Listener l = listener;
+            SourceTap tp = tap;
             for (int off = 0; off < frames; off += scratch.length) {
                 int n = Math.min(scratch.length, frames - off);
                 for (MixSource s : src) {
@@ -119,6 +133,9 @@ public final class RemoteMix {
                         has = s.read(scratch, n);
                     } catch (Throwable t) {
                         continue;   // 一路声源出错不能让输出线程停下
+                    }
+                    if (tp != null) {
+                        try { tp.onSource(s, scratch, n, has); } catch (Throwable ignored) { /* 监听出错不影响混音 */ }
                     }
                     if (!has) continue;
                     Vec3 p = s.position();

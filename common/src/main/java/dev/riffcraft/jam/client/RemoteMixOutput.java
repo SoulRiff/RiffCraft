@@ -195,6 +195,7 @@ public final class RemoteMixOutput {
         try {
             String opened = dev.open(deviceName);
             LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
+            if (TestConfig.ACTIVE) TestHooks.outputOpened(opened);
             synchronized (this) { if (thread == me) status.opened(); }
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 if (!dev.pump(bus)) {
@@ -263,9 +264,8 @@ public final class RemoteMixOutput {
             long aheadMicros = 0;
             if (TestConfig.ACTIVE) aheadMicros = testLatencyMicros(queued);
             while (freeCount > 0 && queued < NUM_BUFFERS) {
+                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
                 bus.mix(mix, FRAMES);
-                if (TestConfig.ACTIVE)
-                    TestHooks.onMixBlock(mix, FRAMES, bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
                 int b = free[--freeCount];
                 alBufferData(b, AL_FORMAT_STEREO16, pcm, SR);

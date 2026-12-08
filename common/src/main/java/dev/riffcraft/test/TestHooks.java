@@ -34,7 +34,7 @@ public final class TestHooks {
     private static final EventRing TX = new EventRing(4096, 3);
     /** 接收端：(epochMicros, uuidMost, uuidLeast, jbMs, ringSamples, outMicros)。 */
     private static final EventRing RX = new EventRing(4096, 6);
-    private static final OnsetDetector ONSET = new OnsetDetector(48000f, 2, CFG.onsetThreshold(), 50, 300);
+    private static final OnsetDetector ONSET = new OnsetDetector(48000f, 1, CFG.onsetThreshold(), 50, 300);
     private static volatile long txCount, rxCount;
     private static long joinNanos = Long.MIN_VALUE;
     private static boolean finished, waitingLogged, wasPlaying;
@@ -66,8 +66,9 @@ public final class TestHooks {
         if (finished || mc.player == null || mc.getConnection() == null) return;
         ticks++;
         if (CFG.sender()) senderTick(mc);
+        logBackends(mc);
         if (CFG.receiver() && ticks % 200 == 0) {
-            LOG.info("[rc-test] diag rx={} mixPeak={} mixFloor={} voices={}", rxCount, winPeak, winFloor, voiceDiagnostics());
+            LOG.info("[rc-test] diag rx={} srcPeak={} srcFloor={} voices={}", rxCount, winPeak, winFloor, voiceDiagnostics());
             winPeak = 0f;
             winFloor = Float.MAX_VALUE;
         }
@@ -89,6 +90,30 @@ public final class TestHooks {
             }
         }
     }
+
+    private static boolean engineLogged, outputLogged;
+
+    /** 测试开始时打一次实际在用的后端/模式与延迟估计：{@code [rc-test] backend=...}。 */
+    private static void logBackends(Minecraft mc) {
+        if (CFG.sender() && !engineLogged && ClientAudio.isPlaying() && "OK".equals(ClientAudio.ENGINE.status())) {
+            engineLogged = true;
+            var lat = ClientAudio.ENGINE.latency();
+            LOG.info("[rc-test] backend=engine:{} input='{}' (synthetic source replaces capture on every backend; configured backend='{}' device='{}' ignored) "
+                            + "latencyMs total={} (in={} block={} outQueue={} device={}) masterVol={} recordsVol={}",
+                    ClientAudio.ENGINE.backendName(), ClientAudio.ENGINE.actualInput(), ClientConfig.BACKEND.get(), ClientConfig.INPUT_DEVICE.get(),
+                    fmt(lat.totalMs()), fmt(lat.inputMs()), fmt(lat.blockMs()), fmt(lat.outputQueueMs()), fmt(lat.deviceMs()),
+                    mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.MASTER),
+                    mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.RECORDS));
+        }
+        if (CFG.receiver() && !outputLogged && outputDevice != null && lastOutMicros >= 0) {
+            outputLogged = true;
+            LOG.info("[rc-test] backend=remote-output:OpenAL-Soft device='{}' mode=shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS) "
+                            + "queue=4x10ms estOutLatencyMs={} (queue ahead + AL_SOFT_source_latency) listenerGain={} (onset detection is before gain)",
+                    outputDevice, fmt(lastOutMicros / 1000.0), RemoteMix.global().listener().gain());
+        }
+    }
+
+    private static String fmt(double v) { return String.format(java.util.Locale.ROOT, "%.1f", v); }
 
     private static void senderTick(Minecraft mc) {
         if (!ClientConfig.SHARE_LIVE.get()) {   // 首次使用只是聊天栏提示（LiveShareNotice），没有要点的确认框；开关关着就打开
@@ -140,31 +165,52 @@ public final class TestHooks {
 
     // ---------------- 输出线程（RiffCraft-JamOut）
 
+    /** 正在检测的那一路（第一路远程玩家声源）；只在输出线程里读写。 */
+    private static RemoteMix.MixSource tracked;
+    /** 这一块第一个样本到出声的估计（微秒）；beginMixBlock 写，onSource 用。 */
+    private static long blockOutMicros;
+    private static final float[] ZERO = new float[4096];
+    /** 最近一次的输出延迟估计（微秒），主线程打 backend 行用。 */
+    private static volatile long lastOutMicros = -1;
+    private static volatile String outputDevice;
+
+    /** RemoteMixOutput 打开了输出设备（输出线程，非实时路径）。 */
+    public static void outputOpened(String device) { outputDevice = device == null || device.isEmpty() ? "default" : device; }
+
     /**
-     * RemoteMixOutput 把一块混好的交错立体声交给 OpenAL 之前调。只做起音检测 + 原始类型写入。
-     * @param outMicros 这一块第一个样本到出声的估计（排在它前面的队列 + 设备延迟）
+     * RemoteMixOutput 每混一块之前调：记下这一块的输出延迟估计；正在检测的那一路不在总线上了就换一路。
+     * @param outMicros 这一块第一个样本到出声的估计（排在它前面的 OpenAL 队列 + 设备延迟）
      */
-    public static void onMixBlock(float[] mix, int frames, RemoteMix.Bus bus, long outMicros) {
-        if (!CFG.receiver()) return;
-        float pk = 0f;
-        for (int i = 0, m = 2 * frames; i < m; i++) { float a = Math.abs(mix[i]); if (a > pk) pk = a; }
-        if (pk > winPeak) winPeak = pk;
-        if (pk < winFloor) winFloor = pk;
-        int k = ONSET.process(mix, frames);
+    public static void beginMixBlock(RemoteMix.Bus bus, long outMicros) {
+        blockOutMicros = outMicros;
+        lastOutMicros = outMicros;
+        RemoteMix.MixSource t = tracked;
+        if (t == null) return;
+        for (RemoteMix.MixSource s : bus.sources()) if (s == t) return;
+        tracked = null;
+    }
+
+    /**
+     * {@link RemoteMix.SourceTap}：每路解码后的原始单声道 PCM，在距离衰减、听者增益（主音量 / 唱片机音量 / 其他玩家音量）之前，
+     * 增益为 0 时也会调到——起音检测与音量设置无关。只做起音检测 + 原始类型写入。
+     */
+    public static void onSource(RemoteMix.MixSource s, float[] block, int frames, boolean has) {
+        if (!CFG.receiver() || !(s instanceof RemoteVoices.Voice v)) return;
+        if (tracked == null) tracked = s;
+        if (s != tracked) return;
+        float[] src = has ? block : ZERO;
+        int n = Math.min(frames, has ? block.length : ZERO.length);
+        if (has) {
+            float pk = 0f;
+            for (int i = 0; i < n; i++) { float a = Math.abs(block[i]); if (a > pk) pk = a; }
+            if (pk > winPeak) winPeak = pk;
+            if (pk < winFloor) winFloor = pk;
+        }
+        int k = ONSET.process(src, n);
         if (k < 0) return;
         long t = TestClock.epochMicros() + k * 1_000_000L / 48_000L;
-        long most = 0, least = 0, jb = -1, ring = -1;
-        for (RemoteMix.MixSource s : bus.sources()) {
-            if (s instanceof RemoteVoices.Voice v) {
-                UUID u = v.uuid();
-                most = u.getMostSignificantBits();
-                least = u.getLeastSignificantBits();
-                jb = v.jitterDepthMs();
-                ring = v.buffered();
-                break;
-            }
-        }
-        RX.put(t, most, least, jb, ring, outMicros);
+        UUID u = v.uuid();
+        RX.put(t, u.getMostSignificantBits(), u.getLeastSignificantBits(), v.jitterDepthMs(), v.buffered(), blockOutMicros);
     }
 
     // ---------------- 日志线程

@@ -5,6 +5,7 @@
 #   例：tools/mp_latency_run.sh /tmp/mp1 80
 #       tools/mp_latency_run.sh /tmp/mp2 80 -Driffcraft.test.netJitterMs=40
 #       MODE=loopback tools/mp_latency_run.sh /tmp/mp3 80     # 单客户端回环（服务器 -Driffcraft.test.loopback=true）
+#       MASTER=0 MODE=loopback tools/mp_latency_run.sh /tmp/mp4 80   # 客户端主音量 0（检测仍然有效）
 #
 # 流程：run-mac.sh 编译并导出运行类路径 → 在 run-fabric/ 启动服务器（stdin 走 FIFO）→ 启动接收端 RcReceiver
 # → 启动发送端 RcSender（都用 --quickPlayMultiplayer localhost:25565）→ 服务器控制台给发送端拨片 + 木吉他、
@@ -82,6 +83,7 @@ client() {   # client <name> <role> <extra -D...>
     mkdir -p "$dir"
     sed -e 's/^pauseOnLostFocus:.*/pauseOnLostFocus:false/' -e 's/^renderDistance:.*/renderDistance:4/' \
         -e 's/^maxFps:.*/maxFps:60/' -e 's/^soundCategory_music:.*/soundCategory_music:0.0/' \
+        -e "s/^soundCategory_master:.*/soundCategory_master:${MASTER:-1.0}/" \
         -e 's/^tutorialStep:.*/tutorialStep:none/' -e 's/^skipMultiplayerWarning:.*/skipMultiplayerWarning:true/' \
         "$REPO/run-fabric/options.txt" > "$dir/options.txt"
     (cd "$dir" && exec "$JAVA" -Xmx1200m -XstartOnFirstThread "${ARCH[@]}" -Dfabric.dli.env=client \

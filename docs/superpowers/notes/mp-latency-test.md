@@ -10,6 +10,7 @@ tools/mp_latency_run.sh <输出目录> [发送端秒数=80] [给接收端的额�
 tools/mp_latency_run.sh /tmp/mp1 85                                   # 两个客户端
 tools/mp_latency_run.sh /tmp/mp2 85 -Driffcraft.test.netJitterMs=40   # 接收端模拟网络抖动
 MODE=loopback tools/mp_latency_run.sh /tmp/mp3 85                     # 单客户端回环
+MASTER=0 MODE=loopback tools/mp_latency_run.sh /tmp/mp4 85            # 客户端主音量 0
 ```
 
 脚本做的事：
@@ -53,12 +54,20 @@ MODE=loopback tools/mp_latency_run.sh /tmp/mp3 85                     # 单客�
   按 128 帧 / 48 kHz 的实时节拍交出"静音 + 咔哒"，本地监听丢弃；手里有拨片 + 吉他后自动 `ClientAudio.toggle()` 开始演奏；
   "让附近玩家听到我"关着就打开（它的"首次使用确认"只是一条聊天提示，没有要点的对话框）。
   咔哒进入信号链（readBlock 返回）时记 `[rc-test] tx n=<序号> t=<微秒>`。
-- 接收端：在 `RemoteMixOutput` 把混好的 10 ms 立体声块交给 OpenAL 之前做起音检测（先静 ≥ 50 ms，再越过阈值；上升沿最多 5 ms；
-  不应期 300 ms），记 `[rc-test] rx from=<玩家> t=<微秒> jb=<ms> ring=<ms> out=<ms>`：
+- 发送端不依赖设备和后端：设置里选的是 auto / WASAPI / CoreAudio / OpenAL / Java Sound、输入设备是什么（比如 Windows 上的
+  虚拟摄像头麦克风）都一样，合成后端直接顶替采集（`AudioEngine.setBackendOverride`，WASAPI / CoreAudio 路径都被跳过）。
+  不需要预置 `config/riffcraft-client.json`。主音量为 0 时木吉他的链路增益也是 0，平时会上传静音；钩子下
+  `LiveCapture.setForceSend(true)` 照常上传。
+- 接收端：起音检测挂在 `RemoteMix.Bus` 的 `SourceTap` 上——每路解码后的原始单声道 PCM，在距离衰减和听者增益
+  （主音量 × 唱片机音量 × 其他玩家音量）之前，增益为 0、混音被跳过时也照样调用，所以和音量设置无关。
+  时间按 `RemoteMixOutput` 正要把这一块交给 OpenAL 的时刻算（先静 ≥ 50 ms，再越过阈值；上升沿最多 5 ms；不应期 300 ms），记 `[rc-test] rx from=<玩家> t=<微秒> jb=<ms> ring=<ms> out=<ms>`：
   - `jb`：那一路抖动缓冲的深度（解码线程每 20 ms 发布一次）；
   - `ring`：那一路解码后 PCM 环里还剩的样本（÷48 = ms）；
   - `out`：这一块前面排着的 OpenAL 队列 − 当前块已播放的部分 + 设备延迟（`AL_SOFT_source_latency`），即"交给 OpenAL → 出声"的估计。
   `t` 已经加上了起音在块内的偏移。
+- 开始时各打一行 `[rc-test] backend=...`：发送端是引擎实际后端（合成）及其延迟估计、主音量；接收端是远程混音的输出——
+  它总是走独立的 OpenAL Soft 设备（共享模式：Windows 上是 OpenAL Soft 的 WASAPI 共享后端，macOS 上是 CoreAudio），
+  附第一块的输出延迟估计。本地引擎的 WASAPI 不在回环路径上；输出端延迟已经包含在每条 rx 的 `out` 里。
 - loopback 角色：两边都做；客户端不再把"自己"当成非玩家丢掉（`LiveJam.resolvePlayer` 只在这个钩子下放行自己）。
 - 音频线程（引擎线程、RiffCraft-JamOut）只往预分配的 `EventRing` 写原始类型；格式化和日志 I/O 在 RiffCraft-TestLog 线程。
 - 时钟（`TestClock`）：类初始化时用 `Instant.now()`（JDK 21 / macOS = CLOCK_REALTIME，微秒精度）取锚点，之后用
