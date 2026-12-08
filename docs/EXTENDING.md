@@ -162,6 +162,8 @@ docs/                                     设计文档、本文档、架构与�
 | fretboard | `rosewood`/`maple`/`roasted maple`/`ebony`；`NN frets`；`trapezoid`/`block`/`bird`/`sharkfin`/`crown`/`vine`/`shell` | `guitar.fretboard_wood`、`pixel.fret_count`、`guitar.inlays` |
 | hardware | `gold`/`black`/`nickel`（默认 chrome） | `guitar.hardware` |
 
+**木吉他琴箱音色（`body` 选箱型）。** `kind` 为 `acoustic` 时，同一个 `body` 字段也决定声音里的琴箱模拟（`dsp/AcousticBody`，拾音器换声之后、效果器之前）：`"d_type"` → D 型大箱（低频厚、中频挖得深）、`"jumbo"` → Jumbo（空气峰最宽、最响）、`"ga_cut"` → GA 缺角（均衡、光泽多）。映射在 `AcousticBody.Type.forGuitar(acoustic, body)`：木吉他的 `body` 不是这三个之一（包括附属模组自己的新琴身，或旧物品没有目录条目、`body` 为 null）时一律按 **D_TYPE**；电吉他（`kind: electric`）不管 `body` 是什么都不加琴箱。附属模组 `new GuitarEntry(...)` 时同样按 `GuitarEntry.body()` 走这条规则。
+
 ### 2.2 新琴身 / 新琴头形状
 
 - 琴身：在 `tools/models/outlines.py` 的 `_BODIES` 加轮廓（毫米，y=0 琴尾、x=0 中线、+x 高音侧），在 `BODY_META` 加厚度、琴桥位置、弦长、琴头名、拾音器/旋钮/开关位置。
@@ -284,11 +286,11 @@ public interface JackHost {
 ## 6. 音频引擎
 
 ```
-声卡输入 → [输入降噪 NoiseGate] → [拾音器换声 PickupVoicer] → 效果器 1..N → [AmpSim：4× 过采样前级/音色/功放 → 临场 → 箱体] → 混响(部分音色) → 立体声输出（按距离/方向的声像）
+声卡输入 → [输入降噪 NoiseGate] → [拾音器换声 PickupVoicer] → [木吉他琴箱 AcousticBody，仅木吉他] → 效果器 1..N → [AmpSim：4× 过采样前级/音色/功放 → 临场 → 箱体] → 混响(部分音色) → 立体声输出（按距离/方向的声像）
 ```
 
 - **线程**：`AudioEngine` 自己的音频线程；主线程每 tick 生成一份不可变的 `ChainConfig` 快照（`ClientAudio.tick` → `ENGINE.setConfig`），音频线程每块读一次。**主线程和音频线程只通过这份快照与 volatile 字段通信**。
-- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampVoicing, pickupReal, pickupTarget)`。
+- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampVoicing, pickupReal, pickupTarget, bodyType)`（`bodyType` 为 null = 不加木吉他琴箱）。
 - 效果器实例由引擎按槽位缓存（类型变了才重建）。
 - 后端：`AudioBackend`（`open/readBlock/writeBlock/latency/pause/resume`）。macOS 默认 CoreAudio（JNA，低延迟），其他系统默认 OpenAL（LWJGL 自带），Java Sound 兜底。
 - 声音只在**本地客户端**生成和播放；其他玩家看到的是网络同步的"演奏状态 + 电平"（拨弦动画），听不到你的声音（见第 10 节"多人乐队"）。

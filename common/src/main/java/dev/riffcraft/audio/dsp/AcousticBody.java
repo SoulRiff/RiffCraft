@@ -82,6 +82,31 @@ public final class AcousticBody {
                     new double[]{2.0, 3.3, 4.8, 6.9}, new double[]{0.045, -0.035, 0.025, -0.015}, 0.8),
     };
 
+    /**
+     * 试听用的"重口"调音（审阅建议：默认调音可能太含蓄）。空气峰 +7–8 dB、Q 3–5 会"嗡"；
+     * 窄面板模态（Q 6–10，≈ 220 / 450 Hz）；鼻音挖 −5–6 dB、Q 0.8、700–900 Hz；搁架 +5–6 dB；
+     * 输出重新补偿到 RMS 中性。仅包内 / 测试可见，游戏默认仍是 {@link #VOICES}，等用户 A/B 后再定。
+     */
+    /** HOT 各型输出补偿（dB），在粉噪上量到 RMS 中性。 */
+    private static final double HOT_TRIM_D = 1.7, HOT_TRIM_J = 1.3, HOT_TRIM_G = 1.4;
+    private static final Voice[] HOT_VOICES = {
+            new Voice(65, 95, 4.0, 7.5,
+                    220, 8.0, 5.0, 450, 8.0, 4.0,
+                    800, 0.8, -5.5, 7000, 5.5,
+                    new double[]{2.3, 3.9, 5.8, 8.2}, new double[]{0.05, -0.04, 0.03, -0.02}, HOT_TRIM_D),
+            new Voice(55, 85, 3.0, 8.0,
+                    210, 6.0, 5.0, 440, 6.0, 4.0,
+                    750, 0.8, -5.0, 6500, 5.0,
+                    new double[]{2.7, 4.5, 6.6, 8.8}, new double[]{0.055, -0.045, 0.03, -0.02}, HOT_TRIM_J),
+            new Voice(75, 102, 5.0, 7.0,
+                    230, 10.0, 4.5, 460, 10.0, 4.5,
+                    900, 0.8, -5.0, 5500, 6.0,
+                    new double[]{2.0, 3.3, 4.8, 6.9}, new double[]{0.045, -0.035, 0.025, -0.015}, HOT_TRIM_G),
+    };
+
+    /** 调音表：DEFAULT = 游戏用；HOT = 试听对比用的重口版。包内可见，不进公开 API。 */
+    enum Voicing { DEFAULT, HOT }
+
     private static final int NONE = 0, OUT = 1, IN = 2;
     private static final double MAX_TAP_MS = 10.0;
     /** 压缩：阈值 -18 dBFS、比例 2:1（增益 = sqrt(阈值/包络)），起音 5 ms、释放 150 ms。 */
@@ -96,6 +121,7 @@ public final class AcousticBody {
     private final float atk, rel, outStep, inStep;
 
     private volatile Type pending;
+    private Voicing voicing = Voicing.DEFAULT;
     private Type cur;
     private int w, state;
     /** reset() 请求：下一次 process 先淡出、再清状态、再淡入。 */
@@ -177,6 +203,13 @@ public final class AcousticBody {
         return (y + wet) * trim;
     }
 
+    /** 包内 / 测试用：换调音表。在下一次 process 里走与换型相同的淡出→清状态→淡入。只在音频线程调用。 */
+    void setVoicing(Voicing v) {
+        if (v == null || v == voicing) return;
+        voicing = v;
+        if (cur != null) resetReq = true;
+    }
+
     /** 测试用：第 k 个早期反射抽头的延迟（样本）。 */
     int tapDelay(int k) { return tapD[k]; }
 
@@ -185,7 +218,7 @@ public final class AcousticBody {
 
     private void apply(Type t) {
         if (t == null) return;
-        Voice v = VOICES[t.ordinal()];
+        Voice v = (voicing == Voicing.HOT ? HOT_VOICES : VOICES)[t.ordinal()];
         hp.set(Biquad.HP, v.hpHz, 0.6, 0);                     // Q 0.6：略过阻尼，低切不鼓包
         air.set(Biquad.PEAK, v.airHz, v.airQ, v.airDb);
         p1.set(Biquad.PEAK, v.p1Hz, v.p1Q, v.p1Db);
