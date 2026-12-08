@@ -40,6 +40,7 @@ On Windows the native WASAPI backend is the default ("Backend: auto"). On a USB 
 - Recommended setup: a wired interface plus headphones, game sound on a different device (Options → Music & Sounds → Output Device), Direct Monitor off on the interface, and no Bluetooth headset microphone.
 - Crash protection: before WASAPI starts, a lock file (`config/riffcraft-wasapi.lock`) is written and removed after a few stable seconds. If the previous run crashed inside WASAPI, this launch uses OpenAL instead and tells you once in chat.
 - Any failure falls back to OpenAL rather than crashing the game. The K menu has a **Retry WASAPI** button, so after changing or replugging a device you don't need to restart.
+- Unstable exclusive mode (constant crackle) is detected automatically in the first seconds of playing: that device falls back to shared low-latency and is remembered until you press **Retry WASAPI** in the K menu. When exclusive capture starts, the input is muted for about 0.8 s (to skip the interface's start-up noise) and then fades in.
 
 ## Build
 

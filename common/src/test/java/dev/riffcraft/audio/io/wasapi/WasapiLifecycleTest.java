@@ -550,6 +550,42 @@ class WasapiLifecycleTest {
         assertBalanced(f);
     }
 
+    /** 终审 W1：电池没电的设备返回 AUDCLNT_E_RESOURCES_INVALIDATED：和 DEVICE_INVALIDATED 一样算断开（渲染、采集两侧）。 */
+    @Test
+    void resourcesInvalidatedMeansDisconnected() throws Exception {
+        for (boolean capture : new boolean[]{false, true}) {
+            FakeWasapi f = new FakeWasapi();
+            WasapiBackend b = backend(f);
+            b.open(IN, OUT, 128, 0, true);
+            b.start((buf, n, g) -> {});
+            if (capture) f.captureHr = AUDCLNT_E_RESOURCES_INVALIDATED;
+            else f.renderHr = AUDCLNT_E_RESOURCES_INVALIDATED;
+            waitFor(() -> b.health() != WasapiBackend.Health.OK);
+            assertEquals(WasapiBackend.Health.DISCONNECTED, b.health(), capture ? "capture" : "render");
+            assertTrue(b.lastError().contains("AUDCLNT_E_RESOURCES_INVALIDATED"), b.lastError());
+            b.close();
+            assertBalanced(f);
+        }
+    }
+
+    /** 终审 W1：事件不再来、探测返回 RESOURCES_INVALIDATED（渲染 GetCurrentPadding / 采集 GetNextPacketSize）→ 断开，不是卡住。 */
+    @Test
+    void timeoutWithResourcesInvalidatedMeansDisconnected() throws Exception {
+        for (boolean capture : new boolean[]{false, true}) {
+            FakeWasapi f = new FakeWasapi();
+            WasapiBackend b = backend(f);
+            b.open(IN, OUT, 128, 0, true);
+            f.waitMode = 1;
+            if (capture) f.captureHr = AUDCLNT_E_RESOURCES_INVALIDATED;
+            else f.renderHr = AUDCLNT_E_RESOURCES_INVALIDATED;
+            b.start((buf, n, g) -> {});
+            waitFor(() -> b.health() != WasapiBackend.Health.OK);
+            assertEquals(WasapiBackend.Health.DISCONNECTED, b.health(), capture ? "capture probe" : "render probe");
+            b.close();
+            assertBalanced(f);
+        }
+    }
+
     @Test
     void comChangedModeMovesToAFreshThreadAndDoesNotUninitializeTheFirst() throws Exception {
         FakeWasapi f = new FakeWasapi();
@@ -713,7 +749,7 @@ class WasapiLifecycleTest {
 
     /**
      * 看门狗接在后端上（监视线程调 pollWatchdog）：假绑定层的循环一直欠载（像 iVCam 那样一直爆音）→ 触发，
-     * 只锁采集那一侧（先怪采集），带上设备名和计数。用合成的时刻，不用等真的 1.5 秒。
+     * 只锁采集那一侧（先怪采集），带上设备名和计数。用合成的时刻，不用等真的 4 秒（第一个完整 3 秒窗口）。
      */
     @Test
     void watchdogPollTripsOnAGlitchingExclusiveStreamAndBlamesCaptureFirst() throws Exception {
@@ -725,9 +761,11 @@ class WasapiLifecycleTest {
         long t0 = 1_000_000_000_000L;
         assertFalse(b.pollWatchdog(t0));
         Thread.sleep(150);
-        assertFalse(b.pollWatchdog(t0 + 600_000_000L));   // 宽限期之后的基线
+        assertFalse(b.pollWatchdog(t0 + 1_100_000_000L));   // 宽限期（1 s）之后的基线
         Thread.sleep(300);
-        assertTrue(b.pollWatchdog(t0 + 1_700_000_000L), b.stats());
+        assertFalse(b.pollWatchdog(t0 + 2_100_000_000L), "no full 3 s window yet");
+        assertFalse(b.pollWatchdog(t0 + 3_100_000_000L), "no full 3 s window yet");
+        assertTrue(b.pollWatchdog(t0 + 4_200_000_000L), b.stats());
         WasapiBackend.WatchdogTrip trip = b.watchdogTrip();
         assertNotNull(trip);
         assertTrue(trip.capture());

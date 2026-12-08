@@ -19,7 +19,8 @@ import java.util.*;
  *
  * <p>木吉他琴箱 A/B（{@link #renderAcoustic}）：同一段扫弦 + 分解和弦 DI，分别过"现在的木吉他（仅压电换声）"
  * 与新琴箱三型的默认 / HOT 调音，响度统一对齐 a0，写到 &lt;根&gt;/acoustic/（另有 stats.txt）。
- * 根目录默认是 audio-demos/，可用环境变量或系统属性 RIFF_DEMO_DIR 指到别处（比如主仓库的 audio-demos）；
+ * 根目录默认是 audio-demos/，可用<b>环境变量</b> RIFF_DEMO_DIR 指到别处（比如主仓库的 audio-demos）。只有环境变量有效：
+ * Gradle 不会把命令行的 -D 系统属性传给测试 JVM，所以这里不读系统属性；
  * 根目录里有 my_di.wav 时再渲染一组 my_*。
  */
 @EnabledIfEnvironmentVariable(named = "RIFF_DEMO", matches = ".+")
@@ -179,7 +180,7 @@ class DemoRenderTest {
 
     @Test
     void renderAcoustic() throws IOException {
-        String o = System.getProperty("RIFF_DEMO_DIR", System.getenv("RIFF_DEMO_DIR"));
+        String o = System.getenv("RIFF_DEMO_DIR");   // 只认环境变量（见类注释）
         Path root = o != null && !o.isBlank() ? Paths.get(o) : Paths.get(System.getProperty("user.dir"), "audio-demos");
         Path dir = root.resolve("acoustic");
         Files.createDirectories(dir);

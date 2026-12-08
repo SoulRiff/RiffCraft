@@ -523,5 +523,7 @@
  "message.riffcraft.wasapi_crash": "RiffCraft：上次启动时 Windows 低延迟音频出错，本次已改用兼容模式。可在 K 菜单重试。",
  "gui.riffcraft.wasapi.reason.format": "设备不支持可用的独占格式",
  "gui.riffcraft.wasapi.reason.unstable": "独占不稳定（持续爆音），已改用共享低延迟；按“重试 WASAPI”可再试独占",
- "message.riffcraft.wasapi_unstable": "RiffCraft：“%s”的独占模式不稳定（持续爆音），已自动改用共享低延迟模式，并记住了这个设备。想再试独占：K 菜单 →“重试 WASAPI”。"
+ "message.riffcraft.wasapi_unstable": "RiffCraft：“%s”的独占模式不稳定（持续爆音），已自动改用共享低延迟模式，并记住了这个设备。想再试独占：K 菜单 →“重试 WASAPI”。",
+ "message.riffcraft.wasapi_unstable.shared": "RiffCraft：“%s”的独占模式不稳定（持续爆音），已自动改用共享模式（这台电脑没有共享低延迟），并记住了这个设备。想再试独占：K 菜单 →“重试 WASAPI”。",
+ "message.riffcraft.wasapi_unstable.openal": "RiffCraft：“%s”的独占模式不稳定（持续爆音），改用共享模式又没能打开，已退回 OpenAL；这个设备的独占已被记住跳过。想再试：K 菜单 →“重试 WASAPI”。"
 }

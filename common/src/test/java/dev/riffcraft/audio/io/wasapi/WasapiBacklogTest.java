@@ -128,6 +128,40 @@ class WasapiBacklogTest {
         assertTrue(st.startupProcPeaks[0] < st.startupRawPeaks[0] + 1e-6f, "processor input is faded in");
     }
 
+    /** 终审 W1：超时探测（渲染 GetCurrentPadding / 采集 GetNextPacketSize）把 RESOURCES_INVALIDATED 当成设备没了，和 DEVICE_INVALIDATED 一样。 */
+    @Test
+    void timeoutProbeTreatsResourcesInvalidatedAsGone() {
+        for (int hr : new int[]{AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_RESOURCES_INVALIDATED}) {
+            SimCapture cap = new SimCapture(P, 4 * P);
+            SimClient cl = new SimClient(0);
+            WasapiDuplex d = new WasapiDuplex(cap, new SimRender(P), cl, cap.fmt, fmt(), 0, true, P, 4 * P, P, P);
+            assertEquals(S_OK, d.probe());
+            cl.paddingHr = hr;
+            assertEquals(hr, d.probe(), "render side " + name(hr));
+            cl.paddingHr = S_OK;
+            cap.nextHr = hr;
+            assertEquals(hr, d.probe(), "capture side " + name(hr));
+            cap.nextHr = 0x88890001;   // NOT_INITIALIZED：不是"没了"
+            assertEquals(S_OK, d.probe());
+        }
+    }
+
+    /** 终审 M5：恢复播放（clearBacklog）后启动峰值桶从恢复那一刻重新算，不留暂停前的值，也不因为位置已满而不再记录。 */
+    @Test
+    void startupPeakBucketsCountFromResume() {
+        Bursty s = new Bursty();
+        s.runTo(3.0, null);
+        s.d.clearBacklog();
+        s.runTo(3.15, null);   // 恢复后 150 ms：只有前两个桶有数据
+        float[] raw = s.d.startupRawPeaks(), proc = s.d.startupProcPeaks();
+        assertTrue(raw[0] > 0.45f, "raw bucket 0 after resume " + raw[0]);
+        for (int b = 2; b < WasapiDuplex.STARTUP_BUCKETS; b++) {
+            assertEquals(0f, raw[b], "raw bucket " + b + " still holds the pre-pause peak");
+            assertEquals(0f, proc[b], "proc bucket " + b + " still holds the pre-pause peak");
+        }
+        assertTrue(proc[0] < raw[0] + 1e-6f, "processor input fades in again after resume");
+    }
+
     /**
      * 静音保持（独占采集开头约 0.7 s 的瞬态）：保持期内处理器输入全是 0，之后按 20 ms 淡入爬升到全幅；
      * 原始证据照记；整个过程不分配。

@@ -351,6 +351,11 @@ final class WasapiDuplex {
     /** 恢复播放前（音频线程上）：丢掉环形缓冲里的旧数据，采集重新淡入。 */
     void clearBacklog() {
         ring.clear();
+        // 启动峰值桶从恢复那一刻重新算（终审 M5）；原始类型填充，不分配
+        java.util.Arrays.fill(startRaw, 0f);
+        java.util.Arrays.fill(startProc, 0f);
+        startRawPos = 0;
+        startProcPos = 0;
         capFadePos = 0;
         holdPos = 0;
         backlogAvg = -1;
@@ -389,13 +394,13 @@ final class WasapiDuplex {
 
     /**
      * 等事件超时后探测一次（拔掉设备时事件往往直接不来了）：渲染 GetCurrentPadding、采集 GetNextPacketSize，
-     * 任何一个返回 AUDCLNT_E_DEVICE_INVALIDATED 就返回它，否则 S_OK。
+     * 任何一个返回 AUDCLNT_E_DEVICE_INVALIDATED / AUDCLNT_E_RESOURCES_INVALIDATED（{@link WasapiIds#deviceGone}）就返回它，否则 S_OK。
      */
     int probe() {
         int hr = renClient.currentPadding();
-        if (hr == AUDCLNT_E_DEVICE_INVALIDATED) return hr;
+        if (deviceGone(hr)) return hr;
         hr = cap.getNextPacketSize();
-        if (hr == AUDCLNT_E_DEVICE_INVALIDATED) return hr;
+        if (deviceGone(hr)) return hr;
         return S_OK;
     }
     int inIo() { return inIo; }
@@ -526,6 +531,11 @@ final class WasapiDuplex {
         double deliveredRatio() { double e = expectedFrames(); return e <= 0 ? 0 : capFrames / e; }
         double avgPacket() { return capPackets == 0 ? 0 : (double) capFrames / capPackets; }
         int realGlitches() { return discGlitches + oversizeGlitches + tooLargeGlitches + overflows; }
+        /**
+         * 三类之和。与 {@link WasapiDuplex#underruns()} 恒等：两者在同一次渲染唤醒里一起更新（RingRender 一次 render 最多欠载一次）。
+         * 探针以前看到 "underruns=0 但 ringEmpty=5 gatePriming=2"，是因为 PROBE 快照在流出错、循环体被拆掉后读到了 null（全 0），
+         * 不是计数本身不一致；现在 PROBE / JSON / DIAG 都在 join 之后读同一个循环体（终审 W2）。
+         */
         int underruns() { return urEmpty + urShort + urPriming; }
 
         /** 一行解读：先看采集有没有在送数据，再看欠载是谁的原因。 */

@@ -2,8 +2,10 @@ package dev.riffcraft.audio.io.wasapi;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -21,13 +23,19 @@ import java.util.Set;
  * 不会伪造出别的条目。
  *
  * <p>内存里有一份副本：只在构造时读文件，之后读都不碰磁盘（后端在音频线程打开设备时只拿快照）。
- * 写文件只在 lock / clear（引擎线程）。I/O 失败吞掉（内存里照样生效，只是不跨重启）。线程安全（synchronized）。
+ * 写文件只在 lock / clear（引擎线程）：先写同目录的临时文件再原子改名（不支持原子改名时退回普通替换），崩在写一半不会留下截断的文件。
+ * I/O 失败吞掉（内存里照样生效，只是不跨重启）。线程安全（synchronized）。
+ *
+ * <p>设备名为空 / null 的锁定（终审 M2）只在本次游戏的内存里生效、不存盘：读文件时空名字的行本来就被跳过，存进去只会让
+ * 每次启动都重新触发、重新提示。
  */
 public final class ExclusiveLockouts {
     public static final String FILE_NAME = "riffcraft-wasapi-exclusive.lockout";
 
     private final Path file;
     private final Set<String> keys = new LinkedHashSet<>();
+    /** 设备名为空的锁定：只在本次游戏里（不存盘）。 */
+    private final Set<String> sessionKeys = new LinkedHashSet<>();
     private int revision;
 
     /** @param file 存盘位置；null = 只在内存里（没有配置目录时） */
@@ -54,20 +62,32 @@ public final class ExclusiveLockouts {
         return (capture ? "capture" : "render") + "\t" + (device == null ? "" : device);
     }
 
-    public synchronized boolean isLocked(boolean capture, String device) { return keys.contains(key(capture, device)); }
+    public synchronized boolean isLocked(boolean capture, String device) {
+        String k = key(capture, device);
+        return keys.contains(k) || sessionKeys.contains(k);
+    }
 
-    /** 记下并存盘；已经锁着返回 false。 */
+    /** 记下并存盘（设备名为空 / null：只记在本次游戏里，见类注释）；已经锁着返回 false。 */
     public synchronized boolean lock(boolean capture, String device) {
+        if (device == null || device.isEmpty()) {
+            if (!sessionKeys.add(key(capture, ""))) return false;
+            revision++;
+            return true;
+        }
         if (!keys.add(key(capture, device))) return false;
         revision++;
         save();
         return true;
     }
 
+    /** 设备名能不能存盘（空 / null 只能本次游戏有效）。 */
+    public static boolean persistable(String device) { return device != null && !device.isEmpty(); }
+
     /** 全部清掉并删除文件（"重试 WASAPI"）。 */
     public synchronized void clear() {
-        if (!keys.isEmpty()) revision++;
+        if (!keys.isEmpty() || !sessionKeys.isEmpty()) revision++;
         keys.clear();
+        sessionKeys.clear();
         if (file == null) return;
         try {
             Files.deleteIfExists(file);
@@ -76,10 +96,14 @@ public final class ExclusiveLockouts {
         }
     }
 
-    public synchronized boolean isEmpty() { return keys.isEmpty(); }
+    public synchronized boolean isEmpty() { return keys.isEmpty() && sessionKeys.isEmpty(); }
 
-    /** 快照（给后端打开时用）。 */
-    public synchronized Set<String> keys() { return Collections.unmodifiableSet(new LinkedHashSet<>(keys)); }
+    /** 快照（给后端打开时用；含只在本次游戏的）。 */
+    public synchronized Set<String> keys() {
+        Set<String> all = new LinkedHashSet<>(keys);
+        all.addAll(sessionKeys);
+        return Collections.unmodifiableSet(all);
+    }
 
     /** 每次集合变化加一：引擎把它放进暂存流的键里，锁定 / 清除后不会恢复按旧模式开的流。 */
     public synchronized int revision() { return revision; }
@@ -95,9 +119,16 @@ public final class ExclusiveLockouts {
                 int tab = k.indexOf('\t');
                 lines.add(k.substring(0, tab) + "\t" + escape(k.substring(tab + 1)));
             }
-            Files.write(file, lines, StandardCharsets.UTF_8);
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.write(tmp, lines, StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException | RuntimeException ignored) {
             // 只在内存里生效
+            try { Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".tmp")); } catch (IOException | RuntimeException ignored2) { }
         }
     }
 

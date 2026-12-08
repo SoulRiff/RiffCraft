@@ -50,7 +50,9 @@ class WasapiDuplexSimTest {
             }
         }
 
-        @Override public int getNextPacketSize() { return S_OK; }
+        /** GetNextPacketSize 的返回值（测试：设备失效）。 */
+        int nextHr = S_OK;
+        @Override public int getNextPacketSize() { return nextHr; }
         @Override public int nextPacketFrames() { return produced > read ? period : 0; }
         @Override public int getBuffer() {
             if (produced <= read) return AUDCLNT_S_BUFFER_EMPTY;
@@ -148,7 +150,9 @@ class WasapiDuplexSimTest {
                 if (padding < minAfterWrite) minAfterWrite = padding;
             }
         }
-        @Override public int currentPadding() { return S_OK; }
+        /** GetCurrentPadding 的返回值（测试：设备失效）。 */
+        int paddingHr = S_OK;
+        @Override public int currentPadding() { return paddingHr; }
         @Override public int paddingFrames() { return padding; }
         @Override public boolean hasClient3() { return false; }
         @Override public int isFormatSupportedExclusive(byte[] f) { throw new UnsupportedOperationException(); }

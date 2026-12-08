@@ -361,7 +361,7 @@ public final class WasapiProbe {
                 }
             }
             endHealth = b.health();
-            snap = Snapshot.of(b);
+            snap = Snapshot.of(b, dx);
             result = endHealth == WasapiBackend.Health.OK ? "OK" : "RUN_" + endHealth;
         } catch (WasapiBackend.WasapiException e) {
             result = e.hang() ? "OPEN_HANG" : "OPEN_FAILED";
@@ -378,6 +378,10 @@ public final class WasapiProbe {
             }
             sentinel.disarm();
         }
+        // 终审 W2：计数一律在音频线程 join 之后从打开时留下的那个循环体（dx）读，PROBE 行、JSON counters、DIAG 是同一组数。
+        // 以前快照在关闭前从后端现取循环体：流出错（设备失效）时音频线程已经把它拆了（duplex = null），快照的计数全是 0，
+        // DIAG 却有 ringEmpty / gatePriming——就是真机上 "underruns=0 但 ringEmpty=5 gatePriming=2" 的来历。
+        if (snap != null && dx != null) snap.counters(dx);
         long ms = (System.nanoTime() - t0) / 1_000_000;
         String balance = api.balance();
         boolean released = balance.isEmpty() && !b.joinTimedOut();
@@ -432,7 +436,7 @@ public final class WasapiProbe {
                 s.tsErrPackets, s.capFrames, s.expectedFrames(), s.deliveredRatio() * 100, s.pktMin, s.avgPacket(), s.pktMax));
         l.add(String.format(Locale.ROOT,
                 "DIAG mode=%s glitches(real)=%d [streamingDiscontinuity=%d oversizePacket=%d bufferTooLarge=%d ringOverflow=%d] "
-                        + "underruns=%d [ringEmpty=%d renderWantsMore=%d gatePriming=%d; afterLateWake=%d] lateRenderWakes=%d (> %.2f ms) "
+                        + "underruns=%d [ringEmpty=%d renderWantsMore=%d gatePriming=%d; afterLateWake=%d; final, same counters as PROBE] lateRenderWakes=%d (> %.2f ms) "
                         + "renderPadding min/max=%s",
                 mode, s.realGlitches(), s.discGlitches, s.oversizeGlitches, s.tooLargeGlitches, s.overflows,
                 s.underruns(), s.urEmpty, s.urShort, s.urPriming, s.urAfterLate, s.lateRenWakes, s.lateRenMs,
@@ -507,7 +511,8 @@ public final class WasapiProbe {
         int rate, capPeriod, renPeriod, capBuf, renBuf, glitches, underruns, drops, maxNoCap, backlog;
         double rtMs, backlogAvg, capLatMs, renLatMs;
 
-        static Snapshot of(WasapiBackend b) {
+        /** @param d 打开时留下的循环体（流出错后后端那边已经是 null，所以不能现取） */
+        static Snapshot of(WasapiBackend b, WasapiDuplex d) {
             Snapshot s = new Snapshot();
             s.capMode = b.captureMode() == null ? "none" : b.captureMode().label();
             s.renMode = b.renderMode() == null ? "none" : b.renderMode().label();
@@ -527,16 +532,20 @@ public final class WasapiProbe {
             s.inName = b.inputName();
             s.outName = b.outputName();
             s.warning = b.warning();
-            WasapiDuplex d = b.probeDuplex();
             if (d != null) {
-                s.glitches = d.glitches();
-                s.underruns = d.underruns();
-                s.drops = d.drops();
-                s.maxNoCap = d.renderWakesWithoutCapture();
+                s.counters(d);
                 s.backlog = d.backlog();
                 s.backlogAvg = d.backlogAvg();
             }
             return s;
+        }
+
+        /** 计数（与 DIAG 的 Stats 同一个循环体；音频线程 join 之后再调一次就是最终值）。 */
+        void counters(WasapiDuplex d) {
+            glitches = d.glitches();
+            underruns = d.underruns();
+            drops = d.drops();
+            maxNoCap = d.renderWakesWithoutCapture();
         }
 
         private double ms(int frames) { return rate <= 0 ? 0 : frames * 1000.0 / rate; }

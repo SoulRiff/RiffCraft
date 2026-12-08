@@ -158,9 +158,9 @@ public final class ClientAudio {
             crashNoticeShown = true;
             player.displayClientMessage(Component.translatable("message.riffcraft.wasapi_crash").withStyle(ChatFormatting.YELLOW), false);
         }
-        String unstable = player != null ? ENGINE.takeWasapiUnstableNotice() : null;
-        if (unstable != null)   // 看门狗：某设备独占一直爆音，已改用共享低延迟（锁定存盘，K 菜单"重试 WASAPI"解除）
-            player.displayClientMessage(Component.translatable("message.riffcraft.wasapi_unstable", unstable).withStyle(ChatFormatting.YELLOW), false);
+        var unstable = player != null ? ENGINE.takeWasapiUnstableNotice() : null;
+        if (unstable != null)   // 看门狗：某设备独占一直爆音，重开成功后按实际结果提示（共享低延迟 / 共享 / OpenAL；K 菜单"重试 WASAPI"解除）
+            player.displayClientMessage(Component.translatable(unstable.messageKey(), unstable.device()).withStyle(ChatFormatting.YELLOW), false);
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调

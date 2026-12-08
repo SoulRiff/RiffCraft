@@ -3,6 +3,8 @@ package dev.riffcraft.audio.dsp;
 import dev.riffcraft.audio.dsp.AcousticBody.Type;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Random;
 
@@ -231,6 +233,43 @@ class AcousticBodyTest {
                 double gk = db(rms(x, 0) / rms(pl, 0));
                 assertEquals(0, gk, 1.5, "pluck RMS " + t + " sr " + sr);
             }
+        }
+    }
+
+    /** 终审 M8：HOT 试听调音（窄 Q、更大的峰）在三个采样率下也要 RMS 中性（±1.5 dB）、10 s 满幅噪声不发散。 */
+    @ParameterizedTest(name = "HOT voicing at {0} Hz")
+    @ValueSource(floats = {44100f, 48000f, 96000f})
+    void hotVoicingIsRmsNeutralAndStable(float sr) {
+        float[] pn = pink(sr, 4, 0.07, 21), pl = pluck(sr, 0.35, 22);
+        for (Type t : Type.values()) {
+            AcousticBody ab = new AcousticBody(sr);
+            ab.setVoicing(AcousticBody.Voicing.HOT);
+            ab.setType(t);
+            ab.reset();
+            float[] x = pn.clone();
+            run(ab, x);
+            assertEquals(0, db(rms(x, (int) (sr * 0.5)) / rms(pn, (int) (sr * 0.5))), 1.5, "HOT pink RMS " + t + " sr " + sr);
+            ab.reset();
+            x = pl.clone();
+            run(ab, x);
+            assertEquals(0, db(rms(x, 0) / rms(pl, 0)), 1.5, "HOT pluck RMS " + t + " sr " + sr);
+
+            AcousticBody hot = new AcousticBody(sr);
+            hot.setVoicing(AcousticBody.Voicing.HOT);
+            hot.setType(t);
+            java.util.Random r = new java.util.Random(31);
+            float[] blk = new float[B];
+            float mx = 0;
+            int blocks = (int) (sr * 10 / B);
+            for (int k = 0; k < blocks; k++) {
+                for (int i = 0; i < B; i++) blk[i] = r.nextFloat() * 2 - 1;
+                hot.process(blk, B);
+                for (int i = 0; i < B; i++) {
+                    assertTrue(Float.isFinite(blk[i]), "HOT non-finite " + t + " sr " + sr);
+                    mx = Math.max(mx, Math.abs(blk[i]));
+                }
+            }
+            assertTrue(mx < 4f, "HOT blow-up " + t + " sr " + sr + " max " + mx);
         }
     }
 

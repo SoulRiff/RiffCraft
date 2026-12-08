@@ -428,6 +428,7 @@ class AudioEngineWasapiTest {
         f.exclusiveCaptureFlags = dev.riffcraft.audio.io.wasapi.WasapiIds.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;   // 像 iVCam：独占时每包都丢
         AudioEngine e = engine(f);
         e.wasapiWatchdog = true;
+        e.wasapiClock = fastClock(8);   // 第一个完整窗口在约 4 s（看门狗时间）：加速，免得测试等太久
         start(e);   // 默认设备：渲染本来就不独占，只有采集独占
         waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
                 && e.wasapiState().active().capture() == WasapiMode.SHARED_LOW);
@@ -436,7 +437,7 @@ class AudioEngineWasapiTest {
         assertEquals(WasapiNotice.Reason.EXCLUSIVE_UNSTABLE, e.wasapiState().active().degraded());
         assertEquals(0, FallbackFake.opens.get(), "stays on WASAPI");
         assertTrue(e.wasapiNeedsRetry());
-        assertEquals("Microphone (Realtek)", e.takeWasapiUnstableNotice());
+        assertEquals(new AudioEngine.UnstableNotice("Microphone (Realtek)", "message.riffcraft.wasapi_unstable"), e.takeWasapiUnstableNotice());
         assertNull(e.takeWasapiUnstableNotice(), "notice shown once");
         Thread.sleep(2000);   // 共享了：看门狗不再管，不会再重开
         assertEquals(2, created.get());
@@ -453,5 +454,83 @@ class AudioEngineWasapiTest {
         e.stop();
         e.shutdown();
         waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** 看门狗时钟加速 k 倍（真时间 1 秒 = 看门狗 k 秒）。 */
+    private static java.util.function.LongSupplier fastClock(int k) {
+        long base = System.nanoTime();
+        return () -> base + (System.nanoTime() - base) * k;
+    }
+
+    /**
+     * 终审 I2（裁定：看门狗只在流开始后的前 15 s 评估）：玩了 20 分钟才开始的持续爆音不锁定、不写文件、不重开、不提示。
+     * 时钟：第一次喂（看门狗开始计时）是真时间，之后跳到 20 分钟以后。
+     */
+    @Test
+    void watchdogTripLateInTheSessionDoesNotWriteTheLockout() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.exclusiveCaptureFlags = dev.riffcraft.audio.io.wasapi.WasapiIds.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+        AudioEngine e = engine(f);
+        e.wasapiWatchdog = true;
+        AtomicBoolean first = new AtomicBoolean(true);
+        e.wasapiClock = () -> System.nanoTime() + (first.getAndSet(false) ? 0 : 20 * 60 * 1_000_000_000L);
+        start(e);
+        waitFor(() -> "OK".equals(e.status()) && e.isRunning() && !first.get());
+        Thread.sleep(2500);
+        assertFalse(Files.exists(lockouts()), "a late trip never persists a lock-out");
+        assertTrue(e.wasapiLockouts.isEmpty());
+        assertNull(e.takeWasapiUnstableNotice());
+        assertEquals(1, created.get(), "no reopen");
+        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().capture());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** 终审 M4：看门狗触发后重开失败、退回 OpenAL：提示按实际结果说"改用 OpenAL"，不说"共享低延迟"。 */
+    @Test
+    void watchdogNoticeSaysOpenAlWhenTheReopenFallsBack() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.exclusiveCaptureFlags = dev.riffcraft.audio.io.wasapi.WasapiIds.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+        AudioEngine e = engine(f);
+        e.wasapiWatchdog = true;
+        e.wasapiClock = fastClock(8);
+        f.onCreateEnumerator = () -> { if (created.get() >= 2) f.fail("createEnumerator", WasapiIds.E_NOINTERFACE); };
+        start(e);
+        waitFor(() -> FallbackFake.opens.get() == 1 && "OK".equals(e.status()) && e.isRunning());
+        assertEquals(new AudioEngine.UnstableNotice("Microphone (Realtek)", "message.riffcraft.wasapi_unstable.openal"),
+                e.takeWasapiUnstableNotice());
+        assertTrue(Files.exists(lockouts()), "early trip still persists");
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** 终审 M4：没有 IAudioClient3（没有共享低延迟）：重开落到普通共享，提示也说"共享"。 */
+    @Test
+    void watchdogNoticeSaysSharedWhenSharedLowIsUnavailable() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.exclusiveCaptureFlags = dev.riffcraft.audio.io.wasapi.WasapiIds.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+        f.client3 = false;
+        AudioEngine e = engine(f);
+        e.wasapiWatchdog = true;
+        e.wasapiClock = fastClock(8);
+        start(e);
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
+                && e.wasapiState().active().capture() == WasapiMode.SHARED);
+        assertEquals(new AudioEngine.UnstableNotice("Microphone (Realtek)", "message.riffcraft.wasapi_unstable.shared"),
+                e.takeWasapiUnstableNotice());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
+    /** 终审 M6：K 菜单每帧问 wasapiNeedsRetry()：不走 WASAPI 时（以及在渲染线程上）不能去创建 / 读锁定文件。 */
+    @Test
+    void wasapiNeedsRetryDoesNotLoadTheLockoutStore() {
+        AudioEngine e = new AudioEngine();
+        e.testBackendFactory = FallbackFake::new;   // 非 WASAPI 路径
+        assertFalse(e.wasapiNeedsRetry());
+        assertNull(e.wasapiLockouts, "the lock-out store was created from wasapiNeedsRetry()");
     }
 }

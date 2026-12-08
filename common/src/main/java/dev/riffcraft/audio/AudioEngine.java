@@ -18,6 +18,7 @@ import dev.riffcraft.audio.io.SilenceDetector;
 import dev.riffcraft.audio.io.coreaudio.CoreAudioBackend;
 import dev.riffcraft.audio.io.wasapi.CrashSentinel;
 import dev.riffcraft.audio.io.wasapi.WasapiBackend;
+import dev.riffcraft.audio.io.wasapi.WasapiMode;
 import java.util.List;
 
 /**
@@ -32,10 +33,15 @@ public final class AudioEngine implements Runnable {
     java.util.function.Supplier<WasapiBackend> testWasapiFactory;
     /** WASAPI 崩溃哨兵（null = 第一次用 WASAPI 时按配置目录创建）；测试可以换成临时目录里的。 */
     CrashSentinel wasapiSentinel;
-    /** "独占不稳定"锁定（null = 第一次用到时在配置目录里创建，与崩溃哨兵同一目录）；测试可以换成临时目录里的。 */
-    dev.riffcraft.audio.io.wasapi.ExclusiveLockouts wasapiLockouts;
+    /**
+     * "独占不稳定"锁定（null = 第一次用到时在配置目录里创建，与崩溃哨兵同一目录）；测试可以换成临时目录里的。
+     * 只在引擎线程（WASAPI 路径）和"重试 WASAPI"按钮里创建；K 菜单每帧调的 {@link #wasapiNeedsRetry} 只读这个字段，不创建、不碰文件。
+     */
+    volatile dev.riffcraft.audio.io.wasapi.ExclusiveLockouts wasapiLockouts;
     /** 独占爆音看门狗开关（只有测试会关：假绑定层的循环没有真时钟，一直欠载）。 */
     volatile boolean wasapiWatchdog = true;
+    /** 喂给看门狗的时钟（纳秒）；只有测试会换（加速 / 跳到 20 分钟）。 */
+    volatile java.util.function.LongSupplier wasapiClock = System::nanoTime;
     /** K 菜单枚举设备用的哨兵（单独的锁文件：和流的哨兵互不干扰）；测试可换。 */
     CrashSentinel wasapiEnumSentinel;
     /** 仅测试用：K 菜单枚举设备用的绑定层（非空时不管是什么系统都走 WASAPI 列表）。 */
@@ -107,8 +113,14 @@ public final class AudioEngine implements Runnable {
     /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
     private enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG }
     /** 看门狗刚锁定了哪个设备（界面提示一次后清掉）。 */
-    private final java.util.concurrent.atomic.AtomicReference<String> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicReference<UnstableNotice> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
+
+    /** 看门狗提示（聊天栏一次）：设备名 + 按实际结果选的语言键（共享低延迟 / 共享 / OpenAL）。 */
+    public record UnstableNotice(String device, String messageKey) {}
     private Reopen wasapiReopen = Reopen.NONE;
+    /** 看门狗触发后、重开结果出来之前：被怪的是哪一侧、哪个设备（引擎线程用）。 */
+    private boolean wdCapture;
+    private String wdDevice;
     private boolean wasapiDisconnectReopenUsed;
 
     private String deviceName = "", outputDeviceName = "", backendChoice = "auto";
@@ -318,10 +330,22 @@ public final class AudioEngine implements Runnable {
     public static boolean usesWasapi(String backend) { return useWasapi(backend); }
 
     /** K 菜单"重试 WASAPI"按钮要不要显示：本次失败过，或者被崩溃保护禁用了。 */
-    public boolean wasapiNeedsRetry() { return wasapiFailedThisSession || wasapiDisabledByCrash || !wasapiLockouts().isEmpty(); }
+    public boolean wasapiNeedsRetry() {
+        if (wasapiFailedThisSession || wasapiDisabledByCrash) return true;
+        if (!wasapiPath()) return false;   // 不走 WASAPI：锁定与它无关（也不去读文件）
+        var l = wasapiLockouts;            // 渲染线程：只读已经由引擎线程创建好的，不在这里创建 / 读盘
+        return l != null && !l.isEmpty();
+    }
 
-    /** 看门狗刚把某设备的独占锁定（改用共享低延迟）：返回设备名一次（聊天栏提示用），之后 null。 */
-    public String takeWasapiUnstableNotice() { return wasapiUnstableNotice.getAndSet(null); }
+    /** 看门狗锁定了某设备的独占、且重开有了结果（共享低延迟 / 共享 / OpenAL）：返回提示一次（聊天栏用），之后 null。 */
+    public UnstableNotice takeWasapiUnstableNotice() { return wasapiUnstableNotice.getAndSet(null); }
+
+    /** 看门狗重开后被怪那一侧的实际模式 → 提示的语言键（null = 退回了 OpenAL）。 */
+    static String unstableMessageKey(WasapiMode mode) {
+        if (mode == null || mode == WasapiMode.OPENAL) return "message.riffcraft.wasapi_unstable.openal";
+        if (mode == WasapiMode.SHARED) return "message.riffcraft.wasapi_unstable.shared";
+        return "message.riffcraft.wasapi_unstable";   // 共享低延迟（正常结果）
+    }
 
     /** 第一次用到时按配置目录创建（没有配置目录就只在内存里）。 */
     synchronized dev.riffcraft.audio.io.wasapi.ExclusiveLockouts wasapiLockouts() {
@@ -736,6 +760,10 @@ public final class AudioEngine implements Runnable {
                 LOG.warn("WASAPI reopen after {} failed: {}", wasapiReopen, t.getMessage());
                 return WaResult.DONE;
             }
+            if (wasapiReopen == Reopen.WATCHDOG) {   // 看门狗之后的重开失败：照实提示"改用 OpenAL"
+                wasapiUnstableNotice.set(new UnstableNotice(wdDevice, unstableMessageKey(null)));
+                wasapiReopen = Reopen.NONE;
+            }
             if (t instanceof WasapiBackend.WasapiException) LOG.warn("WASAPI backend failed, falling back to OpenAL: {}", t.getMessage());
             else LOG.warn("WASAPI backend failed, falling back to OpenAL", t);
             fallbackReason = "WASAPI: " + t.getMessage();
@@ -749,6 +777,8 @@ public final class AudioEngine implements Runnable {
             }
             return WaResult.NOT_STARTED;
         }
+        if (wasapiReopen == Reopen.WATCHDOG)   // 重开成功了才提示，措辞按被怪那一侧的实际模式（共享低延迟 / 共享）
+            wasapiUnstableNotice.set(new UnstableNotice(wdDevice, unstableMessageKey(wdCapture ? wb.captureMode() : wb.renderMode())));
         wasapiReopen = Reopen.NONE;
         backendName = "WASAPI";
         actualInput = wb.inputName();
@@ -798,9 +828,14 @@ public final class AudioEngine implements Runnable {
                     return WaResult.DONE;
                 }
                 wasapiStalls.onGoodBlock(now);
-                if (wasapiWatchdog && wb.pollWatchdog(now)) {
+                if (wasapiWatchdog && wb.pollWatchdog(wasapiClock.getAsLong())) {
                     // 独占能开、却一直爆音（驱动合并事件 / 每包 DATA_DISCONTINUITY）：锁定这个设备的这一侧，走原来的重开路径
                     WasapiBackend.WatchdogTrip tr = wb.watchdogTrip();
+                    // 只在流开始的头 15 s 内会触发（ExclusiveWatchdog.ACTIVE_NS，裁定 I2），所以这里总是"早期"触发、可以存盘。
+                    // 设备名为空：锁定只在本次游戏里（存盘了下次读回也会被跳过，反而每次启动都重新触发、重新提示；终审 M2）
+                    if (!dev.riffcraft.audio.io.wasapi.ExclusiveLockouts.persistable(tr.device()))
+                        LOG.warn("WASAPI watchdog: the unstable {} device has no name; locking out exclusive for this session only (not saved)",
+                                tr.capture() ? "capture" : "render");
                     wasapiLockouts().lock(tr.capture(), tr.device());
                     LOG.warn("WASAPI exclusive {} on '{}' is unstable: {} real glitches + {} underruns in {} s ({} render periods; "
                                     + "limit {} events or >{}% with at least {}); locked out exclusive for this device and side, reopening "
@@ -810,7 +845,8 @@ public final class AudioEngine implements Runnable {
                             dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MAX_EVENTS,
                             (int) Math.round(dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MAX_EVENT_RATE * 100),
                             dev.riffcraft.audio.io.wasapi.ExclusiveWatchdog.MIN_EVENTS_FOR_RATE);
-                    wasapiUnstableNotice.set(tr.device());
+                    wdCapture = tr.capture();   // 提示等重开有了结果再发（终审 M4）
+                    wdDevice = tr.device() == null ? "" : tr.device();
                     wasapiReopen = Reopen.WATCHDOG;
                     return WaResult.REOPEN;
                 }

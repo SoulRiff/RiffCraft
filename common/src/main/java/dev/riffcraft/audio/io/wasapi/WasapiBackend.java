@@ -341,7 +341,8 @@ public final class WasapiBackend implements AutoCloseable {
 
     /**
      * 热循环：零分配、不加锁、不打日志。同时等采集、渲染两个事件，各自在自己的事件上处理
-     * （独占采集缓冲只有一个周期，不能等到渲染唤醒才读）。超时先探测一次：DEVICE_INVALIDATED = 断开，否则卡住。
+     * （独占采集缓冲只有一个周期，不能等到渲染唤醒才读）。超时先探测一次：DEVICE_INVALIDATED / RESOURCES_INVALIDATED
+     * （电池没电的声卡实测返回后者）= 断开，否则卡住。
      */
     private void runLoop() {
         WasapiDuplex d = duplex;
@@ -370,7 +371,7 @@ public final class WasapiBackend implements AutoCloseable {
             }
             if (hr < 0) {
                 lastHr = hr;
-                health = hr == AUDCLNT_E_DEVICE_INVALIDATED ? Health.DISCONNECTED : Health.ERROR;
+                health = deviceGone(hr) ? Health.DISCONNECTED : Health.ERROR;   // DEVICE_ / RESOURCES_INVALIDATED
                 break;
             }
             if (d.renderWakesWithoutCapture() > renStall || capWakesSinceRender > capStall) {
@@ -384,7 +385,7 @@ public final class WasapiBackend implements AutoCloseable {
     private void timeoutOrGone(WasapiDuplex d, int why) {
         int p = d.probe();
         lastHr = p != S_OK ? p : why;
-        health = p == AUDCLNT_E_DEVICE_INVALIDATED ? Health.DISCONNECTED : Health.STALLED;
+        health = deviceGone(p) ? Health.DISCONNECTED : Health.STALLED;
     }
 
     private static int stallWakes(PeriodPlan p) {
@@ -856,6 +857,8 @@ public final class WasapiBackend implements AutoCloseable {
     /**
      * 看门狗触发一次的结果：要锁定哪一侧（先怪采集：驱动合并事件 / DATA_DISCONTINUITY / 环形缓冲空都是采集侧的典型症状；
      * 采集已经不是独占时才怪渲染——第二次触发就会锁到渲染）、设备名、窗口里的计数。
+     * <p>已知并接受（终审 M3）：两侧都独占、其实是渲染不稳时，第一次触发仍先锁采集；采集改共享后第二次触发才锁渲染，
+     * 但采集那条锁定不会撤销，要等玩家按"重试 WASAPI"才清掉——代价是采集多出几毫秒（共享低延迟），换来不在启动时同时惩罚两侧。
      */
     public record WatchdogTrip(boolean capture, String device, long glitches, long underruns, long periods, double windowSeconds) {}
 

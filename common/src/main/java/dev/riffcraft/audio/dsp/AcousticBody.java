@@ -82,13 +82,15 @@ public final class AcousticBody {
                     new double[]{2.0, 3.3, 4.8, 6.9}, new double[]{0.045, -0.035, 0.025, -0.015}, 0.8),
     };
 
+    /** HOT 各型输出补偿（dB），在粉噪上量到 RMS 中性。 */
+    private static final double HOT_TRIM_D = 1.7, HOT_TRIM_J = 1.3, HOT_TRIM_G = 1.4;
+
     /**
      * 试听用的"重口"调音（审阅建议：默认调音可能太含蓄）。空气峰 +7–8 dB、Q 3–5 会"嗡"；
      * 窄面板模态（Q 6–10，≈ 220 / 450 Hz）；鼻音挖 −5–6 dB、Q 0.8、700–900 Hz；搁架 +5–6 dB；
      * 输出重新补偿到 RMS 中性。仅包内 / 测试可见，游戏默认仍是 {@link #VOICES}，等用户 A/B 后再定。
+     * 每型输出补偿见 {@link #HOT_TRIM_D} 等。
      */
-    /** HOT 各型输出补偿（dB），在粉噪上量到 RMS 中性。 */
-    private static final double HOT_TRIM_D = 1.7, HOT_TRIM_J = 1.3, HOT_TRIM_G = 1.4;
     private static final Voice[] HOT_VOICES = {
             new Voice(65, 95, 4.0, 7.5,
                     220, 8.0, 5.0, 450, 8.0, 4.0,

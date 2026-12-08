@@ -191,7 +191,7 @@ class WasapiProbeTest {
      */
     @Test
     void reportsTheWatchdogDescribeAndLatencyParts() {
-        Run r = run("--seconds", "2.2", "--mode", "EXCLUSIVE", "--in", "JAM BUDDY", "--out", "Speakers (JAM BUDDY II)");
+        Run r = run("--seconds", "5", "--mode", "EXCLUSIVE", "--in", "JAM BUDDY", "--out", "Speakers (JAM BUDDY II)");
         String out = r.out();
         assertTrue(out.contains("[describe] WASAPI started: capture=exclusive render=exclusive"), out);
         assertTrue(out.contains("[watchdog] tripped "), out);
@@ -217,5 +217,38 @@ class WasapiProbeTest {
         int n = 0;
         for (int i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + 1)) n++;
         return n;
+    }
+
+    /**
+     * 终审 W2：真机上 PROBE 行 underruns=0，DIAG 却是 ringEmpty=5 gatePriming=2。原因：流出错（电池没电 → 设备失效）后音频线程
+     * 把循环体拆掉了，PROBE / JSON 的计数快照从后端现取循环体，拿到 null 就全是 0；DIAG 读的是打开时留下的那个循环体。
+     * 现在两边读同一个循环体、同一时刻（音频线程 join 之后），数字必须一致。
+     */
+    @Test
+    void probeCountersMatchTheDiagEvenAfterTheStreamFails() {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream ps = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        int code = WasapiProbe.run(new String[]{"--seconds", "1.5", "--mode", "EXCLUSIVE", "--in", "JAM BUDDY",
+                "--out", "Speakers (JAM BUDDY II)", "--sentinel-dir", tmp.toString()}, ps, () -> {
+            FakeWasapi f = new FakeWasapi();
+            Thread t = new Thread(() -> {
+                try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+                f.renderHr = WasapiIds.AUDCLNT_E_DEVICE_INVALIDATED;   // 跑到一半设备没了
+            });
+            t.setDaemon(true);
+            t.start();
+            return f;
+        });
+        String out = bos.toString(StandardCharsets.UTF_8);
+        String probe = probeLines(out).get(0);
+        assertTrue(probe.contains("result=RUN_DISCONNECTED"), probe);
+        String diag = null;
+        for (String l : out.split("\n")) if (l.startsWith("DIAG mode=EXCLUSIVE glitches(real)=")) diag = l;
+        assertNotNull(diag, out);
+        int diagUnderruns = Integer.parseInt(kv(diag, "underruns"));
+        assertTrue(diagUnderruns > 0, "the fake's exclusive loop underruns: " + diag);
+        assertEquals(diagUnderruns, Integer.parseInt(kv(probe, "underruns")), "PROBE vs DIAG\n" + probe + "\n" + diag);
+        assertTrue(out.contains("\"underruns\": " + diagUnderruns + ","), "JSON counters agree too:\n" + out);
+        assertNotEquals(0, code, "a failed run is not a pass");
     }
 }

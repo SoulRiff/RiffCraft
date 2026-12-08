@@ -35,6 +35,8 @@ public final class WasapiIds {
     public static final int AUDCLNT_E_DEVICE_IN_USE = 0x8889000A;
     public static final int AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED = 0x8889000E;
     public static final int AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED = 0x88890019;
+    /** 端点的资源没了（实测：JAM BUDDY 电池没电时返回这个，而不是 DEVICE_INVALIDATED）。 */
+    public static final int AUDCLNT_E_RESOURCES_INVALIDATED = 0x88890026;
     public static final int AUDCLNT_S_BUFFER_EMPTY = 0x08890001;
 
     // ---- 标志 / 枚举 ----
@@ -55,6 +57,12 @@ public final class WasapiIds {
 
     public static boolean succeeded(int hr) { return hr >= 0; }
 
+    /**
+     * 设备没了（拔掉 / 电池没电 / 驱动把端点撤了）：DEVICE_INVALIDATED 或 RESOURCES_INVALIDATED。
+     * 两个一律按"断开"处理（不是"卡住"）。
+     */
+    public static boolean deviceGone(int hr) { return hr == AUDCLNT_E_DEVICE_INVALIDATED || hr == AUDCLNT_E_RESOURCES_INVALIDATED; }
+
     public static String hex(int hr) { return String.format("0x%08X", hr); }
 
     /** 日志用：已知 HRESULT 的名字，否则十六进制。 */
@@ -74,6 +82,7 @@ public final class WasapiIds {
             case AUDCLNT_E_DEVICE_IN_USE -> "AUDCLNT_E_DEVICE_IN_USE";
             case AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED -> "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED";
             case AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED -> "AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED";
+            case AUDCLNT_E_RESOURCES_INVALIDATED -> "AUDCLNT_E_RESOURCES_INVALIDATED";
             case AUDCLNT_S_BUFFER_EMPTY -> "AUDCLNT_S_BUFFER_EMPTY";
             default -> hex(hr);
         };

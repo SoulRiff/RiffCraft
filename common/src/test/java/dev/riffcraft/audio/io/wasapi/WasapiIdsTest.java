@@ -87,6 +87,9 @@ class WasapiIdsTest {
         assertFalse(WasapiIds.succeeded(WasapiIds.AUDCLNT_E_DEVICE_IN_USE));
         assertEquals("0x8889000A", WasapiIds.hex(WasapiIds.AUDCLNT_E_DEVICE_IN_USE));
         assertEquals("AUDCLNT_E_DEVICE_IN_USE", WasapiIds.name(WasapiIds.AUDCLNT_E_DEVICE_IN_USE));
+        // 终审 W1：电池没电的 JAM BUDDY 返回 0x88890026
+        assertEquals(0x88890026, WasapiIds.AUDCLNT_E_RESOURCES_INVALIDATED);
+        assertEquals("AUDCLNT_E_RESOURCES_INVALIDATED", WasapiIds.name(WasapiIds.AUDCLNT_E_RESOURCES_INVALIDATED));
         assertEquals("0x80070005", WasapiIds.name(0x80070005));
     }
 }

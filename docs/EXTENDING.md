@@ -290,10 +290,10 @@ public interface JackHost {
 ```
 
 - **线程**：`AudioEngine` 自己的音频线程；主线程每 tick 生成一份不可变的 `ChainConfig` 快照（`ClientAudio.tick` → `ENGINE.setConfig`），音频线程每块读一次。**主线程和音频线程只通过这份快照与 volatile 字段通信**。
-- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampVoicing, pickupReal, pickupTarget, bodyType)`（`bodyType` 为 null = 不加木吉他琴箱）。
+- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampModel, pickupReal, pickupTarget, bodyType)`（`bodyType` 为 null = 不加木吉他琴箱）。
 - 效果器实例由引擎按槽位缓存（类型变了才重建）。
 - 后端：`AudioBackend`（`open/readBlock/writeBlock/latency/pause/resume`）。macOS 默认 CoreAudio（JNA，低延迟），其他系统默认 OpenAL（LWJGL 自带），Java Sound 兜底。
-- 声音只在**本地客户端**生成和播放；其他玩家看到的是网络同步的"演奏状态 + 电平"（拨弦动画），听不到你的声音（见第 10 节"多人乐队"）。
+- 声音在**本地客户端**生成，本机零延迟监听。联机时（`dev.riffcraft.jam`）信号链输出再经 Opus 编码发给服务器，服务器只转发给 48 格内能看到你的玩家，对方客户端按位置混进 `RemoteMix`（见第 3 节"把别的声音混进玩家听到的世界声"）；网络延迟约 50–200 ms，所以是"听得到"而不是同步合奏。
 
 ---
 
@@ -350,7 +350,7 @@ public interface JackHost {
 
 ### 10.1 Loop 踏板 / 游戏内乐队
 - **单人 Loop**：在 `audio/dsp` 写 `Looper implements Effect`（预分配环形缓冲，如 60 s × 48 kHz ≈ 11 MB float；录/放/叠录状态由参数或新增网络包控制），注册成 `PedalType`；踩钉（空格）已能切换开关，录制/叠录可扩展 `Stomp` 包或做长按逻辑。
-- **多人乐队**：现在每个人的声音只在自己电脑上。要让别人听到，需要：①把处理后的音频编码（Opus 等）经网络发给附近玩家；②服务器转发、客户端按位置混音；③延迟补偿（乐队同步可按小节对齐 Loop）。建议参考/联动语音模组（如 Simple Voice Chat 的 API）而不是自己写传输。
+- **多人乐队**：实时演奏声已经有了（`dev.riffcraft.jam`：Opus 编码 → 服务器按距离转发 → 客户端 `RemoteMix` 按位置混音，见第 6 节）。网络延迟（50–200 ms）让实时合奏对不齐，所以接下来的工作是 Loop 合奏：录下的 Loop 按本机输出延迟补偿后对齐小节，作为 `RemoteMix.MixSource` 混进世界声。
 - **小节同步**：做一个"节拍器/主时钟"方块，用服务器 tick 广播 BPM 与小节起点，Loop 和鼓机按它对齐。
 
 ### 10.2 鼓机
