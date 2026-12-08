@@ -1,5 +1,6 @@
 package dev.riffcraft.jam.client;
 
+import dev.riffcraft.audio.io.OutputQueuePolicy;
 import dev.riffcraft.test.TestConfig;
 import dev.riffcraft.test.TestHooks;
 import org.lwjgl.openal.AL;
@@ -27,7 +28,8 @@ import static org.lwjgl.openal.ALC10.*;
  * 远程混音的输出线程（RiffCraft-JamOut）：独立于本地音频引擎，没开声卡、没在弹也能听到别人。
  * <p>用 Minecraft 自带的 OpenAL Soft 另开一个播放设备（默认跟随游戏的"设备"选项，失败退回系统默认），
  * 上下文是线程局部的（ALC_EXT_thread_local_context），不碰游戏自己的当前上下文，也不受游戏重载声音系统影响。
- * 每 10 ms 一块（{@link RemoteMix#BLOCK_FRAMES}），最多排 4 块（≈40 ms）；欠载自动重启播放。
+ * 每 10 ms 一块（{@link RemoteMix#BLOCK_FRAMES}），排多少块按设备真实的混音周期定（{@link RemoteQueueSizer}：
+ * ≈ 一个周期 + 一块，从实际取走的帧数里学，只往大了学），不再写死 4 块；欠载时目标加一块，攒够目标再重新播放。
  * 循环里零分配：缓冲 id 用 int 数组，PCM 用预分配的堆外 ShortBuffer。
  * <p>生命周期（打开/重开/退避/放弃）与设备操作分开：设备是 {@link Device}，测试里用假的。
  */
@@ -35,7 +37,7 @@ public final class RemoteMixOutput {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     private static final int SR = 48000;
     private static final int FRAMES = RemoteMix.BLOCK_FRAMES;
-    private static final int NUM_BUFFERS = 4;
+    private static final int NUM_BUFFERS = RemoteQueueSizer.buffersNeeded(FRAMES);
     private static final long BASE_RETRY_NANOS = 5_000_000_000L, MAX_RETRY_NANOS = 60_000_000_000L;
     /** 设备断开（不算失败）后重开前的等待。 */
     private static final long REOPEN_NANOS = 1_000_000_000L;
@@ -220,6 +222,11 @@ public final class RemoteMixOutput {
         private ShortBuffer pcm;
         private final float[] mix = new float[FRAMES * 2];
         private boolean ctxSet, disconnectExt, sourceLatencyExt;
+        private RemoteQueueSizer sizer;
+        /** 设备已经播完（取回）的帧数；加上当前块的 AL_SAMPLE_OFFSET 就是播放位置。 */
+        private long playedFrames, lastPos;
+        private boolean playing;
+        private long lastPumpNanos = System.nanoTime();
 
         @Override
         public String open(String name) {
@@ -253,17 +260,47 @@ public final class RemoteMixOutput {
             System.arraycopy(buffers, 0, free, 0, NUM_BUFFERS);
             freeCount = NUM_BUFFERS;
             pcm = MemoryUtil.memAllocShort(FRAMES * 2);
+            // OpenAL Soft 不一定照我们请求的 ALC_REFRESH 来：查实际值作起点，播放中再从实际取走的帧数里学
+            int refresh = alcGetInteger(dev, ALC_REFRESH);
+            int freq = alcGetInteger(dev, ALC_FREQUENCY);
+            alcGetError(dev);
+            sizer = new RemoteQueueSizer(OutputQueuePolicy.updateFrames(SR, refresh, FRAMES), FRAMES, 500);   // 每 2 ms 补一次 → 约 1 秒一窗
+            playedFrames = lastPos = 0;
+            playing = false;
+            LOG.info("Remote player audio output: device frequency={} Hz refresh={} Hz -> queue {}", freq, refresh, sizer.describe());
+            if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
             return name;
         }
 
         @Override
         public boolean pump(RemoteMix.Bus bus) {
+            long nowNanos = System.nanoTime(), gapSince = lastPumpNanos;
+            lastPumpNanos = nowNanos;
+            int state = alGetSourcei(source, AL_SOURCE_STATE);
             int processed = alGetSourcei(source, AL_BUFFERS_PROCESSED);
             for (int i = 0; i < processed && freeCount < NUM_BUFFERS; i++) free[freeCount++] = alSourceUnqueueBuffers(source);
+            playedFrames += (long) processed * FRAMES;
             int queued = alGetSourcei(source, AL_BUFFERS_QUEUED);
+            if (playing) {
+                if (state != AL_PLAYING) {   // 排的块全播完、声源停了：目标加一块
+                    playing = false;
+                    sizer.onUnderrun((nowNanos - gapSince) * SR / 1_000_000_000L);
+                    if (sizer.underruns() <= 5) LOG.info("Remote player audio output ran dry (gap since last pump {} ms) -> queue {}",
+                            (nowNanos - gapSince) / 1_000_000, sizer.describe());   // 罕见事件，不在每块的路径上
+                    if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
+                } else {
+                    long pos = playedFrames + (queued > 0 ? alGetSourcei(source, org.lwjgl.openal.AL11.AL_SAMPLE_OFFSET) : 0);
+                    if (sizer.onConsumed(pos - lastPos)) {
+                        LOG.info("Remote player audio output: learned device period -> queue {}", sizer.describe());
+                        if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
+                    }
+                    lastPos = pos;
+                }
+            }
+            int target = sizer.target();
             long aheadMicros = 0;
             if (TestConfig.ACTIVE) aheadMicros = testLatencyMicros(queued);
-            while (freeCount > 0 && queued < NUM_BUFFERS) {
+            while (freeCount > 0 && queued < target) {
                 if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
                 bus.mix(mix, FRAMES);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
@@ -272,7 +309,11 @@ public final class RemoteMixOutput {
                 alSourceQueueBuffers(source, b);
                 queued++;
             }
-            if (queued >= 2 && alGetSourcei(source, AL_SOURCE_STATE) != AL_PLAYING) alSourcePlay(source);   // 首次或欠载后
+            if (!playing && sizer.readyToPlay(queued)) {   // 首次或欠载后：攒够目标再播
+                alSourcePlay(source);
+                playing = true;
+                lastPos = playedFrames;
+            }
             return !(disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0);
         }
 

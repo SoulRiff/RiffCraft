@@ -68,7 +68,7 @@ public final class TestHooks {
         if (CFG.sender()) senderTick(mc);
         logBackends(mc);
         if (CFG.receiver() && ticks % 200 == 0) {
-            LOG.info("[rc-test] diag rx={} srcPeak={} srcFloor={} voices={}", rxCount, winPeak, winFloor, voiceDiagnostics());
+            LOG.info("[rc-test] diag rx={} srcPeak={} srcFloor={} out=[{}] voices={}", rxCount, winPeak, winFloor, outputQueueDesc, voiceDiagnostics());
             winPeak = 0f;
             winFloor = Float.MAX_VALUE;
         }
@@ -108,8 +108,8 @@ public final class TestHooks {
         if (CFG.receiver() && !outputLogged && outputDevice != null && lastOutMicros >= 0) {
             outputLogged = true;
             LOG.info("[rc-test] backend=remote-output:OpenAL-Soft device='{}' mode=shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS) "
-                            + "queue=4x10ms estOutLatencyMs={} (queue ahead + AL_SOFT_source_latency) listenerGain={} (onset detection is before gain)",
-                    outputDevice, fmt(lastOutMicros / 1000.0), RemoteMix.global().listener().gain());
+                            + "queue=[{}] estOutLatencyMs={} (queue ahead + AL_SOFT_source_latency) listenerGain={} (onset detection is before gain)",
+                    outputDevice, outputQueueDesc, fmt(lastOutMicros / 1000.0), RemoteMix.global().listener().gain());
         }
     }
 
@@ -176,6 +176,11 @@ public final class TestHooks {
 
     /** RemoteMixOutput 打开了输出设备（输出线程，非实时路径）。 */
     public static void outputOpened(String device) { outputDevice = device == null || device.isEmpty() ? "default" : device; }
+
+    /** 远程混音输出队列的当前状态（打开、学到更长周期、断流时由输出线程调；不在每块的路径上）。 */
+    public static void outputQueue(String desc) { outputQueueDesc = desc; }
+
+    private static volatile String outputQueueDesc = "?";
 
     /**
      * RemoteMixOutput 每混一块之前调：记下这一块的输出延迟估计；正在检测的那一路不在总线上了就换一路。
