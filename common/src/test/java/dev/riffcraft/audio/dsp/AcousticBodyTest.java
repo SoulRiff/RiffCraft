@@ -153,11 +153,18 @@ class AcousticBodyTest {
         for (float sr : RATES) {
             AcousticBody ab = new AcousticBody(sr);
             ab.setType(Type.D_TYPE);
-            assertEquals(D_HZ, peakHz(ab, sr), D_HZ * 0.10, "D peak, sr " + sr);
+            double d = peakHz(ab, sr);
+            assertEquals(D_HZ, d, D_HZ * 0.10, "D peak, sr " + sr);
             ab.setType(Type.JUMBO);
-            assertEquals(JUMBO_HZ, peakHz(ab, sr), JUMBO_HZ * 0.10, "Jumbo peak, sr " + sr);
+            double j = peakHz(ab, sr);
+            assertEquals(JUMBO_HZ, j, JUMBO_HZ * 0.10, "Jumbo peak, sr " + sr);
             ab.setType(Type.GA_CUT);
-            assertEquals(GA_HZ, peakHz(ab, sr), GA_HZ * 0.10, "GA peak, sr " + sr);
+            double g = peakHz(ab, sr);
+            assertEquals(GA_HZ, g, GA_HZ * 0.10, "GA peak, sr " + sr);
+            // 箱体越大共振越低：Jumbo < D < GA，各差至少 4 Hz（±10% 容差本身允许顺序颠倒，这里单独锁住）
+            String m = " J/D/GA=" + j + "/" + d + "/" + g + " sr " + sr;
+            assertTrue(j + 4 <= d, "Jumbo peak below D by >= 4 Hz" + m);
+            assertTrue(d + 4 <= g, "D peak below GA by >= 4 Hz" + m);
         }
     }
 
@@ -276,6 +283,120 @@ class AcousticBodyTest {
             // 换型附近的最大跳变不超过稳态最大跳变的 1.5 倍（0.3 幅 220 Hz 正弦本身最大跳变约 0.009@44.1k）
             assertTrue(sw < steady * 1.5f + 1e-4f, "switch jump " + sw + " vs steady " + steady + " sr " + sr);
         }
+    }
+
+    @Test void forGuitarMapsCatalogBodiesAndFallsBack() {
+        assertEquals(Type.D_TYPE, Type.forGuitar(true, "d_type"));
+        assertEquals(Type.JUMBO, Type.forGuitar(true, "jumbo"));
+        assertEquals(Type.GA_CUT, Type.forGuitar(true, "ga_cut"));
+        // 旧版木吉他（无目录条目）或未知箱型：按 D 型
+        assertEquals(Type.D_TYPE, Type.forGuitar(true, null));
+        assertEquals(Type.D_TYPE, Type.forGuitar(true, "parlor"));
+        // 电吉他一律不处理（即便 body 字符串碰巧是木吉他的）
+        assertNull(Type.forGuitar(false, null));
+        assertNull(Type.forGuitar(false, "s_type"));
+        assertNull(Type.forGuitar(false, "jumbo"));
+        // 目录里每把木吉他的 body 都是已知箱型（避免默默落到 D 型）
+        for (var e : dev.riffcraft.catalog.GeneratedCatalog.GUITARS) {
+            if (e.acoustic()) assertNotNull(Type.fromBody(e.body()), e.itemId() + " body " + e.body());
+            else assertNull(Type.forGuitar(false, e.body()), e.itemId());
+        }
+    }
+
+    /** M1：处理中途 reset() 也要先淡出再清状态，不能瞬间归零。 */
+    @Test void midStreamResetHasNoClick() {
+        for (float sr : RATES) {
+            for (Type t : Type.values()) {
+                AcousticBody ab = new AcousticBody(sr);
+                ab.setType(t);
+                float[] blk = new float[B];
+                long n = 0;
+                float last = 0, steady = 0, after = 0;
+                int blocks = (int) (sr * 0.3 / B);
+                for (int k = 0; k < blocks * 2; k++) {
+                    if (k == blocks) ab.reset();
+                    for (int i = 0; i < B; i++) blk[i] = (float) (0.3 * Math.sin(2 * Math.PI * 220 * (n++) / sr));
+                    ab.process(blk, B);
+                    for (int i = 0; i < B; i++) {
+                        float j = Math.abs(blk[i] - last);
+                        if (k >= blocks && k < blocks + 8) after = Math.max(after, j);
+                        else if (k > blocks / 2) steady = Math.max(steady, j);
+                        last = blk[i];
+                    }
+                }
+                // 修复前瞬间归零：跳变约为稳态的 27–32 倍。修复后剩下的是清零后滤波器在 5 ms 淡入里重新起振，
+                // 与换型同一路径（实测最多约 1.5 倍），这里给 2 倍。
+                assertTrue(after < steady * 2f, "reset jump " + after + " vs steady " + steady + " " + t + " sr " + sr);
+            }
+        }
+    }
+
+    /** M2：轻压缩（2:1、阈值 -18 dBFS）：输入从 -30 抬到 -6 dBFS（+24 dB），输出应明显少涨（约 15–18 dB）。 */
+    @Test void compressorIsGentle() {
+        for (float sr : RATES) {
+            for (Type t : Type.values()) {
+                AcousticBody ab = new AcousticBody(sr);
+                ab.setType(t);
+                double[] out = new double[2];
+                double[] amp = {Math.pow(10, -30 / 20.0), Math.pow(10, -6 / 20.0)};
+                for (int a = 0; a < 2; a++) {
+                    ab.reset();
+                    int settle = (int) (sr * 0.5), meas = (int) (sr * 0.5);
+                    float[] x = new float[settle + meas];
+                    for (int i = 0; i < x.length; i++) x[i] = (float) (amp[a] * Math.sin(2 * Math.PI * 440 * i / sr));
+                    run(ab, x);
+                    out[a] = rms(x, settle);
+                }
+                double rise = db(out[1] / out[0]);
+                assertTrue(rise < 21 && rise > 12, "output rise " + rise + " dB for +24 dB in, " + t + " sr " + sr);
+            }
+        }
+    }
+
+    /** M4：干路无延迟（冲激第 0 个样本就有输出），早期反射在抽头延迟处注入能量。 */
+    @Test void impulseDryPathHasNoLatencyAndTapsInject() {
+        for (float sr : RATES) {
+            for (Type t : Type.values()) {
+                AcousticBody ab = new AcousticBody(sr);
+                ab.setType(t);
+                run(ab, new float[(int) (sr * 0.1)]);          // 淡入结束、状态清零
+                int len = (int) (sr * 0.02);
+                float[] x = new float[len];
+                x[0] = 0.1f;
+                run(ab, x);
+                assertNotEquals(0f, x[0], "dry path latency " + t + " sr " + sr);
+                // 抽头处二阶差分（突起）明显高于它之前的平滑尾巴（只取抽头前的样本，免得把反射自身的尾巴算进参照）
+                boolean any = false;
+                StringBuilder m = new StringBuilder();
+                for (int k = 0; k < 4; k++) {
+                    int d = ab.tapDelay(k);
+                    double at = Math.abs(x[d + 1] - 2 * x[d] + x[d - 1]);
+                    double near = 0;
+                    int cnt = 0;
+                    for (int i = d - 14; i <= d - 3; i++) {
+                        near += Math.abs(x[i + 1] - 2 * x[i] + x[i - 1]);
+                        cnt++;
+                    }
+                    near /= cnt;
+                    m.append(" tap").append(k).append('@').append(d).append(' ').append(at).append('/').append(near);
+                    if (at > near * 3) any = true;
+                }
+                assertTrue(any, "no tap energy " + t + " sr " + sr + m);
+            }
+        }
+    }
+
+    /** M6：静音后压缩包络归零，不停在非规格化数上。 */
+    @Test void envelopeFlushesToZeroInSilence() {
+        float sr = 48000f;
+        AcousticBody ab = new AcousticBody(sr);
+        ab.setType(Type.D_TYPE);
+        float[] x = new float[(int) (sr * 0.5)];
+        for (int i = 0; i < x.length; i++) x[i] = (float) (0.5 * Math.sin(2 * Math.PI * 220 * i / sr));
+        run(ab, x);
+        assertTrue(ab.envelope() > 0f);
+        run(ab, new float[(int) (sr * 10)]);
+        assertEquals(0f, ab.envelope(), "envelope after 10 s silence");
     }
 
     @Test void processAllocatesNothing() {

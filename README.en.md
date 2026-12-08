@@ -11,6 +11,7 @@ NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.1 · [中文说明](README.md
 - **12 pedals**: overdrive, two distortions, fuzz, compressor, chorus, phaser, auto-wah, delay, reverb, noise gate and a tuner (mutes your output and shows the note on screen).
 - **5 amps**: a British head in the JCM800 spirit, an American clean combo (Twin-style), a class-A combo (AC30-style), a high-gain head (Rectifier-style) and a thick British head (Rockerverb-style), plus 4x12 cabinets. The tube modelling runs 4x oversampled for a smooth, non-digital breakup.
 - **Pickup matching**: tell the game what pickups your real guitar has, and each in-game model gets its own pickup character.
+- **Acoustic body simulation**: acoustic models add a body voicing for their shape (dreadnought, jumbo or cutaway GA): air resonance, top resonance, high-end sparkle and short in-body reflections, so your electric DI sounds like an acoustic.
 - **Real cabling**: instrument, patch and speaker cables are sagging cable entities; three pedalboard sizes; a wireless receiver; and if the signal breaks, the game tells you where.
 - **Strings & straps**: guitars need strings to play, and the strings wear out with use, so restring whenever you like. Sixteen strap colours, visible on the guitar.
 - **Display**: guitar stand, wall hanger and glass display case.

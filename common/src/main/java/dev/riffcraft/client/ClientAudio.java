@@ -205,8 +205,10 @@ public final class ClientAudio {
                 player.displayClientMessage(Component.translatable(bluetoothAdviceKey()).withStyle(ChatFormatting.YELLOW), false);
             }
         }
+        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 主音量出干声"（那就是木吉他的原声，理应有琴箱）
         lastConfig = build(mc, player, guitar).withPickups(
-                dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar));
+                dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar))
+                .withBody(bodyOf(guitar));
         ENGINE.setConfig(lastConfig);
     }
 
@@ -217,6 +219,12 @@ public final class ClientAudio {
         if (!(guitar.getItem() instanceof GuitarItem g)) return null;
         if (g.entry() != null) return dev.riffcraft.audio.dsp.PickupVoice.byId(g.entry().pickup());
         return g.isAcoustic() ? dev.riffcraft.audio.dsp.PickupVoice.PIEZO : dev.riffcraft.audio.dsp.PickupVoice.SINGLE;
+    }
+
+    /** 手上那把琴的琴箱型：电吉他 null；木吉他按目录 body，旧版木吉他（无条目）按 D 型。映射见 {@link dev.riffcraft.audio.dsp.AcousticBody.Type#forGuitar}。 */
+    static dev.riffcraft.audio.dsp.AcousticBody.Type bodyOf(ItemStack guitar) {
+        if (!(guitar.getItem() instanceof GuitarItem g)) return null;
+        return dev.riffcraft.audio.dsp.AcousticBody.Type.forGuitar(g.isAcoustic(), g.entry() == null ? null : g.entry().body());
     }
 
     /** 按实际接线（SignalGraph）生成信号链；断线时按原因提示：电吉他静音、木吉他出干声。 */
