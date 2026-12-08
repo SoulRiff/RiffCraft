@@ -315,4 +315,22 @@ class JitterBufferTest {
         assertEquals(JitterBuffer.Kind.FRAME, p.kind());
         assertEquals(500, idOf(p));
     }
+
+    /** 同一帧收到两次（比如回环测试里服务器发了两遍）：只播一次，记在 duplicateFrames 里，不算 late。 */
+    @Test void duplicateFramesAreCountedAndPlayedOnce() {
+        JitterBuffer jb = new JitterBuffer(20);
+        jb.push(0, frame(0), 0);
+        jb.push(0, frame(0), 0);
+        jb.push(1, frame(1), 20 * MS);
+        jb.push(1, frame(1), 20 * MS);
+        assertEquals(2, jb.duplicateFrames);
+        assertEquals(0, jb.lateFrames);
+        JitterBuffer.Pull p = jb.pull(20 * MS);
+        assertEquals(JitterBuffer.Kind.FRAME, p.kind());
+        assertEquals(0, idOf(p));
+        p = jb.pull(40 * MS);
+        assertEquals(JitterBuffer.Kind.FRAME, p.kind());
+        assertEquals(1, idOf(p));
+        assertEquals(JitterBuffer.Kind.CONCEAL, jb.pull(60 * MS).kind(), "the duplicate is not played again");
+    }
 }

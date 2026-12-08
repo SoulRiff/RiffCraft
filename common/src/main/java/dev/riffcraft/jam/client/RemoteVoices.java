@@ -264,7 +264,13 @@ public final class RemoteVoices {
         private int tailLeft;          // 欠载后"保持并衰减"的尾巴还剩多少样本
         private float tailHold, lastOut;
         private final float[] tmp = new float[4097];
-        int drops, dups, trims, underruns;   // 计数（输出线程写，测试/诊断读）
+        /**
+         * 计数（输出线程写，测试/诊断读）。都是<b>样本级</b>的环水位纠正，和网络包无关（重复的包在抖动缓冲里去重，记 jbDup）：
+         * squeezes = 读的那一刻环里超过 HIGH_WATER，多读 1 个样本（两个合一）；stretches = 不到 LOW_WATER，少读 1 个样本（插 1 个插值样本）；
+         * 每次各改 1 个样本（1/48 ms）。起播相位让锯齿谷底低于 LOW_WATER 时，stretches 会一次性涨到"谷底差多少样本"（≤ 一帧）然后不动——
+         * 正常；一直涨才说明两端时钟有漂移或解码跟不上。
+         */
+        int squeezes, stretches, trims, underruns;
 
         Voice(int entityId, UUID uuid, int epoch, long now) {
             this.entityId = entityId;
@@ -330,8 +336,8 @@ public final class RemoteVoices {
 
         /** 诊断计数（跨线程读，近似值）。 */
         public String diagnostics() {
-            return "entity=" + entityId + " underruns=" + underruns + " drops=" + drops + " dups=" + dups + " trims=" + trims
-                    + " jbResets=" + jbResets + " jbDropped=" + jb.droppedFrames + " jbLate=" + jb.lateFrames
+            return "entity=" + entityId + " underruns=" + underruns + " ringSqueeze=" + squeezes + " ringStretch=" + stretches + " trims=" + trims
+                    + " jbResets=" + jbResets + " jbDropped=" + jb.droppedFrames + " jbLate=" + jb.lateFrames + " jbDup=" + jb.duplicateFrames
                     + " ringOverflow=" + ring.overflow();
         }
 
@@ -388,7 +394,7 @@ public final class RemoteVoices {
                 System.arraycopy(tmp, 0, block, 0, k);
                 block[k] = 0.5f * (tmp[k] + tmp[k + 1]);
                 System.arraycopy(tmp, k + 2, block, k + 1, frames - k - 1);
-                drops++;
+                squeezes++;
             } else if (avail < LOW_WATER && frames >= 2) {
                 // 少读 1 个样本，在块中间插一个插值样本
                 ring.read(tmp, 0, frames - 1);
@@ -396,7 +402,7 @@ public final class RemoteVoices {
                 System.arraycopy(tmp, 0, block, 0, k);
                 block[k] = 0.5f * (tmp[k - 1] + tmp[k]);
                 System.arraycopy(tmp, k, block, k + 1, frames - 1 - k);
-                dups++;
+                stretches++;
             } else {
                 ring.read(block, 0, frames);
             }

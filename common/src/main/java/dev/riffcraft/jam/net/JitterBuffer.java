@@ -62,6 +62,8 @@ public final class JitterBuffer {
     private long prevTransit;         // 上个包组的 (到达 - seq*20ms)
     private int overCount;
     public int droppedFrames, oversize, lateFrames;
+    /** 同一帧（seq 相同、还在缓冲里）又到了一次：不再存、不会再播，只计数。已经播过的帧再到算 lateFrames。 */
+    public int duplicateFrames;
 
     public JitterBuffer(int targetMs) {
         this.targetMs = Math.max(FRAME_MS, Math.min(MAX_TARGET_MS, targetMs));
@@ -97,7 +99,7 @@ public final class JitterBuffer {
             }
         }
         int i = seq & MASK;
-        if (present[i] && seqs[i] == seq) return; // 重复
+        if (present[i] && seqs[i] == seq) { duplicateFrames++; return; } // 重复
         System.arraycopy(frame, 0, bufs[i], 0, length);
         lens[i] = length;
         seqs[i] = seq;

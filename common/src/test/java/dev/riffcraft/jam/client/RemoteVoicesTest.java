@@ -209,7 +209,7 @@ class RemoteVoicesTest {
         float[] block = new float[480];
         assertTrue(v.read(block, 480));
         assertEquals(RemoteVoices.HIGH_WATER + 200 - 481, v.buffered());
-        assertEquals(1, v.drops);
+        assertEquals(1, v.squeezes);
         assertEquals(0, v.trims);
         int k = 240;
         // 中间两个样本合成它们的平均（插值，不是直接跳过一个）
@@ -230,7 +230,7 @@ class RemoteVoicesTest {
         assertEquals(560, v.buffered());
         assertTrue(v.read(block, 480));
         assertEquals(560 - 479, v.buffered());
-        assertEquals(1, v.dups);
+        assertEquals(1, v.stretches);
         int base = 1440, k = 240;
         for (int i = 0; i < 480; i++) {
             float want = i < k ? sv(base + i) : i == k ? 0.5f * (sv(base + k - 1) + sv(base + k)) : sv(base + i - 1);
@@ -288,10 +288,12 @@ class RemoteVoicesTest {
             if (n > 480) v.ring.write(src, 0, 480);
             v.read(block, 480);
         };
-        for (int i = 0; i < 20_000; i++) cycle.run();
+        // 预热要够长：同类里别的测试（burstyOutput…）先把 read 按另一种分支比例编译过，这里会再编译一次（一次性的几 KB，不是每块分配）
+        for (int i = 0; i < 200_000; i++) cycle.run();
         long before = mx.getThreadAllocatedBytes(tid);
         for (int i = 0; i < 50_000; i++) cycle.run();
-        assertTrue(mx.getThreadAllocatedBytes(tid) - before <= 1024);
+        long alloc = mx.getThreadAllocatedBytes(tid) - before;
+        assertTrue(alloc <= 1024, "allocated " + alloc);
     }
 
     @Test void realOpusRoundTripIsAudible() {
@@ -408,5 +410,64 @@ class RemoteVoicesTest {
         assertEquals(12, voices.voices().length);
         assertEquals(RemoteVoices.MAX_MIXED, voices.decodingCount());
         for (int id = 9; id <= 12; id++) assertFalse(voices.voice(id).decoding(), "voice " + id);
+    }
+
+    /** 回环测试里同一个包到两次：抖动缓冲去重并记 jbDup；不会变成环上的"拉长"（stretch），诊断里也没有含糊的 dups。 */
+    @Test void doubleDeliveredPacketsAreJitterBufferDuplicatesNotRingStretches() {
+        player(5);
+        positions.put(5, new Vec3(1, 0, 0));
+        long t = 0;
+        for (int i = 0; i < 10; i++) {
+            assertTrue(voices.offer(pkt(5, 2 * i, 1), t));
+            assertTrue(voices.offer(pkt(5, 2 * i, 1), t));
+            voices.decodeTick(t);
+            voices.updatePositions(positions::get, Vec3.ZERO);
+            voices.decodeTick(t + 20 * MS);
+            t += 40 * MS;
+        }
+        RemoteVoices.Voice v = voices.voice(5);
+        assertEquals(20, v.jb.duplicateFrames);
+        assertEquals(0, v.stretches);
+        String d = v.diagnostics();
+        assertTrue(d.contains(" jbDup=20"), d);
+        assertTrue(d.contains(" ringStretch=0") && d.contains(" ringSqueeze=0"), d);
+        assertFalse(d.contains(" dups=") || d.contains(" drops="), d);
+    }
+
+    /**
+     * Windows 回环 R2 的 "dups=480"：不是重复的包，是环的"拉长"——读的那一刻环里不到 LOW_WATER，就少读 1 个样本、插 1 个插值样本。
+     * 解码每 20 ms 写 960，输出按设备周期（这里 1024 帧）一口气读 2~3 块：起播相位不巧时，锯齿的谷底低于 LOW_WATER。
+     * 每拉长一次谷底抬高 1 个样本，抬够了就停：总数有界（≤ 一帧），之后不再涨，也没有欠载。
+     */
+    @Test void burstyOutputRaisesTheRingFloorOnceThenStretchingStops() {
+        int worst = 0, sawStretch = 0;
+        for (int phase = 0; phase < 1024; phase += 32) {
+            RemoteVoices.Voice v = bare();
+            v.audible = true;
+            float[] block = new float[480], frame = new float[960];
+            int sinePhase = 0;
+            long reads = -100;   // 输出线程早就在跑（这一路起播前 read 返回 false）
+            int at30s = -1;
+            for (int t = -48000; t < 48000 * 60; t++) {
+                if (t >= 0 && t % 960 == 0) {   // 复用数组：别让这个测试的几百 MB 垃圾干扰同类里的零分配测试
+                    for (int i = 0; i < 960; i++) frame[i] = sv(sinePhase + i);
+                    sinePhase += 960;
+                    assertEquals(960, v.ring.write(frame, 0, 960));
+                }
+                if (Math.floorMod(t, 1024) == phase) {
+                    long due = (long) (Math.floorDiv(t, 1024) + 1) * 1024 + 960;   // 设备混完这一周期后、队列补到约 2 块
+                    while (reads * 480 < due) { v.read(block, 480); reads++; }
+                }
+                if (t == 48000 * 30) at30s = v.stretches;
+            }
+            assertEquals(at30s, v.stretches, "stretching stops once the floor is raised (phase " + phase + ")");
+            assertTrue(v.stretches <= 960, "bounded by one frame: " + v.stretches + " (phase " + phase + ")");
+            assertEquals(0, v.underruns, "phase " + phase);
+            assertEquals(0, v.squeezes, "phase " + phase);
+            worst = Math.max(worst, v.stretches);
+            if (v.stretches > 0) sawStretch++;
+        }
+        assertTrue(sawStretch > 0, "some start phases need stretching");
+        System.out.println("burstyOutput: worst stretches=" + worst + ", phases that stretched=" + sawStretch);
     }
 }

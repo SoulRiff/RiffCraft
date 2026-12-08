@@ -89,8 +89,13 @@ python3 tools/mp_latency.py --selftest
   采集环凑满一帧（20 ms 帧，0～20 ms）、两帧一包（再等一帧，约 20 ms）、编码线程 5 ms 轮询、发包、服务器主线程转发、
   接收端网络线程 → 主线程交接（按帧率）、解码线程 5 ms 轮询。
 
-接收端每 10 秒还会打一行 `[rc-test] diag`：混音峰值和每路计数（underruns / drops / dups / trims / jbResets / jbDropped / jbLate），
-用来判断是缓冲太深（drops 一直涨）还是欠载（underruns、dups）。
+接收端每 10 秒还会打一行 `[rc-test] diag`：混音峰值和每路计数
+（underruns / ringSqueeze / ringStretch / trims / jbResets / jbDropped / jbLate / jbDup）：
+- `ringSqueeze` / `ringStretch`：**样本级**的 PCM 环水位纠正（读的那一刻环里 > HIGH_WATER 就两个样本合一、< LOW_WATER 就插一个插值样本），
+  每次 1 个样本，和网络包无关。起播相位让锯齿谷底低于 LOW_WATER 时，`ringStretch` 会一次性涨到差额（≤ 960，常见正好 480 = 一块）
+  然后不动——正常；一直涨才是时钟漂移/解码跟不上。（旧名 `drops` / `dups`，Windows R2 的 "dups=480" 就是这个。）
+- `jbDup`：同一帧真的收到了两次（抖动缓冲去重，只播一次）；`jbLate`：已经播过/太晚的帧。
+用来判断是缓冲太深（ringSqueeze 一直涨）还是欠载（underruns、ringStretch 一直涨）。
 
 ## 已知情况
 
