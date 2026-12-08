@@ -6,6 +6,7 @@ import dev.riffcraft.api.AudioTap;
 import dev.riffcraft.api.ChainStage;
 import dev.riffcraft.api.PedalDefinition;
 import dev.riffcraft.api.RiffCraftApi;
+import dev.riffcraft.audio.dsp.AcousticBody;
 import dev.riffcraft.audio.dsp.Effect;
 import dev.riffcraft.audio.dsp.PickupVoicer;
 
@@ -13,8 +14,9 @@ import java.util.List;
 
 /**
  * 一条信号链的实时处理（音频引擎每块调用一次；纯 Java，可单元测试）：
- * 拾音器换声 → [PRE_PEDALS] → 效果器 1..N → [POST_PEDALS] → 音箱 → [POST_AMP]。
+ * 拾音器换声 → 木吉他琴箱（bodyType 非 null 时）→ [PRE_PEDALS] → 效果器 1..N → [POST_PEDALS] → 音箱 → [POST_AMP]。
  * 效果器与音箱处理器按类型缓存，类型变了才重建；插入点在构造时（引擎启动时）创建。
+ * 采样率固定在构造时：引擎换采样率（重开设备）时整个 ChainRunner 重建，拾音器换声与琴箱随之按新采样率重建。
  */
 public final class ChainRunner {
     public static final int MAX_PEDALS = 16;
@@ -23,6 +25,7 @@ public final class ChainRunner {
     private final Effect[] pedalFx = new Effect[MAX_PEDALS];
     private final PedalDefinition[] pedalDef = new PedalDefinition[MAX_PEDALS];
     private final PickupVoicer pickup;
+    private final AcousticBody body;
     private final Effect[] pre, post, postAmp;
     private AmpProcessor amp;
     private AmpModel ampModel;
@@ -30,6 +33,7 @@ public final class ChainRunner {
     public ChainRunner(float sampleRate, List<ChainStage> stages) {
         this.sampleRate = sampleRate;
         this.pickup = new PickupVoicer(sampleRate);
+        this.body = new AcousticBody(sampleRate);
         pre = create(stages, ChainStage.Position.PRE_PEDALS);
         post = create(stages, ChainStage.Position.POST_PEDALS);
         postAmp = create(stages, ChainStage.Position.POST_AMP);
@@ -43,6 +47,9 @@ public final class ChainRunner {
         // 最前面：把真实吉他的拾音器特征换成手上型号的（没设置或相同则直通）
         pickup.set(c.pickupReal(), c.pickupTarget());
         pickup.process(buf, n);
+        // 木吉他琴箱：null 时逐位直通；换型在 AcousticBody 内部淡出→淡入
+        body.setType(c.bodyType());
+        body.process(buf, n);
         for (Effect e : pre) e.process(buf, n);
         int count = Math.min(c.pedalTypes().length, MAX_PEDALS);
         for (int i = 0; i < MAX_PEDALS; i++) {
