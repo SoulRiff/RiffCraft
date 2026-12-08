@@ -444,13 +444,14 @@ public final class WasapiProbe {
                         + "\"capturedFrames\": %d, \"expectedFrames\": %.0f, \"packetMin\": %d, \"packetAvg\": %.1f, \"packetMax\": %d, "
                         + "\"realGlitches\": %d, \"underrunRingEmpty\": %d, \"underrunRenderWantsMore\": %d, \"underrunGatePriming\": %d, "
                         + "\"underrunAfterLateWake\": %d, \"lateRenderWakes\": %d, \"paddingMin\": %d, \"paddingMax\": %d, "
+                        + "\"renderStarved\": %d, \"renderTarget\": %d, "
                         + "\"captureWakeMs\": [%.3f, %.3f, %.3f], \"renderWakeMs\": [%.3f, %.3f, %.3f], "
                         + "\"inputMax\": %.4f, \"inputMaxMs\": %.1f, \"inputMaxFrame\": %d, \"inputMaxFlags\": %d, \"inputNonZero\": %.4f, "
                         + "\"inputHist\": [%d, %d, %d, %d, %d], \"firstNonSilentBytes\": \"%s\", \"firstNonSilentFlags\": %d, "
                         + "\"hint\": \"%s\" }",
                 s.capPackets, s.silentPackets, s.discPackets, s.idleDiscPackets, s.resumeDiscPackets, s.discGlitches, s.tsErrPackets,
                 s.capFrames, s.expectedFrames(), s.pktMin, s.avgPacket(), s.pktMax, s.realGlitches(), s.urEmpty, s.urShort, s.urPriming,
-                s.urAfterLate, s.lateRenWakes, s.padMin, s.padMax, s.cap[0], s.cap[1], s.cap[2], s.ren[0], s.ren[1], s.ren[2],
+                s.urAfterLate, s.lateRenWakes, s.padMin, s.padMax, s.renderStarved, s.renderTarget, s.cap[0], s.cap[1], s.cap[2], s.ren[0], s.ren[1], s.ren[2],
                 s.inMax, s.inMaxMs, s.inMaxFrame, s.inMaxFlags, s.nonZeroFraction(), s.inHist[0], s.inHist[1], s.inHist[2], s.inHist[3],
                 s.inHist[4], hex(s.firstBytes), s.firstNonSilentFlags, esc(s.hint()));
     }

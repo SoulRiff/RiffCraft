@@ -55,9 +55,9 @@ public class AudioSettingsScreen extends Screen {
         int left = width / 2 - W / 2;
         warnLines = font.split(Component.translatable("gui.riffcraft.warning_echo"), W - 12);
         warnTop = 20;
-        meterY = AudioScreenLayout.compute(height, warnLines.size(), false).meterY();
         wasapiUi = AudioEngine.usesWasapi(ClientConfig.BACKEND.get());
         AudioScreenLayout lay = AudioScreenLayout.compute(height, warnLines.size(), wasapiUi);
+        meterY = lay.meterY();
         int y = lay.devY();
         devY = y;
 

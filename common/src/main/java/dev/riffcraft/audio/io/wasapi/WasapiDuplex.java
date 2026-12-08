@@ -43,6 +43,8 @@ final class WasapiDuplex {
     static final int HEALTHY_UNDERRUNS = 10, HEALTHY_UNDERRUNS_PER_MIN = 6;
     /** 共享渲染水位余量（秒）。 */
     static final double SHARED_MARGIN_S = 0.0015;
+    /** 共享水位的衰减间隔：这么久没饿过，水位降一个余量。 */
+    static final long TARGET_DECAY_NS = 60_000_000_000L;
     /** 采集开始 / 恢复时的淡入（秒）：独占打开时设备第一包里常有一个尖峰。 */
     static final double CAPTURE_FADE_S = 0.020;
     /** 一次唤醒最多读多少个采集包（防止驱动异常时死循环）。 */
@@ -59,6 +61,10 @@ final class WasapiDuplex {
     private final int renMargin;
     /** 共享渲染水位（帧）：引擎饿过一次就抬高一个余量，最多到缓冲。 */
     private int renTarget;
+    private final int renTarget0;
+    /** 水位衰减用的时钟（测试可替换；{@code System::nanoTime} 方法引用只创建一次，热路径不分配）。 */
+    private java.util.function.LongSupplier clock = System::nanoTime;
+    private long lastStarveNs;
     private final int capFadeFrames;
     private int capFadePos;
     private int inIo;
@@ -117,6 +123,8 @@ final class WasapiDuplex {
         this.inIo = Math.max(1, capPeriodFrames);
         this.renMargin = sharedMargin(renFmt.rate());
         this.renTarget = sharedTarget(this.renPeriodFrames, this.renBufferFrames, renFmt.rate());
+        this.renTarget0 = this.renTarget;
+        this.lastStarveNs = clock.getAsLong();
         this.capFadeFrames = Math.max(1, (int) Math.round(capFmt.rate() * CAPTURE_FADE_S));
         this.ringMargin = Math.max(32, this.renPeriodFrames / 4) + 16;
         int maxIo = Math.max(this.capBufferFrames, this.renBufferFrames);
@@ -158,6 +166,13 @@ final class WasapiDuplex {
             if (pad == 0) {   // 引擎把我们写的全取走了（多半已经饿了一次）：记下来，水位抬高一个余量
                 renStarved++;
                 if (renTarget < renBufferFrames) renTarget = Math.min(renBufferFrames, renTarget + renMargin);
+                lastStarveNs = clock.getAsLong();
+            } else if (renTarget > renTarget0) {   // 慢衰减：连续 60 秒没饿过，降回一个余量（不低于初始水位）
+                long now = clock.getAsLong();
+                if (now - lastStarveNs >= TARGET_DECAY_NS) {
+                    renTarget = Math.max(renTarget0, renTarget - renMargin);
+                    lastStarveNs = now;
+                }
             }
             // 只补到水位：min(空闲, 水位 − padding)，不是整个空闲（那会让排队一直是整个缓冲）
             n = Math.min(renBufferFrames - pad, renTarget - pad);
@@ -445,7 +460,7 @@ final class WasapiDuplex {
             int u = underruns();
             double perMin = wallNs <= 0 ? u : u * 60e9 / wallNs;
             // 采集送够了、欠载只有几个（多半是启动时闸门攒余量 / 头几个包）：健康，不按"问题"报
-            boolean healthy = u > 0 && ratio >= 0.99 && ratio <= 1.1 && (u <= HEALTHY_UNDERRUNS || perMin <= HEALTHY_UNDERRUNS_PER_MIN);
+            boolean healthy = u > 0 && realGlitches() == 0 && ratio >= 0.99 && ratio <= 1.1 && (u <= HEALTHY_UNDERRUNS || perMin <= HEALTHY_UNDERRUNS_PER_MIN);
             if (healthy) {
                 h.add(String.format(Locale.ROOT, "healthy: %d underruns (%.1f/min; ringEmpty=%d renderWantsMore=%d gatePriming=%d) "
                         + "with full capture delivery -> start-up/occasional, not a problem", u, perMin, urEmpty, urShort, urPriming));
@@ -471,6 +486,8 @@ final class WasapiDuplex {
         }
     }
     int ringMargin() { return ringMargin; }
+
+    void clockForTest(java.util.function.LongSupplier c) { clock = c; lastStarveNs = c.getAsLong(); }
 
     /** 共享渲染水位的余量：1.5 ms（48 kHz 时 72 帧），至少 16 帧。 */
     static int sharedMargin(int rate) { return Math.max(16, (int) Math.round(rate * SHARED_MARGIN_S)); }

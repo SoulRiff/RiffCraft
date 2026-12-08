@@ -712,13 +712,13 @@ public final class WasapiBackend implements AutoCloseable {
         return prefillAndStart(st, WasapiDuplex.sharedTarget(st.renPlan.periodFrames(), st.renBuffer, st.renFmt.rate()));
     }
 
-    /** 预填静音：独占 = 整个缓冲（一个周期）；共享 = 只到水位（一个周期 + 余量，见 {@link WasapiDuplex#sharedTarget}）。 */
     private String createEventFailed() {
         int err;
         try { err = api.lastOsError(); } catch (Throwable t) { err = 0; }
         return "CreateEvent failed (GetLastError=" + err + ")";
     }
 
+    /** 预填静音：独占 = 整个缓冲（一个周期）；共享 = 只到水位（一个周期 + 余量，见 {@link WasapiDuplex#sharedTarget}）。 */
     private static String prefillAndStart(Stream st, int sharedTarget) {
         int fill = st.renPlan.mode() == WasapiMode.EXCLUSIVE ? st.renBuffer : Math.min(st.renBuffer, sharedTarget);
         int hr = st.render.getBuffer(fill);

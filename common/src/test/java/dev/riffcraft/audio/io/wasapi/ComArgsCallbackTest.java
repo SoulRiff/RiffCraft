@@ -37,6 +37,19 @@ class ComArgsCallbackTest {
     private final List<Object[]> calls = new ArrayList<>();
     private final List<Object> keep = new ArrayList<>();
 
+    /** 回调里写 out 指针前先判 NULL：NULL 记一次失败而不是让 JVM 崩在 native 回调里。 */
+    private final List<String> failures = new ArrayList<>();
+
+    private void setL(long p, long v) {
+        if (p == 0) { failures.add("NULL out pointer (long write)"); return; }
+        new Pointer(p).setLong(0, v);
+    }
+
+    private void setI(long p, int v) {
+        if (p == 0) { failures.add("NULL out pointer (int write)"); return; }
+        new Pointer(p).setInt(0, v);
+    }
+
     private Object[] last() { return calls.get(calls.size() - 1); }
 
     private long fp(Callback cb) {
@@ -57,6 +70,7 @@ class ComArgsCallbackTest {
     private static long self(Pointer p) { return Pointer.nativeValue(p); }
 
     @AfterEach void unbind() {
+        assertTrue(failures.isEmpty(), "callbacks received NULL out pointers: " + failures);
         AudioCaptureClient.BINDING.unbindForTest();
         AudioRenderClient.BINDING.unbindForTest();
         AudioClient.BINDING.unbindForTest();
@@ -67,15 +81,15 @@ class ComArgsCallbackTest {
     private Pointer captureFake() {
         P5 get = (s, ppData, pFrames, pFlags, pDev, pQpc) -> {
             calls.add(new Object[]{"get", s, ppData, pFrames, pFlags, pDev, pQpc});
-            new Pointer(ppData).setLong(0, 0x1122334455667788L);
-            new Pointer(pFrames).setInt(0, 441);
-            new Pointer(pFlags).setInt(0, WasapiIds.AUDCLNT_BUFFERFLAGS_SILENT);
-            new Pointer(pDev).setLong(0, 0x0102030405060708L);
-            new Pointer(pQpc).setLong(0, 0x7FEDCBA987654321L);
+            setL(ppData, 0x1122334455667788L);
+            setI(pFrames, 441);
+            setI(pFlags, WasapiIds.AUDCLNT_BUFFERFLAGS_SILENT);
+            setL(pDev, 0x0102030405060708L);
+            setL(pQpc, 0x7FEDCBA987654321L);
             return 0;
         };
         I1 rel = (s, n) -> { calls.add(new Object[]{"rel", s, n}); return 0; };
-        P1 next = (s, p) -> { calls.add(new Object[]{"next", s, p}); new Pointer(p).setInt(0, 512); return 0; };
+        P1 next = (s, p) -> { calls.add(new Object[]{"next", s, p}); setI(p, 512); return 0; };
         return fake(0, 0, 0, fp(get), fp(rel), fp(next));
     }
 
@@ -85,10 +99,9 @@ class ComArgsCallbackTest {
         Object[] a = last();
         assertEquals("get", a[0]);
         assertEquals(self(p), (long) a[1]);
-        for (int i = 2; i <= 6; i++) {
-            long ptr = (long) a[i];
-            assertTrue(ptr >= out && ptr < out + 40, "out arg " + i + " outside wrapper out block");
-        }
+        // 精确偏移：data / frames / flags / devicePos / qpc（见 AudioCaptureClient 的 out 布局）
+        long[] expect = {0, 8, 12, 16, 24};
+        for (int i = 0; i < expect.length; i++) assertEquals(out + expect[i], (long) a[i + 2], "out arg " + (i + 2));
         assertEquals(0x1122334455667788L, c.dataAddress());
         assertEquals(441, c.frames());
         assertEquals(WasapiIds.AUDCLNT_BUFFERFLAGS_SILENT, c.flags());
@@ -103,7 +116,7 @@ class ComArgsCallbackTest {
         assertEquals(0, c.getNextPacketSize());
         assertEquals(self(p), (long) last()[1]);
         long np = (long) last()[2];
-        assertTrue(np >= out && np < out + 40);
+        assertEquals(out + 32, np, "nextPacketSize out offset");
         assertEquals(512, c.nextPacketFrames());
     }
 
@@ -125,7 +138,7 @@ class ComArgsCallbackTest {
     // ---- IAudioRenderClient ----
 
     private Pointer renderFake() {
-        IP get = (s, n, pp) -> { calls.add(new Object[]{"get", s, n, pp}); new Pointer(pp).setLong(0, 0xCAFEBABE00L); return 0; };
+        IP get = (s, n, pp) -> { calls.add(new Object[]{"get", s, n, pp}); setL(pp, 0xCAFEBABE00L); return 0; };
         II rel = (s, n, f) -> { calls.add(new Object[]{"rel", s, n, f}); return 0; };
         return fake(0, 0, 0, fp(get), fp(rel));
     }
@@ -168,12 +181,12 @@ class ComArgsCallbackTest {
             calls.add(new Object[]{"init", self, share, flags, buf, period, fmt, guid});
             return 0;
         });
-        s[6] = fp((P1) (self, p) -> { calls.add(new Object[]{"pad", self, p}); new Pointer(p).setInt(0, 123); return 0; });
+        s[6] = fp((P1) (self, p) -> { calls.add(new Object[]{"pad", self, p}); setI(p, 123); return 0; });
         s[7] = fp((IsFmt) (self, share, fmt, closest) -> { calls.add(new Object[]{"isfmt", self, share, fmt, closest}); return 0; });
         s[9] = fp((P2) (self, a, b) -> {
             calls.add(new Object[]{"period", self, a, b});
-            new Pointer(a).setLong(0, 100000L);
-            new Pointer(b).setLong(0, 0x1_0000_7530L); // 高 32 位非零：验证按 64 位读回
+            setL(a, 100000L);
+            setL(b, 0x1_0000_7530L); // 高 32 位非零：验证按 64 位读回
             return 0;
         });
         return fake(s);
@@ -183,10 +196,10 @@ class ComArgsCallbackTest {
         long[] s = new long[21];
         s[18] = fp((P5) (self, fmt, d, f, mn, mx) -> {
             calls.add(new Object[]{"engine", self, fmt, d, f, mn, mx});
-            new Pointer(d).setInt(0, 480);
-            new Pointer(f).setInt(0, 48);
-            new Pointer(mn).setInt(0, 96);
-            new Pointer(mx).setInt(0, 960);
+            setI(d, 480);
+            setI(f, 48);
+            setI(mn, 96);
+            setI(mx, 960);
             return 0;
         });
         s[20] = fp((InitShared) (self, flags, period, fmt, guid) -> {
@@ -256,7 +269,7 @@ class ComArgsCallbackTest {
         long[] s = new long[7];
         s[3] = fp((Activate) (self, iid, ctx, params, ppv) -> {
             calls.add(new Object[]{"activate", self, iid, ctx, params, ppv});
-            new Pointer(ppv).setLong(0, fakeClient);
+            setL(ppv, fakeClient);
             return 0;
         });
         Pointer p = fake(s);

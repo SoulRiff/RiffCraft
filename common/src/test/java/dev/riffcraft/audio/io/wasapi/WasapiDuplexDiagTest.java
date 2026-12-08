@@ -211,6 +211,28 @@ class WasapiDuplexDiagTest {
         assertTrue(longRun.contains("healthy"), longRun);
     }
 
+    /** 有真实 glitch（丢音频）时，不能说"healthy"。 */
+    @Test void healthyHintIsSuppressedByRealGlitches() {
+        WasapiDuplex.Stats s = run(10, 0.999, 5, 0, 2);
+        assertTrue(s.hint().contains("healthy"), s.hint());
+        s.discGlitches = 3;
+        assertTrue(s.realGlitches() > 0);
+        assertFalse(s.hint().contains("healthy"), s.hint());
+    }
+
+    /** 探针 JSON 带上共享渲染的"饿了"计数和当前水位。 */
+    @Test void statsJsonIncludesRenderStarvedAndTarget() {
+        WasapiDuplex.Stats s = run(10, 0.999, 5, 0, 2);
+        s.cap = new double[]{1, 2, 3, 10};
+        s.ren = new double[]{1, 2, 3, 10};
+        s.firstBytes = new byte[0];
+        s.renderStarved = 7;
+        s.renderTarget = 552;
+        String j = WasapiProbe.statsJson(s);
+        assertTrue(j.contains("\"renderStarved\": 7"), j);
+        assertTrue(j.contains("\"renderTarget\": 552"), j);
+    }
+
     @Test void sharedRenderRecordsPadding() {
         ScriptCapture cap = new ScriptCapture(4);
         WasapiDuplex d = duplex(cap, false, 40);
