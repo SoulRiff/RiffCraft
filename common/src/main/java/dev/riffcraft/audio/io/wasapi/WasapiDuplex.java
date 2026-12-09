@@ -41,10 +41,10 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
 final class WasapiDuplex {
     /** 探针提示里"健康"的欠载上限：总数不超过这么多，或每分钟不超过这么多。 */
     static final int HEALTHY_UNDERRUNS = 10, HEALTHY_UNDERRUNS_PER_MIN = 6;
-    /** 共享渲染水位余量（秒）。 */
-    static final double SHARED_MARGIN_S = 0.0015;
-    /** 共享水位的衰减间隔：这么久没饿过，水位降一个余量。 */
-    static final long TARGET_DECAY_NS = 60_000_000_000L;
+    /** 共享渲染水位余量（秒）：见 {@link SharedFillTarget#MARGIN_S}。 */
+    static final double SHARED_MARGIN_S = SharedFillTarget.MARGIN_S;
+    /** 共享水位的衰减间隔：见 {@link SharedFillTarget#DECAY_NS}。 */
+    static final long TARGET_DECAY_NS = SharedFillTarget.DECAY_NS;
     /** 采集开始 / 恢复时的淡入（秒）：独占打开时设备第一包里常有一个尖峰。 */
     static final double CAPTURE_FADE_S = 0.020;
     /**
@@ -70,17 +70,8 @@ final class WasapiDuplex {
     private final boolean exclusive;
     private final int capBufferFrames, renBufferFrames;
     private final int renPeriodFrames;
-    private final int renMargin;
-    /** 共享渲染水位（帧）：引擎饿过一次就抬高一个余量，最多到缓冲。 */
-    private int renTarget;
-    private final int renTarget0;
-    /** 水位衰减用的时钟（测试可替换；{@code System::nanoTime} 方法引用只创建一次，热路径不分配）。 */
-    private java.util.function.LongSupplier clock = System::nanoTime;
-    private long lastStarveNs;
-    /** 上次衰减的时刻（0 = 从没衰减过）。 */
-    private long lastDecayNs;
-    /** 水位下限：衰减后 60 秒内又饿 = 衰减前那一档是必需的，锁住；只在新建 WasapiDuplex（流重启）时复位。 */
-    private int renFloor;
+    /** 共享渲染水位（饿了抬高、久没饿衰减、下限锁）：与远程混音输出共用的 {@link SharedFillTarget}。 */
+    private final SharedFillTarget fill;
     private final int capFadeFrames;
     private int capFadePos;
     /** 静音保持（帧，采集开始 / 恢复后）；holdPos = 已经过的采集帧（含 SILENT 包）。 */
@@ -146,11 +137,7 @@ final class WasapiDuplex {
         this.renBufferFrames = Math.max(1, renBufferFrames);
         this.renPeriodFrames = Math.max(1, renPeriodFrames);
         this.inIo = Math.max(1, capPeriodFrames);
-        this.renMargin = sharedMargin(renFmt.rate());
-        this.renTarget = sharedTarget(this.renPeriodFrames, this.renBufferFrames, renFmt.rate());
-        this.renTarget0 = this.renTarget;
-        this.renFloor = this.renTarget0;
-        this.lastStarveNs = clock.getAsLong();
+        this.fill = new SharedFillTarget(this.renPeriodFrames, this.renBufferFrames, renFmt.rate(), System::nanoTime);
         this.capFadeFrames = Math.max(1, (int) Math.round(capFmt.rate() * CAPTURE_FADE_S));
         this.ringMargin = Math.max(32, this.renPeriodFrames / 4) + 16;
         int maxIo = Math.max(this.capBufferFrames, this.renBufferFrames);
@@ -197,23 +184,9 @@ final class WasapiDuplex {
             int pad = renClient.paddingFrames();
             if (pad < padMin) padMin = pad;
             if (pad > padMax) padMax = pad;
-            if (pad == 0) {   // 引擎把我们写的全取走了（多半已经饿了一次）：记下来，水位抬高一个余量
-                renStarved++;
-                long now = clock.getAsLong();
-                if (renTarget < renBufferFrames) renTarget = Math.min(renBufferFrames, renTarget + renMargin);
-                // 刚衰减完 60 秒内就又饿：衰减前那一档是必需的，锁成下限（否则每分钟 衰减→饿→抬高 地循环）
-                if (lastDecayNs != 0 && now - lastDecayNs < TARGET_DECAY_NS) renFloor = Math.max(renFloor, renTarget);
-                lastStarveNs = now;
-            } else if (renTarget > renFloor) {   // 慢衰减：连续 60 秒没饿过，降回一个余量（不低于下限）
-                long now = clock.getAsLong();
-                if (now - lastStarveNs >= TARGET_DECAY_NS) {
-                    renTarget = Math.max(renFloor, renTarget - renMargin);
-                    lastStarveNs = now;
-                    lastDecayNs = now;
-                }
-            }
+            if (pad == 0) renStarved++;   // 引擎把我们写的全取走了（多半已经饿了一次）：水位抬高一个余量
             // 只补到水位：min(空闲, 水位 − padding)，不是整个空闲（那会让排队一直是整个缓冲）
-            n = Math.min(renBufferFrames - pad, renTarget - pad);
+            n = fill.framesToWrite(pad);
         }
         if (n <= 0) return S_OK;
         if (n > renBufferFrames) n = renBufferFrames;
@@ -582,25 +555,22 @@ final class WasapiDuplex {
     }
     int ringMargin() { return ringMargin; }
 
-    void clockForTest(java.util.function.LongSupplier c) { clock = c; lastStarveNs = c.getAsLong(); }
+    void clockForTest(java.util.function.LongSupplier c) { fill.clockForTest(c); }
 
     /** 共享渲染水位的余量：1.5 ms（48 kHz 时 72 帧），至少 16 帧。 */
-    static int sharedMargin(int rate) { return Math.max(16, (int) Math.round(rate * SHARED_MARGIN_S)); }
+    static int sharedMargin(int rate) { return SharedFillTarget.margin(rate); }
 
     /**
      * 共享渲染每次写到的水位（padding 目标）：一个周期 + {@link #sharedMargin}，不超过缓冲。
      * 引擎每个周期取走一个周期，所以唤醒时 padding ≈ 余量；填满整个缓冲只会多排队（缓冲 − 周期）帧。
      */
-    static int sharedTarget(int period, int buffer, int rate) {
-        int b = Math.max(1, buffer);
-        return Math.min(b, Math.max(1, period) + sharedMargin(rate));
-    }
+    static int sharedTarget(int period, int buffer, int rate) { return SharedFillTarget.initial(period, buffer, rate); }
 
     /** 当前的共享渲染水位（独占：整个缓冲）。 */
-    int renderTarget() { return exclusive ? renBufferFrames : renTarget; }
+    int renderTarget() { return exclusive ? renBufferFrames : fill.target(); }
 
     /** 共享渲染水位的下限（衰减不会低于它；独占：整个缓冲）。 */
-    int renderFloor() { return exclusive ? renBufferFrames : renFloor; }
+    int renderFloor() { return exclusive ? renBufferFrames : fill.floor(); }
 
     /** 读并清零输出峰值（监视线程用；竞争最多丢一个峰值，无所谓）。 */
     float takeOutPeak() {

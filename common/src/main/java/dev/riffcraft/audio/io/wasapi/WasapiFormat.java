@@ -140,6 +140,54 @@ public final class WasapiFormat {
         }
     }
 
+    /** SPEAKER_FRONT_LEFT / RIGHT / CENTER（dwChannelMask 位）。 */
+    static final int SPEAKER_FL = 0x1, SPEAKER_FR = 0x2, SPEAKER_FC = 0x4;
+
+    /**
+     * 立体声（左、右）在设备帧里放到哪两个声道：返回 {左下标, 右下标}，两个相同 = 把 (L+R)/2 写进那一个声道。
+     * 声道按 dwChannelMask 的位从低到高排列：有 FL、FR 时就是它们的位置（所有 KSAUDIO_SPEAKER_* 布局里都是 0、1）；
+     * 单声道设备或只有 FC 没有 FL/FR 的布局 → 下混到那个声道（FC 的位置，或 0）；掩码为 0（未指定）→ 0、1。
+     * 只在打开时调（会分配一个小数组）。
+     */
+    public static int[] stereoSlots(int channels, int channelMask) {
+        if (channels <= 1) return new int[]{0, 0};
+        if (channelMask == 0) return new int[]{0, 1};
+        boolean fl = (channelMask & SPEAKER_FL) != 0, fr = (channelMask & SPEAKER_FR) != 0;
+        if (fl && fr) return new int[]{slot(channelMask, SPEAKER_FL, channels), slot(channelMask, SPEAKER_FR, channels)};
+        if ((channelMask & SPEAKER_FC) != 0) {
+            int c = slot(channelMask, SPEAKER_FC, channels);
+            return new int[]{c, c};
+        }
+        return new int[]{0, 1};
+    }
+
+    private static int slot(int mask, int bit, int channels) {
+        int i = Integer.bitCount(mask & (bit - 1));
+        return Math.min(i, channels - 1);
+    }
+
+    /**
+     * 交错立体声 float（L, R, L, R…）→ 交错设备数据：左右写到 {@link #stereoSlots} 给的两个声道，其余声道写静音；
+     * 两个下标相同时写 (L+R)/2。限幅、量化同 {@link #fromFloat}。零分配。
+     */
+    public static void fromStereo(float[] lr, ByteBuffer dst, int byteOffset, Format f, int frames, int left, int right) {
+        final int cb = f.containerBytes();
+        final int fb = f.frameBytes();
+        final int chs = f.channels();
+        final Kind k = f.kind();
+        final boolean down = left == right;
+        for (int i = 0; i < frames; i++) {
+            int base = byteOffset + i * fb;
+            float l = lr[2 * i], r = lr[2 * i + 1];
+            for (int c = 0; c < chs; c++) {
+                float v;
+                if (down) v = c == left ? 0.5f * (l + r) : 0f;
+                else v = c == left ? l : c == right ? r : 0f;
+                put(dst, base + c * cb, k, v);
+            }
+        }
+    }
+
     private static void put(ByteBuffer b, int o, Kind k, float x) {
         if (x != x) x = 0f; // NaN
         if (x > 1f) x = 1f; else if (x < -1f) x = -1f;
