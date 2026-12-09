@@ -166,6 +166,16 @@ public final class FakeWasapi implements WasapiApi {
         return WAIT_OBJECT_0;
     }
 
+    /**
+     * 像真 WASAPI 一样把端点的引擎周期锁住：某个设备上有 IAudioClient3 流用周期 P 初始化着，别的流再要不同的周期 →
+     * AUDCLNT_E_ENGINE_PERIODICITY_LOCKED；初始化之前的 GetCurrentSharedModeEnginePeriod 返回锁着的周期（没锁 = 默认周期）。
+     */
+    public volatile boolean enginePeriodLocking;
+    /** 设备 id → {周期, 持有的流数}。 */
+    final Map<String, int[]> engineLocks = new HashMap<>();
+    /** GetStreamLatency 的 HRESULT（失败时不给值）。 */
+    public volatile int streamLatencyHr = S_OK;
+
     /** ≥ 0：共享渲染的 GetCurrentPadding 用这个值（模拟引擎取走了多少）；-1 = 缓冲的一半。 */
     public volatile int renderPadding = -1;
     /** 渲染写进去的非静音帧数（ReleaseBuffer 计）。 */
@@ -268,7 +278,7 @@ public final class FakeWasapi implements WasapiApi {
     public final class FakeClient implements Client {
         final int flow;
         final String deviceId;
-        volatile boolean rel, started, initialized;
+        volatile boolean rel, started, initialized, holdsLock;
         volatile String initMode;
         long bufferHns, periodHns;
         int sharedLowFrames, flags, bufferFrames, period;
@@ -304,8 +314,12 @@ public final class FakeWasapi implements WasapiApi {
         }
         @Override public ComResult<Integer> currentSharedModeEnginePeriod() {
             if (!client3) return ComResult.fail(E_NOINTERFACE);
-            if (!initialized) return ComResult.fail(AUDCLNT_E_NOT_INITIALIZED);
-            return ComResult.of(S_OK, period);
+            if (initialized) return ComResult.of(S_OK, period);
+            if (!enginePeriodLocking) return ComResult.fail(AUDCLNT_E_NOT_INITIALIZED);
+            synchronized (engineLocks) {
+                int[] l = engineLocks.get(deviceId);
+                return ComResult.of(S_OK, l != null ? l[0] : engine.defaultFrames());
+            }
         }
         @Override public int initialize(int shareMode, int streamFlags, long bufHns, long perHns, byte[] f) {
             String mode = shareMode == AUDCLNT_SHAREMODE_EXCLUSIVE ? "exclusive" : "shared";
@@ -334,6 +348,14 @@ public final class FakeWasapi implements WasapiApi {
             if (initialized) return 0x88890002;
             int hr = check("initialize:" + side() + ":shared-low");
             if (hr < 0) return hr;
+            if (enginePeriodLocking) {
+                synchronized (engineLocks) {
+                    int[] l = engineLocks.get(deviceId);
+                    if (l != null && l[0] != periodFrames) { calls.add("Locked:" + side() + ":" + periodFrames); return AUDCLNT_E_ENGINE_PERIODICITY_LOCKED; }
+                    if (l == null) engineLocks.put(deviceId, new int[]{periodFrames, 1}); else l[1]++;
+                    holdsLock = true;
+                }
+            }
             initialized = true;
             initMode = "shared-low";
             sharedLowFrames = periodFrames;
@@ -349,7 +371,10 @@ public final class FakeWasapi implements WasapiApi {
             if (bufferFrames == 0) return ComResult.fail(AUDCLNT_E_NOT_INITIALIZED);
             return ComResult.of(S_OK, bufferFrames);
         }
-        @Override public ComResult<Long> streamLatency() { return ComResult.of(S_OK, 10000L); }
+        @Override public ComResult<Long> streamLatency() {
+            int hr = streamLatencyHr;
+            return hr < 0 ? ComResult.fail(hr) : ComResult.of(S_OK, 10000L);
+        }
         @Override public int setEventHandle(long h) {
             if (!initialized) return AUDCLNT_E_NOT_INITIALIZED;
             int hr = check("setEvent:" + side());
@@ -393,6 +418,13 @@ public final class FakeWasapi implements WasapiApi {
         @Override public void release() {
             if (rel) return;
             rel = true;
+            if (holdsLock) {
+                synchronized (engineLocks) {
+                    int[] l = engineLocks.get(deviceId);
+                    if (l != null && --l[1] <= 0) engineLocks.remove(deviceId);
+                }
+                holdsLock = false;
+            }
             calls.add("Release:client:" + side());
             rel(Kind.CLIENT);
         }

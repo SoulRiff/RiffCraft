@@ -25,8 +25,11 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  *
  * <h2>模式（永远不独占：远程混音和游戏声音放在同一个设备上）</h2>
  * <ol>
- *   <li>共享低延迟（IAudioClient3::InitializeSharedAudioStream，周期 = {@link PeriodPlan#sharedLow}，下限 {@link #REQUESTED_PERIOD_FRAMES}）：
- *       需要 IAudioClient3、混音格式能直接用、混音采样率 = 48 kHz；</li>
+ *   <li>共享低延迟（IAudioClient3::InitializeSharedAudioStream）：需要 IAudioClient3、混音格式能直接用、混音采样率 = 48 kHz。
+ *       <b>绝不另定引擎周期</b>（端点的引擎周期是共用的，先定的流会锁住它，主引擎的监听就会被降级）：
+ *       端点已经在跑低延迟周期（GetCurrentSharedModeEnginePeriod &lt; 默认周期）就跟它一样；否则要主引擎也会要的那个周期
+ *       （{@link PeriodPlan#sharedLow} + 玩家的块大小）。遇到 AUDCLNT_E_ENGINE_PERIODICITY_LOCKED 用当前周期重试一次。
+ *       算出来的周期 ≥ 设备默认周期时不用这一级（没有好处），直接普通共享；</li>
  *   <li>普通共享（IAudioClient::Initialize，缓冲 {@link #SHARED_BUFFER_HNS}）：混音采样率不是 48 kHz 时请求 float32/48 kHz +
  *       AUTOCONVERTPCM（由 Windows 重采样；RemoteMix 的声源是 48 kHz 的 Opus 解码，不能改跑设备采样率）。
  *       共享低延迟一直饿、水位已经顶到缓冲时，调用者用 allowLowLatency=false 重开到这一级（缓冲更深，水位还能往上抬）。</li>
@@ -37,8 +40,8 @@ public final class WasapiRemoteStream {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
     /** RemoteMix 的采样率。 */
     public static final int MIX_RATE = 48000;
-    /** 共享低延迟周期的下限（帧）：5 ms。太小的周期在 Java 线程上更容易被 GC 停顿饿到；水位会按需抬高。 */
-    public static final int REQUESTED_PERIOD_FRAMES = 240;
+    /** 没给块大小时按主引擎的默认块（ClientConfig audio.bufferFrames 默认 128）要周期。 */
+    public static final int DEFAULT_REQUEST_FRAMES = 128;
     /** 普通共享模式请求的缓冲（100 ns）：40 ms。只是上限，实际排队由水位决定。 */
     public static final long SHARED_BUFFER_HNS = 400_000L;
     /** 一次等事件的超时（毫秒）；连续超时累计到 {@link #STALL_MS} 算卡住。 */
@@ -67,7 +70,7 @@ public final class WasapiRemoteStream {
     /** 统计快照（每秒一次，或打开时）。padMin/padMax 是上一个窗口里的。 */
     public record Stats(WasapiMode mode, String device, String format, int periodFrames, int bufferFrames, int fillTarget,
                         int fillFloor, int padMin, int padMax, int starves, int tooLarge, long wakes, double streamLatencyMs,
-                        int rate) {
+                        int rate, boolean latencyKnown) {
         public double periodMs() { return periodFrames * 1000.0 / rate; }
         public double fillMs() { return fillTarget * 1000.0 / rate; }
         /** 估计的输出延迟：流延迟 + 水位（新写的样本前面最多排着这么多）。 */
@@ -75,10 +78,11 @@ public final class WasapiRemoteStream {
 
         public String describe() {
             return String.format(Locale.ROOT, "WASAPI %s '%s' %s period=%d (%.1f ms) buffer=%d fill=%d (floor %d) pad=[%s..%s] "
-                            + "starves=%d tooLarge=%d streamLatency=%.1f ms latency=%.1f ms",
+                            + "starves=%d tooLarge=%d streamLatency=%s ms latency=%.1f ms",
                     mode.label(), device, format, periodFrames, periodMs(), bufferFrames, fillTarget, fillFloor,
                     padMin == Integer.MAX_VALUE ? "-" : String.valueOf(padMin), padMax < 0 ? "-" : String.valueOf(padMax),
-                    starves, tooLarge, streamLatencyMs, latencyMs());
+                    starves, tooLarge, latencyKnown ? String.format(Locale.ROOT, "%.1f", streamLatencyMs) : "?(GetStreamLatency failed)",
+                    latencyMs());
         }
     }
 
@@ -101,6 +105,8 @@ public final class WasapiRemoteStream {
     private PeriodPlan plan;
     private int buffer, left, right;
     private long streamLatHns, latMicros;
+    /** GetStreamLatency 成功了（失败时估计里不含流延迟）。 */
+    private boolean latencyKnown = true;
     private String deviceName = "", deviceId, lowLatencyWhy;
     private boolean followDefault;
     private SharedFillTarget fill;
@@ -125,23 +131,49 @@ public final class WasapiRemoteStream {
      * @return 实际打开的设备名
      */
     public String open(String minecraftDevice, boolean allowLowLatency) {
+        return open(minecraftDevice, allowLowLatency, DEFAULT_REQUEST_FRAMES);
+    }
+
+    /** @param requestFrames 主引擎会按这个块大小要共享低延迟周期（ClientConfig audio.bufferFrames）；我们要同一个 */
+    public String open(String minecraftDevice, boolean allowLowLatency, int requestFrames) {
         try {
-            return doOpen(minecraftDevice == null ? "" : minecraftDevice, allowLowLatency);
+            return doOpen(minecraftDevice == null ? "" : minecraftDevice, allowLowLatency, Math.max(1, requestFrames));
         } catch (RuntimeException | Error e) {
             close();
             throw e;
         }
     }
 
-    private static IllegalStateException fail(String why) { return new IllegalStateException(why); }
+    /** 打开失败；hr = 导致失败的 HRESULT（0 = 不是 HRESULT 引起的）。 */
+    public static final class OpenFailed extends IllegalStateException {
+        private final int hr;
+        OpenFailed(String why, int hr) { super(why); this.hr = hr; }
+        public int hr() { return hr; }
+    }
 
-    private String doOpen(String mc, boolean allowLow) {
+    private static OpenFailed fail(String why) { return new OpenFailed(why, 0); }
+
+    private static OpenFailed fail(String what, int hr) { return new OpenFailed(what + ": " + WasapiIds.name(hr), hr); }
+
+    /**
+     * 暂时性的打开失败（设备暂时不在 / 被独占）：重开时遇到就这一次先用 OpenAL，下次重开再试 WASAPI。
+     * E_NOTFOUND（没有默认设备）、DEVICE_INVALIDATED、RESOURCES_INVALIDATED、DEVICE_IN_USE。
+     */
+    public static boolean transientFailure(int hr) {
+        return hr == E_NOTFOUND || WasapiIds.deviceGone(hr) || hr == AUDCLNT_E_DEVICE_IN_USE;
+    }
+
+    private String doOpen(String mc, boolean allowLow, int requestFrames) {
+        mode = null;
+        fmt = null;
+        plan = null;
+        latencyKnown = true;
         int hr = api.coInitializeMta();
-        if (hr < 0) throw fail("CoInitializeEx: " + WasapiIds.name(hr));
+        if (hr < 0) throw fail("CoInitializeEx", hr);
         comInit = true;
         mmcss = api.mmcssEnter(WasapiBackend.MMCSS_TASK);
         ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
-        if (!er.ok()) throw fail("device enumerator: " + WasapiIds.name(er.hr()));
+        if (!er.ok()) throw fail("device enumerator", er.hr());
         en = er.value();
         ComResult<List<MMDeviceEnumerator.DeviceInfo>> lr = en.enumerate(E_RENDER);
         List<MMDeviceEnumerator.DeviceInfo> list = lr.ok() ? lr.value() : List.of();
@@ -156,16 +188,16 @@ public final class WasapiRemoteStream {
             dr = en.defaultDevice(E_RENDER, E_MULTIMEDIA);   // OpenAL Soft（Minecraft）跟随的就是 eMultimedia
             followDefault = true;
         }
-        if (!dr.ok()) throw fail("render device: " + WasapiIds.name(dr.hr()));
+        if (!dr.ok()) throw fail("render device", dr.hr());
         dev = dr.value();
         deviceId = dev.id();
         deviceName = hit != null && !hit.isEmpty() ? hit : nameOf(list, deviceId);
         activate();
         ComResult<MixFormat> mr = client.mixFormat();
-        if (!mr.ok()) throw fail("GetMixFormat: " + WasapiIds.name(mr.hr()));
+        if (!mr.ok()) throw fail("GetMixFormat", mr.hr());
         MixFormat mix = mr.value();
         ComResult<AudioClient.DevicePeriod> pr = client.devicePeriod();
-        if (!pr.ok()) throw fail("GetDevicePeriod: " + WasapiIds.name(pr.hr()));
+        if (!pr.ok()) throw fail("GetDevicePeriod", pr.hr());
         Optional<WasapiFormat.Format> mf = mix.toFormat();
         int mask = mix.extensible() ? mix.channelMask() : 0;
 
@@ -175,7 +207,7 @@ public final class WasapiRemoteStream {
         else if (mf.isEmpty()) lowLatencyWhy = "unsupported mix format " + mix;
         else if (mix.rate() != MIX_RATE) lowLatencyWhy = "mix rate " + mix.rate() + " Hz != " + MIX_RATE + " Hz";
         else {
-            String err = initSharedLow(mix, mf.get());
+            String err = initSharedLow(mix, mf.get(), requestFrames, PeriodPlan.hnsToFrames(pr.value().defaultHns(), mix.rate()));
             if (err != null) {
                 lowLatencyWhy = err;
                 client.release();
@@ -197,24 +229,29 @@ public final class WasapiRemoteStream {
                 mask = f.channelMask();
             }
             hr = client.initialize(AUDCLNT_SHAREMODE_SHARED, flags, SHARED_BUFFER_HNS, 0, wf);
-            if (hr < 0) throw fail("Initialize(shared): " + WasapiIds.name(hr)
-                    + (lowLatencyWhy == null ? "" : "; shared-low: " + lowLatencyWhy));
+            if (hr < 0) throw new OpenFailed("Initialize(shared): " + WasapiIds.name(hr)
+                    + (lowLatencyWhy == null ? "" : "; shared-low: " + lowLatencyWhy), hr);
             mode = WasapiMode.SHARED;
             fmt = f;
             plan = PeriodPlan.shared(pr.value().defaultHns(), f.rate());
         }
         ComResult<Integer> bs = client.bufferSize();
-        if (!bs.ok()) throw fail("GetBufferSize: " + WasapiIds.name(bs.hr()));
+        if (!bs.ok()) throw fail("GetBufferSize", bs.hr());
         buffer = Math.max(1, bs.value());
         event = api.createEvent();
         if (event == 0) throw fail("CreateEvent failed (GetLastError=" + api.lastOsError() + ")");
         hr = client.setEventHandle(event);
-        if (hr < 0) throw fail("SetEventHandle: " + WasapiIds.name(hr));
+        if (hr < 0) throw fail("SetEventHandle", hr);
         ComResult<WasapiApi.Render> rc = client.renderClient(buffer);
-        if (!rc.ok()) throw fail("GetService(IAudioRenderClient): " + WasapiIds.name(rc.hr()));
+        if (!rc.ok()) throw fail("GetService(IAudioRenderClient)", rc.hr());
         render = rc.value();
         ComResult<Long> sl = client.streamLatency();
         streamLatHns = sl.ok() ? sl.value() : 0;
+        if (!sl.ok()) {
+            latencyKnown = false;
+            LOG.info("Remote player audio: GetStreamLatency failed ({}); latency estimates exclude the stream latency",
+                    WasapiIds.name(sl.hr()));
+        }
         latMicros = streamLatHns / 10;
         int[] slots = WasapiFormat.stereoSlots(fmt.channels(), mask);
         left = slots[0];
@@ -225,41 +262,66 @@ public final class WasapiRemoteStream {
         fill = new SharedFillTarget(plan.periodFrames(), buffer, fmt.rate(), clock);
         int pre = Math.min(buffer, fill.initial());
         hr = render.getBuffer(pre);
-        if (hr < 0) throw fail("prefill GetBuffer: " + WasapiIds.name(hr));
+        if (hr < 0) throw fail("prefill GetBuffer", hr);
         hr = render.releaseBuffer(pre, AUDCLNT_BUFFERFLAGS_SILENT);
-        if (hr < 0) throw fail("prefill ReleaseBuffer: " + WasapiIds.name(hr));
+        if (hr < 0) throw fail("prefill ReleaseBuffer", hr);
         hr = client.start();
-        if (hr < 0) throw fail("Start: " + WasapiIds.name(hr));
+        if (hr < 0) throw fail("Start", hr);
         started = true;
         nextChoreNs = clock.getAsLong() + 1_000_000_000L;
         publish();
         Stats s = stats;
         LOG.info("Remote player audio output: WASAPI {} '{}' {} (mix {}) period={} frames ({} ms) buffer={} fill={} streamLatency={} ms "
-                        + "-> est. output latency {} ms{}{}",
+                        + "-> est. output latency {} ms{}{}; hot path: client direct={} render direct={}{}",
                 mode.label(), deviceName, s.format(), mix, plan.periodFrames(), fmt1(s.periodMs()), buffer, fill.target(),
                 fmt1(s.streamLatencyMs()), fmt1(s.latencyMs()), followDefault ? " (following the default device)" : "",
-                lowLatencyWhy == null || mode == WasapiMode.SHARED_LOW ? "" : " (shared-low: " + lowLatencyWhy + ")");
+                lowLatencyWhy == null || mode == WasapiMode.SHARED_LOW ? "" : " (shared-low: " + lowLatencyWhy + ")",
+                client.isDirect(), render.isDirect(), bindFailure());
         return deviceName;
+    }
+
+    private String bindFailure() {
+        String f;
+        try { f = api.hotBindingFailure(); } catch (Throwable t) { f = String.valueOf(t); }
+        return f == null ? "" : " (binding failure: " + f + ")";
     }
 
     private void activate() {
         ComResult<WasapiApi.Client> cr = dev.activate();
-        if (!cr.ok()) throw fail("activate: " + WasapiIds.name(cr.hr()));
+        if (!cr.ok()) throw fail("activate", cr.hr());
         client = cr.value();
     }
 
-    /** 共享低延迟；返回 null = 成功，否则原因（客户端要换新的再试普通共享）。 */
-    private String initSharedLow(MixFormat mix, WasapiFormat.Format f) {
+    /**
+     * 共享低延迟；返回 null = 成功，否则原因（客户端要换新的再试普通共享）。不另定引擎周期：
+     * 端点已经在跑低延迟（当前引擎周期 &lt; 默认周期）就用当前周期，否则按主引擎的块大小算（两边算出同一个周期）。
+     */
+    private String initSharedLow(MixFormat mix, WasapiFormat.Format f, int requestFrames, int defaultFrames) {
         ComResult<AudioClient.EnginePeriod> ep = client.sharedModeEnginePeriod(mix.raw());
         if (!ep.ok()) return "GetSharedModeEnginePeriod: " + WasapiIds.name(ep.hr());
         AudioClient.EnginePeriod e = ep.value();
-        PeriodPlan p = PeriodPlan.sharedLow(e.fundamentalFrames(), e.minFrames(), e.maxFrames(), REQUESTED_PERIOD_FRAMES, mix.rate());
-        int hr = client.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, p.periodFrames(), mix.raw());
-        if (hr < 0) return "InitializeSharedAudioStream(" + p.periodFrames() + " frames): " + WasapiIds.name(hr);
+        int def = Math.max(1, Math.min(defaultFrames, e.defaultFrames() > 0 ? e.defaultFrames() : defaultFrames));
+        int period;
         ComResult<Integer> cur = client.currentSharedModeEnginePeriod();
-        if (cur.ok() && cur.value() > 0 && cur.value() != p.periodFrames()) {   // 引擎周期已经被别的程序定了
-            p = new PeriodPlan(WasapiMode.SHARED_LOW, mix.rate(), cur.value(), 2 * cur.value(), 0);
+        if (cur.ok() && cur.value() > 0 && cur.value() < def) period = cur.value();   // 别人（多半是主引擎）已经定了低延迟周期：跟它一样
+        else period = PeriodPlan.sharedLow(e.fundamentalFrames(), e.minFrames(), e.maxFrames(), requestFrames, mix.rate()).periodFrames();
+        if (period >= def) return "shared-low period " + period + " frames is not below the default period " + def;
+        int hr = client.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, mix.raw());
+        if (hr == AUDCLNT_E_ENGINE_PERIODICITY_LOCKED) {   // 刚好有别的流先定了别的周期：用它的周期重试一次
+            ComResult<Integer> now = client.currentSharedModeEnginePeriod();
+            if (now.ok() && now.value() > 0 && now.value() != period && now.value() < def) {
+                client.release();
+                client = null;
+                activate();
+                period = now.value();
+                hr = client.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, mix.raw());
+            }
         }
+        if (hr < 0) return "InitializeSharedAudioStream(" + period + " frames): " + WasapiIds.name(hr);
+        PeriodPlan p = new PeriodPlan(WasapiMode.SHARED_LOW, mix.rate(), period, 2 * period, 0);
+        ComResult<Integer> after = client.currentSharedModeEnginePeriod();
+        if (after.ok() && after.value() > 0 && after.value() != period)
+            p = new PeriodPlan(WasapiMode.SHARED_LOW, mix.rate(), after.value(), 2 * after.value(), 0);
         mode = WasapiMode.SHARED_LOW;
         fmt = f;
         plan = p;
@@ -320,22 +382,29 @@ public final class WasapiRemoteStream {
         if (pad <= 0 && wasAtCap) starvesAtCap++;
         if (n <= 0) return S_OK;
         if (n > buffer) n = buffer;
+        Hook h = hook;   // 在 GetBuffer 之前：钩子出什么事都不会夹在 GetBuffer / ReleaseBuffer 中间
+        if (h != null) {
+            try { h.beforeMix(latMicros + (long) pad * 1_000_000L / fmt.rate()); } catch (Throwable ignored) { /* 只是诊断 */ }
+        }
         hr = render.getBuffer(n);
         if (hr == AUDCLNT_E_BUFFER_TOO_LARGE) {   // 唤醒和引擎差了一点：这次不写，下次补上
             tooLarge++;
             return S_OK;
         }
         if (hr < 0) return hr;
-        Hook h = hook;
-        if (h != null) h.beforeMix(latMicros + (long) pad * 1_000_000L / fmt.rate());
-        try {
-            m.mix(stereo, n);
-        } catch (Throwable t) {   // 已经 GetBuffer 了，必须 Release：这一块写静音
-            Arrays.fill(stereo, 0, 2 * n, 0f);
+        boolean ok = false;
+        try {   // 已经 GetBuffer 了：无论如何都要 ReleaseBuffer（出错就按静音放掉这一块）
+            try {
+                m.mix(stereo, n);
+            } catch (Throwable t) {
+                Arrays.fill(stereo, 0, 2 * n, 0f);
+            }
+            WasapiFormat.fromStereo(stereo, bb, 0, fmt, n, left, right);
+            render.write(bytes, n * fmt.frameBytes());
+            ok = true;
+        } finally {
+            hr = render.releaseBuffer(n, ok ? 0 : AUDCLNT_BUFFERFLAGS_SILENT);
         }
-        WasapiFormat.fromStereo(stereo, bb, 0, fmt, n, left, right);
-        render.write(bytes, n * fmt.frameBytes());
-        hr = render.releaseBuffer(n, 0);
         return hr < 0 ? hr : S_OK;
     }
 
@@ -354,7 +423,7 @@ public final class WasapiRemoteStream {
     private void publish() {
         stats = new Stats(mode, deviceName, fmt.kind().name().toLowerCase(Locale.ROOT) + " " + fmt.channels() + "ch " + fmt.rate() + "Hz",
                 plan.periodFrames(), buffer, fill.target(), fill.floor(), padMin, padMax, fill.starves(), tooLarge, wakes,
-                streamLatHns / 10_000.0, fmt.rate());
+                streamLatHns / 10_000.0, fmt.rate(), latencyKnown);
         padMin = Integer.MAX_VALUE;
         padMax = -1;
     }
@@ -388,6 +457,9 @@ public final class WasapiRemoteStream {
     public int bufferFrames() { return buffer; }
 
     public int periodFrames() { return plan == null ? 0 : plan.periodFrames(); }
+
+    /** 渲染唤醒次数（渲染线程写；同一线程读）。 */
+    public long wakes() { return wakes; }
 
     public boolean followsDefault() { return followDefault; }
 

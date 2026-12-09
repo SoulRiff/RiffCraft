@@ -37,6 +37,8 @@ public final class WasapiIds {
     public static final int AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED = 0x88890019;
     /** 端点的资源没了（实测：JAM BUDDY 电池没电时返回这个，而不是 DEVICE_INVALIDATED）。 */
     public static final int AUDCLNT_E_RESOURCES_INVALIDATED = 0x88890026;
+    /** 端点的引擎周期已经被别的 IAudioClient3 流定了（InitializeSharedAudioStream 要了不同的周期）。 */
+    public static final int AUDCLNT_E_ENGINE_PERIODICITY_LOCKED = 0x88890028;
     public static final int AUDCLNT_S_BUFFER_EMPTY = 0x08890001;
 
     // ---- 标志 / 枚举 ----
@@ -83,6 +85,7 @@ public final class WasapiIds {
             case AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED -> "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED";
             case AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED -> "AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED";
             case AUDCLNT_E_RESOURCES_INVALIDATED -> "AUDCLNT_E_RESOURCES_INVALIDATED";
+            case AUDCLNT_E_ENGINE_PERIODICITY_LOCKED -> "AUDCLNT_E_ENGINE_PERIODICITY_LOCKED";
             case AUDCLNT_S_BUFFER_EMPTY -> "AUDCLNT_S_BUFFER_EMPTY";
             default -> hex(hr);
         };

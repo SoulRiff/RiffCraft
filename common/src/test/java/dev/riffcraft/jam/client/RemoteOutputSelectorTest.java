@@ -139,6 +139,104 @@ class RemoteOutputSelectorTest {
         assertEquals(RemoteOutputSelector.WASAPI_LABEL, sel.active());
     }
 
+    // ---- review fixes
+
+    private static final RemoteMix.Bus BUS = new RemoteMix.Bus(RemoteMix.BLOCK_FRAMES);
+
+    /** 打开一次 WASAPI，一直 pump 到它要求重开，再关掉。返回 pump 的次数。 */
+    private static int runUntilReopen(RemoteMixOutput.Device d) {
+        d.open("");
+        int n = 0;
+        while (d.pump(BUS) && n < 10_000) n++;
+        d.close();
+        return n;
+    }
+
+    @Test void persistentStallFallsBackToOpenAlAfterThreeBadReopens() {
+        RemoteOutputSelector sel = selector();
+        fake.waitMode = 1;   // 事件永远不来
+        for (int i = 0; i < RemoteOutputSelector.MAX_BAD_REOPENS; i++) {
+            RemoteMixOutput.Device d = sel.get();
+            assertInstanceOf(RemoteOutputSelector.WasapiDevice.class, d, "attempt " + i);
+            runUntilReopen(d);
+        }
+        assertTrue(sel.fallback());
+        assertEquals("stalled", sel.fallbackReason());
+        assertInstanceOf(FakeOpenAl.class, sel.get());
+        assertEquals(0, fake.totalLive(), fake.balance());
+    }
+
+    @Test void healthyWakesResetTheBadReopenCount() {
+        RemoteOutputSelector sel = selector();
+        fake.waitMode = 1;
+        runUntilReopen(sel.get());
+        runUntilReopen(sel.get());
+        assertEquals(2, sel.badReopens());
+        fake.waitMode = 0;
+        RemoteMixOutput.Device d = sel.get();
+        d.open("");
+        for (int i = 0; i < RemoteOutputSelector.HEALTHY_WAKES + 5; i++) assertTrue(d.pump(BUS));
+        d.close();
+        assertEquals(0, sel.badReopens());
+        fake.waitMode = 1;
+        runUntilReopen(sel.get());
+        assertFalse(sel.fallback(), "one stall after a healthy run does not fall back");
+    }
+
+    @Test void transientFailureOnAReopenUsesOpenAlOnceThenTriesWasapiAgain() {
+        RemoteOutputSelector sel = selector();
+        RemoteMixOutput.Device first = sel.get();
+        first.open("");
+        first.close();
+        fake.fail("device:render", WasapiIds.E_NOTFOUND);   // 重开时没有默认设备（刚拔掉）
+        RemoteMixOutput.Device d = sel.get();
+        assertInstanceOf(RemoteOutputSelector.WasapiDevice.class, d);
+        assertEquals("", d.open(""));
+        assertEquals(1, openalOpens(), "OpenAL this time");
+        d.close();
+        assertFalse(sel.fallback(), "not sticky");
+        fake.clearFail("device:render");
+        assertInstanceOf(RemoteOutputSelector.WasapiDevice.class, sel.get(), "next reopen tries WASAPI again");
+    }
+
+    @Test void nonTransientFailureOnAReopenIsSticky() {
+        RemoteOutputSelector sel = selector();
+        RemoteMixOutput.Device first = sel.get();
+        first.open("");
+        first.close();
+        fake.fail("activate:render", 0x80070005);
+        RemoteMixOutput.Device d = sel.get();
+        d.open("");
+        d.close();
+        assertTrue(sel.fallback());
+    }
+
+    @Test void transientFailureOnTheFirstOpenIsSticky() {
+        fake.fail("device:render", WasapiIds.E_NOTFOUND);
+        RemoteOutputSelector sel = selector();
+        RemoteMixOutput.Device d = sel.get();
+        d.open("");
+        d.close();
+        assertTrue(sel.fallback(), "first open: WASAPI never worked this session");
+    }
+
+    @Test void apiFactoryThrowingFallsBackInsteadOfEscaping() {
+        RemoteOutputSelector sel = new RemoteOutputSelector(() -> true, () -> { throw new UnsatisfiedLinkError("jna"); }, this::lock, FakeOpenAl::new);
+        RemoteMixOutput.Device d = sel.get();
+        assertEquals("x", d.open("x"));
+        assertTrue(sel.fallback());
+        assertFalse(Files.exists(lock()), "sentinel not left armed");
+        d.close();
+    }
+
+    @Test void blockSizeIsPassedSoTheStreamAsksForTheEnginePeriod() {
+        RemoteOutputSelector sel = new RemoteOutputSelector(() -> true, () -> fake, this::lock, FakeOpenAl::new, () -> 256);
+        RemoteMixOutput.Device d = sel.get();
+        d.open("");
+        assertEquals(272, ((RemoteOutputSelector.WasapiDevice) d).stream().periodFrames());
+        d.close();
+    }
+
     private static void waitFor(BooleanSupplier c) throws InterruptedException {
         long end = System.nanoTime() + 5_000_000_000L;
         while (!c.getAsBoolean()) {

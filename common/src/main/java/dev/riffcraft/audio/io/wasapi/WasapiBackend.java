@@ -656,6 +656,19 @@ public final class WasapiBackend implements AutoCloseable {
         AudioClient.EnginePeriod e = ep.value();
         PeriodPlan plan = PeriodPlan.sharedLow(e.fundamentalFrames(), e.minFrames(), e.maxFrames(), o.blockFrames(), mix.rate());
         int hr = c.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, plan.periodFrames(), mix.raw());
+        if (hr == AUDCLNT_E_ENGINE_PERIODICITY_LOCKED) {
+            // 端点的引擎周期已经被别的流（比如远程混音输出）定了：用它的周期重试一次，而不是直接降到普通共享
+            ComResult<Integer> cur = c.currentSharedModeEnginePeriod();
+            if (cur.ok() && cur.value() > 0 && cur.value() != plan.periodFrames()) {
+                LOG.info("WASAPI {}: engine period locked at {} frames by another stream; using it", capture ? "capture" : "render", cur.value());
+                releaseClient(st, capture);
+                ComResult<WasapiApi.Client> cr = client(st, capture);
+                if (!cr.ok()) return "re-activate after ENGINE_PERIODICITY_LOCKED: " + name(cr.hr());
+                c = cr.value();
+                plan = new PeriodPlan(WasapiMode.SHARED_LOW, mix.rate(), cur.value(), 2 * cur.value(), 0);
+                hr = c.initializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, plan.periodFrames(), mix.raw());
+            }
+        }
         if (hr < 0) return "InitializeSharedAudioStream(" + plan.periodFrames() + " frames): " + name(hr);
         // 引擎周期可能已经被别的程序定了（更大）：按实际的算
         ComResult<Integer> cur = c.currentSharedModeEnginePeriod();

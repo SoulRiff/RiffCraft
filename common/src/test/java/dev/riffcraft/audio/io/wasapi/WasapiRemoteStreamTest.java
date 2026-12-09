@@ -28,16 +28,16 @@ class WasapiRemoteStreamTest {
         FakeWasapi.FakeClient c = fake.lastClient("render");
         assertEquals("ren-1", c.deviceId);
         assertEquals("shared-low", c.initMode);
-        // engine: fundamental 48, min 128, max 480 → smallest valid period ≥ 240 = 128 + 3·48
-        assertEquals(272, c.sharedLowFrames);
+        // 与主引擎同一个周期：sharedLow(fundamental 48, min 128, max 480, 默认块 128) = 128
+        assertEquals(128, c.sharedLowFrames);
         assertEquals(WasapiMode.SHARED_LOW, s.mode());
         assertTrue(fake.calls.contains("mmcssEnter:Pro Audio"));
-        assertTrue(fake.calls.contains("Prefill:" + SharedFillTarget.initial(272, 544, 48000)), fake.calls.toString());
+        assertTrue(fake.calls.contains("Prefill:" + SharedFillTarget.initial(128, 256, 48000)), fake.calls.toString());
         assertTrue(c.started);
         assertFalse(fake.calls.stream().anyMatch(x -> x.contains("exclusive")), "never exclusive");
         WasapiRemoteStream.Stats st = s.stats();
-        assertEquals(272, st.periodFrames());
-        assertEquals(544, st.bufferFrames());
+        assertEquals(128, st.periodFrames());
+        assertEquals(256, st.bufferFrames());
         assertEquals(1.0 + st.fillMs(), st.latencyMs(), 1e-9, "latency = stream latency (fake: 1 ms) + fill target");
         assertTrue(st.describe().contains("WASAPI shared-low 'Speakers (JAM BUDDY II)'"), st.describe());
     }
@@ -109,7 +109,7 @@ class WasapiRemoteStreamTest {
         assertEquals(target - 100, fake.renderedFrames.get() - before);
         fake.renderPadding = 0;
         assertEquals(S_OK, s.renderWake(silence));
-        assertEquals(target + f.margin(), f.target(), "starve raises one margin");
+        assertEquals(Math.min(target + f.margin(), f.buffer()), f.target(), "starve raises one margin (capped by the buffer)");
         assertEquals(1, f.starves());
     }
 
@@ -205,5 +205,52 @@ class WasapiRemoteStreamTest {
         }
         long a = allocated() - a0;
         assertTrue(a >= 0 && a <= 4096, "render path allocated " + a + " bytes over 20000 wakes");
+    }
+
+    // ---- review fixes
+
+    @Test void sharedLowIsSkippedWhenItsPeriodIsNotBelowTheDefaultPeriod() {
+        fake.defaultPeriodHns = 26666;   // 默认周期 128 帧：共享低延迟要的 128 没有好处
+        s.open("", true, 128);
+        assertEquals(WasapiMode.SHARED, s.mode());
+        assertTrue(s.lowLatencyWhy().startsWith("shared-low period 128 frames is not below the default period 128"), s.lowLatencyWhy());
+    }
+
+    @Test void reopeningTheSameStreamObjectStartsFromACleanMode() {
+        s.open("", true);
+        assertEquals(WasapiMode.SHARED_LOW, s.mode());
+        s.close();
+        fake.client3 = false;
+        s.open("", true);
+        assertEquals(WasapiMode.SHARED, s.mode(), "stale shared-low state must not skip the plain-shared Initialize");
+        assertEquals("shared", fake.lastClient("render").initMode);
+    }
+
+    @Test void failedStreamLatencyIsLoggedAndMarkedInTheEstimate() {
+        fake.streamLatencyHr = 0x80004005;
+        s.open("", true);
+        assertTrue(s.stats().describe().contains("streamLatency=?(GetStreamLatency failed)"), s.stats().describe());
+    }
+
+    @Test void aThrowingHookCannotBreakTheGetReleasePairing() {
+        s.hook(a -> { throw new IllegalStateException("hook"); });
+        s.open("", true);
+        long before = fake.renderedFrames.get();
+        fake.renderPadding = 100;
+        assertEquals(S_OK, s.renderWake(silence));
+        assertTrue(fake.renderedFrames.get() > before, "block still written and released");
+        assertEquals(S_OK, s.renderWake(silence), "next GetBuffer is not blocked by an unreleased buffer");
+    }
+
+    @Test void openFailureCarriesItsHresultAndTransientOnesAreRecognised() {
+        fake.fail("device:render", E_NOTFOUND);
+        WasapiRemoteStream.OpenFailed e = assertThrows(WasapiRemoteStream.OpenFailed.class, () -> s.open("", true));
+        assertEquals(E_NOTFOUND, e.hr());
+        assertTrue(WasapiRemoteStream.transientFailure(E_NOTFOUND));
+        assertTrue(WasapiRemoteStream.transientFailure(AUDCLNT_E_DEVICE_INVALIDATED));
+        assertTrue(WasapiRemoteStream.transientFailure(AUDCLNT_E_RESOURCES_INVALIDATED));
+        assertTrue(WasapiRemoteStream.transientFailure(AUDCLNT_E_DEVICE_IN_USE));
+        assertFalse(WasapiRemoteStream.transientFailure(0x80070005));
+        assertFalse(WasapiRemoteStream.transientFailure(0));
     }
 }

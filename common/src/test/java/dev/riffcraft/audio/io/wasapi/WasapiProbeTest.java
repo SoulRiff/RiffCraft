@@ -257,7 +257,7 @@ class WasapiProbeTest {
         Run r = run("--remote-output", "--seconds", "0.3");
         assertEquals(0, r.code(), r.out());
         assertTrue(r.out().contains("[remote] opened 'Speakers (Realtek)' WASAPI shared-low"), r.out());
-        assertTrue(r.out().contains("PROBE remote-output mode=shared-low period=272 buffer=544"), r.out());
+        assertTrue(r.out().contains("PROBE remote-output mode=shared-low period=128 buffer=256"), r.out());
         assertTrue(r.out().contains("RESULT remote-output OK"), r.out());
         FakeWasapi f = r.fakes().get(r.fakes().size() - 1);
         assertNull(f.lastClient("capture"), "no capture stream");

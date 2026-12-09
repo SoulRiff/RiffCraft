@@ -35,7 +35,8 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
     private final Supplier<Path> lockPath;
     private final Supplier<RemoteMixOutput.Device> openal;
 
-    private CrashSentinel sentinel;
+    private final java.util.function.IntSupplier blockFrames;
+    private volatile CrashSentinel sentinel;
     private boolean crashChecked;
     /** 本次游戏里 WASAPI 打开失败过：之后都用 OpenAL（"重试 WASAPI"清掉）。 */
     private volatile boolean fallback;
@@ -46,6 +47,13 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
     private volatile String fallbackReason = "";
     private volatile String active = "";
     private boolean warned;
+    /** 本次游戏里 WASAPI 远程输出成功打开过（之后的失败是"重开"，暂时性的不粘住）。 */
+    private volatile boolean everOpened;
+    /** 连续的"坏重开"：卡住，或打开后一次健康唤醒都没有就出错。到 {@link #MAX_BAD_REOPENS} 就回退 OpenAL（"stalled"）。 */
+    private volatile int badReopens;
+    static final int MAX_BAD_REOPENS = 3;
+    /** 这么多次正常的渲染唤醒之后清零 {@link #badReopens}（10 ms 周期约 1 秒）。 */
+    static final int HEALTHY_WAKES = 100;
 
     /**
      * @param wasapiPath 这次要不要走 WASAPI（Windows + 后端 auto/wasapi）
@@ -54,6 +62,13 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
      */
     public RemoteOutputSelector(BooleanSupplier wasapiPath, Supplier<WasapiApi> api, Supplier<Path> lockPath,
                                 Supplier<RemoteMixOutput.Device> openal) {
+        this(wasapiPath, api, lockPath, openal, () -> WasapiRemoteStream.DEFAULT_REQUEST_FRAMES);
+    }
+
+    /** @param blockFrames 主引擎的块大小（ClientConfig audio.bufferFrames）：共享低延迟要同一个周期，不另定引擎周期 */
+    public RemoteOutputSelector(BooleanSupplier wasapiPath, Supplier<WasapiApi> api, Supplier<Path> lockPath,
+                                Supplier<RemoteMixOutput.Device> openal, java.util.function.IntSupplier blockFrames) {
+        this.blockFrames = blockFrames;
         this.wasapiPath = wasapiPath;
         this.api = api;
         this.lockPath = lockPath;
@@ -108,6 +123,7 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
         plainShared = false;
         fallbackReason = "";
         warned = false;
+        badReopens = 0;
     }
 
     /** 主线程每 tick：WASAPI 稳定跑满 5 秒后删掉哨兵锁（文件 I/O 不在输出线程上做）。 */
@@ -130,6 +146,17 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
     /** 当前打开的是哪种（{@link #WASAPI_LABEL} / {@link #OPENAL_LABEL} / "" = 没开）。 */
     public String active() { return active; }
 
+    int badReopens() { return badReopens; }
+
+    private void stickyFallback(String reason) {
+        fallback = true;
+        fallbackReason = reason;
+        if (!warned) {
+            warned = true;
+            LOG.warn("Remote player audio: WASAPI shared output failed ({}); using OpenAL for this session", reason);
+        }
+    }
+
     /** 测试用：哨兵（检查过残留之后才有）。 */
     CrashSentinel sentinel() { return sentinel; }
 
@@ -145,26 +172,34 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
         @Override
         public String open(String name) {
             CrashSentinel s = sentinel;
-            stream = new WasapiRemoteStream(api.get());
-            if (s != null) s.beforeInit();
+            boolean reopen = everOpened;
+            WasapiRemoteStream st = null;
             try {
-                String opened = stream.open(name, !plainShared);
+                st = new WasapiRemoteStream(api.get());
+                stream = st;
+                if (s != null) s.beforeInit();
+                int block;
+                try { block = blockFrames.getAsInt(); } catch (Throwable t) { block = WasapiRemoteStream.DEFAULT_REQUEST_FRAMES; }
+                String opened = st.open(name, !plainShared, block);
                 active = WASAPI_LABEL;
+                everOpened = true;
                 if (TestConfig.ACTIVE) {
-                    WasapiRemoteStream.Stats st = stream.stats();
-                    TestHooks.outputBackend(WASAPI_LABEL, st == null ? "shared" : st.mode().label()
-                            + "(period=" + st.periodFrames() + " buffer=" + st.bufferFrames() + ")", "stream latency + padding ahead");
-                    if (st != null) TestHooks.outputQueue(st.describe());
+                    WasapiRemoteStream.Stats ss = st.stats();
+                    TestHooks.outputBackend(WASAPI_LABEL, ss == null ? "shared" : ss.mode().label()
+                            + "(period=" + ss.periodFrames() + " buffer=" + ss.bufferFrames() + ")", "stream latency + padding ahead");
+                    if (ss != null) TestHooks.outputQueue(ss.describe());
                 }
                 return opened;
             } catch (Throwable t) {
-                if (s != null) s.disarm();
+                if (st != null) st.close();   // open() 自己失败时已经释放过；close 幂等
                 stream = null;
-                fallback = true;
-                fallbackReason = String.valueOf(t.getMessage());
-                if (!warned) {
-                    warned = true;
-                    LOG.warn("Remote player audio: WASAPI shared output failed ({}); using OpenAL for this session", t.getMessage());
+                if (s != null) s.disarm();
+                int hr = t instanceof WasapiRemoteStream.OpenFailed f ? f.hr() : 0;
+                if (reopen && WasapiRemoteStream.transientFailure(hr)) {
+                    // 重开时设备暂时不在 / 被占用：这一次先用 OpenAL，下次重开再试 WASAPI（不粘住）
+                    LOG.info("Remote player audio: WASAPI reopen failed ({}); using OpenAL until the next reopen", t.getMessage());
+                } else {
+                    stickyFallback(String.valueOf(t.getMessage()));
                 }
                 delegate = openal.get();
                 String opened = delegate.open(name);
@@ -172,6 +207,8 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 return opened;
             }
         }
+
+        private boolean healthy;
 
         @Override
         public boolean pump(RemoteMix.Bus bus) {
@@ -185,7 +222,13 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 });
             }
             int r = stream.pump(mixer);
-            if (r == WasapiIds.S_OK) return true;
+            if (r == WasapiIds.S_OK) {
+                if (!healthy && stream.wakes() >= HEALTHY_WAKES) {   // 跑顺了：之前的坏重开清零
+                    healthy = true;
+                    badReopens = 0;
+                }
+                return true;
+            }
             switch (r) {
                 case WasapiRemoteStream.REOPEN_DEFAULT_CHANGED ->
                         LOG.info("Remote player audio: the default output device changed; reopening WASAPI output");
@@ -199,6 +242,8 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 default -> LOG.warn("Remote player audio: WASAPI output {}: {}; reopening",
                         WasapiIds.deviceGone(r) ? "disconnected" : "failed", WasapiIds.name(r));
             }
+            boolean bad = r == WasapiRemoteStream.REOPEN_STALLED || (r < 0 && stream.wakes() == 0);
+            if (bad && !healthy && ++badReopens >= MAX_BAD_REOPENS) stickyFallback("stalled");
             return false;
         }
 

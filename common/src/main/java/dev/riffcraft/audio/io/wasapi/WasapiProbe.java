@@ -35,7 +35,7 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  * {@code --mode EXCLUSIVE|SHARED_LOW|SHARED}、{@code --seconds N}（默认 10）、{@code --block N}（默认 128）、
  * {@code --sentinel-dir <目录>}（默认 %TEMP%\riffcraft-probe）、
  * {@code --remote-output}（只开远程玩家混音用的 WASAPI 共享输出流 {@link WasapiRemoteStream}，设备 = --mc-device / 默认 eMultimedia，
- * 放 N 秒静音，打印周期、缓冲、水位、延迟、饿的次数；不开采集）。
+ * 周期按 --block 要（与游戏里主引擎同一个），放 N 秒静音，打印周期、缓冲、水位、延迟、饿的次数；不开采集）。
  *
  * <p>安全：处理器把每一块都清零、增益为 0；写设备前计数器层再检查一遍并清零，所以绝不出声。
  * 每个模式结束都 close（独占的声卡随之释放），并核对每个 COM 对象 / 事件 / MMCSS / CoInitialize 都成对释放。
@@ -207,7 +207,7 @@ public final class WasapiProbe {
                 + " (\"\" = system default)");
 
         if (args.remoteOutput()) {
-            boolean r = runRemoteOutput(o, apiFactory, mcDevice, args.seconds());
+            boolean r = runRemoteOutput(o, apiFactory, mcDevice, args.seconds(), args.block());
             o.println("RESULT remote-output " + (r ? "OK" : "FAILED"));
             return r ? 0 : 1;
         }
@@ -236,10 +236,10 @@ public final class WasapiProbe {
     // ================================================================ 远程混音输出
 
     /** 在自己的线程上（COM 线程模型干净）开 {@link WasapiRemoteStream}，放 seconds 秒静音。 */
-    static boolean runRemoteOutput(PrintStream o, Supplier<WasapiApi> factory, String mcDevice, double seconds) {
+    static boolean runRemoteOutput(PrintStream o, Supplier<WasapiApi> factory, String mcDevice, double seconds, int block) {
         o.println("--- remote-output (WASAPI shared, " + seconds + " s, silent; device '" + mcDevice + "', \"\" = default eMultimedia) ---");
         boolean[] ok = {false};
-        Thread t = new Thread(() -> ok[0] = remoteOutputBody(o, factory.get(), mcDevice, seconds), "RiffCraft-Probe-RemoteOut");
+        Thread t = new Thread(() -> ok[0] = remoteOutputBody(o, factory.get(), mcDevice, seconds, block), "RiffCraft-Probe-RemoteOut");
         t.setDaemon(true);
         t.start();
         try {
@@ -254,7 +254,7 @@ public final class WasapiProbe {
         return ok[0];
     }
 
-    private static boolean remoteOutputBody(PrintStream o, WasapiApi api, String mcDevice, double seconds) {
+    private static boolean remoteOutputBody(PrintStream o, WasapiApi api, String mcDevice, double seconds, int block) {
         WasapiRemoteStream.Hook hook = new WasapiRemoteStream.Hook() {
             @Override public void beforeMix(long aheadMicros) {}
             @Override public void stats(String d) { o.println("[remote] " + d); }
@@ -264,7 +264,7 @@ public final class WasapiProbe {
         boolean low = true;
         try {
             s.hook(hook);
-            String dev = s.open(mcDevice, true);
+            String dev = s.open(mcDevice, true, block);
             o.println("[remote] opened '" + dev + "' " + s.stats().describe()
                     + (s.lowLatencyWhy() == null ? "" : " (shared-low: " + s.lowLatencyWhy() + ")"));
             long end = System.nanoTime() + (long) (seconds * 1e9);
@@ -277,7 +277,7 @@ public final class WasapiProbe {
                     s = new WasapiRemoteStream(api);
                     s.hook(hook);
                     low = false;
-                    o.println("[remote] reopened '" + s.open(mcDevice, false) + "' " + s.stats().describe());
+                    o.println("[remote] reopened '" + s.open(mcDevice, false, block) + "' " + s.stats().describe());
                     continue;
                 }
                 o.println("ERROR remote-output pump: " + (r == WasapiRemoteStream.REOPEN_STALLED ? "stalled (events stopped)"

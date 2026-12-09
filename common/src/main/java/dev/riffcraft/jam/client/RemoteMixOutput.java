@@ -83,7 +83,8 @@ public final class RemoteMixOutput {
                         && dev.riffcraft.audio.io.wasapi.WasapiBackend.platformSupported(),
                 dev.riffcraft.audio.io.wasapi.NativeWasapiApi::new,
                 () -> dev.riffcraft.platform.Platform.get().configDir().resolve(RemoteOutputSelector.LOCK_FILE),
-                OpenAlDevice::new);
+                OpenAlDevice::new,
+                dev.riffcraft.ClientConfig.BUFFER_FRAMES::get);
     }
 
     RemoteMixOutput(RemoteMix.Bus bus, Supplier<Device> devices) {
@@ -237,7 +238,7 @@ public final class RemoteMixOutput {
             synchronized (this) { if (thread == me) status.opened(); }
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 if (!dev.pump(bus)) {
-                    LOG.warn("Remote player audio device disconnected; reopening");
+                    LOG.debug("Remote player audio output closed by the device; reopening");   // 原因由设备自己记
                     return;
                 }
                 if (!dev.blocking()) LockSupport.parkNanos(2_000_000L);
@@ -354,7 +355,11 @@ public final class RemoteMixOutput {
                 playing = true;
                 lastPos = playedFrames;
             }
-            return !(disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0);
+            if (disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0) {
+                LOG.warn("Remote player audio device disconnected; reopening");
+                return false;
+            }
+            return true;
         }
 
         private final double[] latencyOut = new double[2];
