@@ -35,3 +35,10 @@ Mac 本机 Fabric，零网络延迟：链路输入 → 混音交出 中位 121�
 设计（spec §36–39）本就不追求实时合奏（合奏靠 loop），所以这不是缺陷；但若以后想让"听附近玩家"更跟手，
 可压缩的地方：PCM 环起播 40 → 20、RemoteMixOutput 输出队列 4×10 → 按设备实际周期（同 OutputQueuePolicy）、
 一包一帧（20 ms，代价是包数翻倍）。改前先用 mp_latency 的 netJitterMs 场景确认不增加丢失。
+
+### Windows 实测（2026-12-09，单客户端回环，有线 AG275，mp-test4）
+远端输出改走 WASAPI 共享模式后：out 80 → 11.5 ms，到扬声器中位 201–206 → 137–149 ms，starves 0、ringStretch/jbDup/underruns 0。
+两处估算口径不同是有意的：open 行 = 上界（max(流延迟, 周期) + 填充目标），每条 rx 的 out = 当时实际排在前面的 padding + max(流延迟, 周期)。
+蓝牙设备（WH-1000XM5）会标 bluetooth=true，编码/无线延迟（100–200 ms）不在估算里。
+剩下的大头：抖动缓冲 ~60（设计值）+ "rest"（凑帧、两帧一包 40 ms、编解码、网络）36–57 ms，轮间波动主要来自包相位。
+可选：一包一帧（20 ms）约省 20 ms，代价是包数翻倍——改 spec §36 前要用户决定。
