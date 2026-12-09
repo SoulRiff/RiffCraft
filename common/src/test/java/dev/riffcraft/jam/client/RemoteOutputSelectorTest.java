@@ -237,6 +237,36 @@ class RemoteOutputSelectorTest {
         d.close();
     }
 
+    @Test void forcedRemoteOutDeviceReachesTheWasapiStream() {
+        RemoteOutputSelector sel = selector();
+        sel.forcedDevice(() -> "jam buddy");
+        RemoteMixOutput.Device d = sel.get();
+        assertEquals("Speakers (JAM BUDDY II)", d.open(""));
+        d.close();
+    }
+
+    @Test void backendModeMentionsBluetooth() {
+        assertTrue(RemoteOutputSelector.backendMode("shared", 480, 1920, true)
+                .endsWith("bluetooth=true (codec/radio latency not included, typically 100-200 ms)"));
+        assertEquals("shared(period=480 buffer=1920)", RemoteOutputSelector.backendMode("shared", 480, 1920, false));
+    }
+
+    @Test void openAlFallbackResolvesTheForcedDeviceToAnAlName() {
+        List<String> wasapi = List.of("Speakers (Realtek)", "Headphones (WH-1000XM5)");
+        List<String> al = List.of("OpenAL Soft on Speakers (Realtek)", "OpenAL Soft on Headphones (WH-1000XM5)");
+        assertEquals("OpenAL Soft on Headphones (WH-1000XM5)", RemoteOutHook.openAlName("#1", wasapi, al));
+        assertEquals("OpenAL Soft on Speakers (Realtek)", RemoteOutHook.openAlName("realtek", List.of(), al));
+        assertNull(RemoteOutHook.openAlName("#5", wasapi, al));
+        assertNull(RemoteOutHook.openAlName(null, wasapi, al));
+    }
+
+    @Test void remoteOutHookIsInertWhenUnset() {
+        assertNull(dev.riffcraft.test.TestConfig.parse(k -> null).remoteOut());
+        assertNull(dev.riffcraft.test.TestConfig.parse(k -> k.equals("remoteOut") ? "  " : null).remoteOut());
+        assertEquals("#2", dev.riffcraft.test.TestConfig.parse(k -> k.equals("remoteOut") ? " #2 " : null).remoteOut());
+        assertNull(RemoteOutHook.spec(), "no -Driffcraft.test.* in the unit-test JVM");
+    }
+
     private static void waitFor(BooleanSupplier c) throws InterruptedException {
         long end = System.nanoTime() + 5_000_000_000L;
         while (!c.getAsBoolean()) {

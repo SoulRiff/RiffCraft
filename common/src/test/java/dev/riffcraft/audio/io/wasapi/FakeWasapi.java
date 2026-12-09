@@ -175,6 +175,8 @@ public final class FakeWasapi implements WasapiApi {
     final Map<String, int[]> engineLocks = new HashMap<>();
     /** GetStreamLatency 的 HRESULT（失败时不给值）。 */
     public volatile int streamLatencyHr = S_OK;
+    /** GetStreamLatency 给的值（100 ns；默认 1 ms）。 */
+    public volatile long streamLatencyHns = 10000L;
 
     /** ≥ 0：共享渲染的 GetCurrentPadding 用这个值（模拟引擎取走了多少）；-1 = 缓冲的一半。 */
     public volatile int renderPadding = -1;
@@ -373,7 +375,7 @@ public final class FakeWasapi implements WasapiApi {
         }
         @Override public ComResult<Long> streamLatency() {
             int hr = streamLatencyHr;
-            return hr < 0 ? ComResult.fail(hr) : ComResult.of(S_OK, 10000L);
+            return hr < 0 ? ComResult.fail(hr) : ComResult.of(S_OK, streamLatencyHns);
         }
         @Override public int setEventHandle(long h) {
             if (!initialized) return AUDCLNT_E_NOT_INITIALIZED;

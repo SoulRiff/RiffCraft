@@ -266,7 +266,7 @@ public final class WasapiProbe {
             s.hook(hook);
             String dev = s.open(mcDevice, true, block);
             o.println("[remote] opened '" + dev + "' " + s.stats().describe()
-                    + (s.lowLatencyWhy() == null ? "" : " (shared-low: " + s.lowLatencyWhy() + ")"));
+                    + (s.lowLatencyWhy() == null ? "" : " (shared-low: " + s.lowLatencyWhy() + ")") + "; hot path: " + s.hotPath());
             long end = System.nanoTime() + (long) (seconds * 1e9);
             while (System.nanoTime() < end) {
                 int r = s.pump(silence);
@@ -277,7 +277,7 @@ public final class WasapiProbe {
                     s = new WasapiRemoteStream(api);
                     s.hook(hook);
                     low = false;
-                    o.println("[remote] reopened '" + s.open(mcDevice, false, block) + "' " + s.stats().describe());
+                    o.println("[remote] reopened '" + s.open(mcDevice, false, block) + "' " + s.stats().describe() + "; hot path: " + s.hotPath());
                     continue;
                 }
                 o.println("ERROR remote-output pump: " + (r == WasapiRemoteStream.REOPEN_STALLED ? "stalled (events stopped)"

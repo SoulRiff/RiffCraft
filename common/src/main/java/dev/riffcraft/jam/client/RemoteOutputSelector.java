@@ -36,6 +36,8 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
     private final Supplier<RemoteMixOutput.Device> openal;
 
     private final java.util.function.IntSupplier blockFrames;
+    /** 测试钩子 remoteOut 的规格（null = 没设）。 */
+    private volatile Supplier<String> forcedDevice = () -> null;
     private volatile CrashSentinel sentinel;
     private boolean crashChecked;
     /** 本次游戏里 WASAPI 打开失败过：之后都用 OpenAL（"重试 WASAPI"清掉）。 */
@@ -148,6 +150,14 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
 
     int badReopens() { return badReopens; }
 
+    /** 测试钩子 -Driffcraft.test.remoteOut（见 {@link RemoteOutHook}）。 */
+    public void forcedDevice(Supplier<String> spec) { forcedDevice = spec == null ? () -> null : spec; }
+
+    /** rc-test backend 行的 mode 部分。 */
+    static String backendMode(String mode, int period, int buffer, boolean bluetooth) {
+        return mode + "(period=" + period + " buffer=" + buffer + ")" + (bluetooth ? " " + WasapiRemoteStream.BLUETOOTH_NOTE : "");
+    }
+
     private void stickyFallback(String reason) {
         fallback = true;
         fallbackReason = reason;
@@ -177,6 +187,9 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
             try {
                 st = new WasapiRemoteStream(api.get());
                 stream = st;
+                String forced;
+                try { forced = forcedDevice.get(); } catch (Throwable t) { forced = null; }
+                st.forceDevice(forced);
                 if (s != null) s.beforeInit();
                 int block;
                 try { block = blockFrames.getAsInt(); } catch (Throwable t) { block = WasapiRemoteStream.DEFAULT_REQUEST_FRAMES; }
@@ -185,8 +198,9 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 everOpened = true;
                 if (TestConfig.ACTIVE) {
                     WasapiRemoteStream.Stats ss = st.stats();
-                    TestHooks.outputBackend(WASAPI_LABEL, ss == null ? "shared" : ss.mode().label()
-                            + "(period=" + ss.periodFrames() + " buffer=" + ss.bufferFrames() + ")", "stream latency + padding ahead");
+                    TestHooks.outputBackend(WASAPI_LABEL, ss == null ? "shared"
+                                    : backendMode(ss.mode().label(), ss.periodFrames(), ss.bufferFrames(), st.bluetooth()),
+                            "padding ahead + max(stream latency, device period)");
                     if (ss != null) TestHooks.outputQueue(ss.describe());
                 }
                 return opened;

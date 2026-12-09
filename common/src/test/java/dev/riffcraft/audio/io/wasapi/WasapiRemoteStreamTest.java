@@ -38,7 +38,8 @@ class WasapiRemoteStreamTest {
         WasapiRemoteStream.Stats st = s.stats();
         assertEquals(128, st.periodFrames());
         assertEquals(256, st.bufferFrames());
-        assertEquals(1.0 + st.fillMs(), st.latencyMs(), 1e-9, "latency = stream latency (fake: 1 ms) + fill target");
+        assertEquals(128 * 1000.0 / 48000 + st.fillMs(), st.latencyMs(), 1e-9,
+                "latency = max(stream latency 1 ms, one engine period 2.67 ms) + fill target");
         assertTrue(st.describe().contains("WASAPI shared-low 'Speakers (JAM BUDDY II)'"), st.describe());
     }
 
@@ -174,7 +175,7 @@ class WasapiRemoteStreamTest {
         s.open("", true);
         fake.renderPadding = 96;   // 2 ms at 48 kHz
         s.renderWake(silence);
-        assertEquals(1000 + 2000, ahead[0], "stream latency 1 ms + 96 queued frames");
+        assertEquals(2666 + 2000, ahead[0], "max(stream latency 1 ms, period 128 frames) + 96 queued frames");
     }
 
     @Test void closeIsCompleteAndIdempotent() {
@@ -229,7 +230,7 @@ class WasapiRemoteStreamTest {
     @Test void failedStreamLatencyIsLoggedAndMarkedInTheEstimate() {
         fake.streamLatencyHr = 0x80004005;
         s.open("", true);
-        assertTrue(s.stats().describe().contains("streamLatency=?(GetStreamLatency failed)"), s.stats().describe());
+        assertTrue(s.stats().describe().contains("streamLatency=?(GetStreamLatency failed; using device period)"), s.stats().describe());
     }
 
     @Test void aThrowingHookCannotBreakTheGetReleasePairing() {
@@ -252,5 +253,73 @@ class WasapiRemoteStreamTest {
         assertTrue(WasapiRemoteStream.transientFailure(AUDCLNT_E_DEVICE_IN_USE));
         assertFalse(WasapiRemoteStream.transientFailure(0x80070005));
         assertFalse(WasapiRemoteStream.transientFailure(0));
+    }
+
+    // ---- mp-test3 fixes
+
+    @Test void unreportedStreamLatencyUsesOneDevicePeriodInBothEstimates() {
+        fake.client3 = false;            // 普通共享：周期 480（10 ms），像 mp-test3 的蓝牙耳机
+        fake.streamLatencyHns = 0;       // 设备不报流延迟
+        long[] ahead = {-1};
+        s.hook(a -> ahead[0] = a);
+        s.open("", true);
+        WasapiRemoteStream.Stats st = s.stats();
+        assertEquals(10.0 + st.fillMs(), st.latencyMs(), 1e-9, "open-line latency = device period + fill");
+        assertTrue(st.describe().contains("unreported; using device period"), st.describe());
+        fake.renderPadding = 72;
+        s.renderWake(silence);
+        assertEquals(10_000 + 1_500, ahead[0], "per-block out = device period + 72 frames ahead");
+        assertEquals(st.latencyMs(), 10.0 + st.fillMs(), 1e-9);
+    }
+
+    @Test void reportedStreamLatencyLargerThanThePeriodIsUsedAsIs() {
+        fake.client3 = false;
+        fake.streamLatencyHns = 300_000;   // 30 ms > 10 ms 周期
+        s.open("", true);
+        assertEquals(30.0 + s.stats().fillMs(), s.stats().latencyMs(), 1e-9);
+    }
+
+    @Test void bluetoothEndpointIsFlagged() {
+        fake.renderDevices.add(new MMDeviceEnumerator.DeviceInfo("ren-2", "Headphones (WH-1000XM5)"));
+        fake.multimediaDefaultRender = "ren-2";
+        s.open("", true);
+        assertTrue(s.bluetooth());
+        assertTrue(s.stats().describe().contains("bluetooth=true (codec/radio latency not included, typically 100-200 ms)"), s.stats().describe());
+    }
+
+    @Test void wiredEndpointIsNotFlagged() {
+        s.open("", true);
+        assertFalse(s.bluetooth());
+        assertFalse(s.stats().describe().contains("bluetooth"));
+    }
+
+    @Test void pickDeviceBySubstringOrEnumerationIndex() {
+        java.util.List<String> n = java.util.List.of("Speakers (Realtek)", "Headphones (WH-1000XM5)");
+        assertEquals("Headphones (WH-1000XM5)", WasapiRemoteStream.pickDevice("wh-1000", n));
+        assertEquals("Speakers (Realtek)", WasapiRemoteStream.pickDevice("#0", n));
+        assertEquals("Headphones (WH-1000XM5)", WasapiRemoteStream.pickDevice("#1", n));
+        assertNull(WasapiRemoteStream.pickDevice("#2", n));
+        assertNull(WasapiRemoteStream.pickDevice("#x", n));
+        assertNull(WasapiRemoteStream.pickDevice("nothing", n));
+        assertNull(WasapiRemoteStream.pickDevice(null, n));
+        assertNull(WasapiRemoteStream.pickDevice("  ", n));
+    }
+
+    @Test void forcedDeviceOverridesMinecraftsDevice() {
+        s.forceDevice("#1");
+        assertEquals("Speakers (JAM BUDDY II)", s.open("Speakers (Realtek)", true));
+        assertEquals("ren-1", fake.lastClient("render").deviceId);
+        assertFalse(s.followsDefault());
+    }
+
+    @Test void forcedDeviceThatMatchesNothingFallsBackToTheNormalChoice() {
+        s.forceDevice("no such device");
+        assertEquals("Speakers (Realtek)", s.open("", true));
+        assertTrue(s.followsDefault());
+    }
+
+    @Test void hotPathIsDescribedForTheProbe() {
+        s.open("", true);
+        assertEquals("client direct=true render direct=true", s.hotPath());
     }
 }

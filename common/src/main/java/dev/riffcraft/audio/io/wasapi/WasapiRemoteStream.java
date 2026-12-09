@@ -1,5 +1,6 @@
 package dev.riffcraft.audio.io.wasapi;
 
+import dev.riffcraft.audio.io.DeviceHints;
 import dev.riffcraft.audio.io.DeviceNames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,23 +71,52 @@ public final class WasapiRemoteStream {
     /** 统计快照（每秒一次，或打开时）。padMin/padMax 是上一个窗口里的。 */
     public record Stats(WasapiMode mode, String device, String format, int periodFrames, int bufferFrames, int fillTarget,
                         int fillFloor, int padMin, int padMax, int starves, int tooLarge, long wakes, double streamLatencyMs,
-                        int rate, boolean latencyKnown) {
+                        int rate, boolean latencyKnown, boolean bluetooth) {
         public double periodMs() { return periodFrames * 1000.0 / rate; }
         public double fillMs() { return fillTarget * 1000.0 / rate; }
-        /** 估计的输出延迟：流延迟 + 水位（新写的样本前面最多排着这么多）。 */
-        public double latencyMs() { return streamLatencyMs + fillMs(); }
+        /** 设备端的延迟：max(流延迟, 一个引擎周期)——共享引擎按周期取数据，设备不报流延迟（0）时至少是一个周期。 */
+        public double deviceMs() { return Math.max(streamLatencyMs, periodMs()); }
+        /** 估计的输出延迟（块的第一个样本，不含端点硬件 / 蓝牙编解码）：设备端延迟 + 水位（新写的样本前面最多排着这么多）。 */
+        public double latencyMs() { return deviceMs() + fillMs(); }
 
         public String describe() {
             return String.format(Locale.ROOT, "WASAPI %s '%s' %s period=%d (%.1f ms) buffer=%d fill=%d (floor %d) pad=[%s..%s] "
                             + "starves=%d tooLarge=%d streamLatency=%s ms latency=%.1f ms",
                     mode.label(), device, format, periodFrames, periodMs(), bufferFrames, fillTarget, fillFloor,
                     padMin == Integer.MAX_VALUE ? "-" : String.valueOf(padMin), padMax < 0 ? "-" : String.valueOf(padMax),
-                    starves, tooLarge, latencyKnown ? String.format(Locale.ROOT, "%.1f", streamLatencyMs) : "?(GetStreamLatency failed)",
-                    latencyMs());
+                    starves, tooLarge, !latencyKnown ? "?(GetStreamLatency failed; using device period)"
+                            : streamLatencyMs <= 0 ? "0.0 (unreported; using device period)" : String.format(Locale.ROOT, "%.1f", streamLatencyMs),
+                    latencyMs()) + (bluetooth ? " " + BLUETOOTH_NOTE : "");
         }
     }
 
+    /** 蓝牙端点的提示（打开日志、统计、rc-test backend 行）。 */
+    public static final String BLUETOOTH_NOTE = "bluetooth=true (codec/radio latency not included, typically 100-200 ms)";
+
+    /**
+     * 测试钩子 -Driffcraft.test.remoteOut 的设备选择：{@code #N} = 渲染端点枚举顺序里的第 N 个（WasapiProbe --list-only 的 #N），
+     * 否则名字里包含它（不区分大小写）的第一个。空 / 没匹配 / 越界 → null。
+     */
+    public static String pickDevice(String spec, List<String> names) {
+        if (spec == null || spec.isBlank() || names == null) return null;
+        String t = spec.trim();
+        if (t.startsWith("#")) {
+            try {
+                int i = Integer.parseInt(t.substring(1).trim());
+                return i >= 0 && i < names.size() ? names.get(i) : null;
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        String low = t.toLowerCase(Locale.ROOT);
+        for (String n : names) if (n != null && n.toLowerCase(Locale.ROOT).contains(low)) return n;
+        return null;
+    }
+
     private final WasapiApi api;
+    private volatile String forced;
+    private boolean bluetooth;
+    private String hotPath = "";
     private LongSupplier clock = System::nanoTime;
     private volatile Hook hook;
 
@@ -122,6 +152,9 @@ public final class WasapiRemoteStream {
     public WasapiRemoteStream(WasapiApi api) { this.api = api; }
 
     public void hook(Hook h) { hook = h; }
+
+    /** 测试钩子：强制用这个设备（见 {@link #pickDevice}），优先于 Minecraft 的设备；null = 不强制。 */
+    public void forceDevice(String spec) { forced = spec; }
 
     /**
      * 打开并开始（预填静音到水位）。失败时把已经拿到的对象全部释放并抛 {@link IllegalStateException}（消息 = 原因）。
@@ -180,6 +213,16 @@ public final class WasapiRemoteStream {
         List<String> names = new ArrayList<>(list.size());
         for (MMDeviceEnumerator.DeviceInfo d : list) names.add(d.name());
         String hit = mc.isEmpty() ? null : DeviceNames.resolve(mc, names);
+        String spec = forced;
+        if (spec != null) {
+            String p = pickDevice(spec, names);
+            if (p != null) {
+                LOG.info("Remote player audio: test hook remoteOut='{}' -> WASAPI device '{}'", spec, p);
+                hit = p;
+            } else {
+                LOG.warn("Remote player audio: test hook remoteOut='{}' matched no WASAPI render device {}; using the normal choice", spec, names);
+            }
+        }
         ComResult<WasapiApi.Device> dr;
         if (hit != null && !hit.isEmpty()) {
             dr = en.device(list.get(names.indexOf(hit)).id());
@@ -252,7 +295,12 @@ public final class WasapiRemoteStream {
             LOG.info("Remote player audio: GetStreamLatency failed ({}); latency estimates exclude the stream latency",
                     WasapiIds.name(sl.hr()));
         }
-        latMicros = streamLatHns / 10;
+        long periodMicros = (long) plan.periodFrames() * 1_000_000L / fmt.rate();
+        if (sl.ok() && streamLatHns <= 0)
+            LOG.info("Remote player audio: stream latency unreported; using device period ({} ms)", fmt1(periodMicros / 1000.0));
+        latMicros = Math.max(streamLatHns / 10, periodMicros);   // 共享引擎按周期取：至少一个周期
+        bluetooth = DeviceHints.looksBluetooth(deviceName);
+        hotPath = "client direct=" + client.isDirect() + " render direct=" + render.isDirect() + bindFailure();
         int[] slots = WasapiFormat.stereoSlots(fmt.channels(), mask);
         left = slots[0];
         right = slots[1];
@@ -272,11 +320,11 @@ public final class WasapiRemoteStream {
         publish();
         Stats s = stats;
         LOG.info("Remote player audio output: WASAPI {} '{}' {} (mix {}) period={} frames ({} ms) buffer={} fill={} streamLatency={} ms "
-                        + "-> est. output latency {} ms{}{}; hot path: client direct={} render direct={}{}",
+                        + "-> est. output latency {} ms (max(stream latency, period) + fill){}{}; hot path: {}{}",
                 mode.label(), deviceName, s.format(), mix, plan.periodFrames(), fmt1(s.periodMs()), buffer, fill.target(),
                 fmt1(s.streamLatencyMs()), fmt1(s.latencyMs()), followDefault ? " (following the default device)" : "",
                 lowLatencyWhy == null || mode == WasapiMode.SHARED_LOW ? "" : " (shared-low: " + lowLatencyWhy + ")",
-                client.isDirect(), render.isDirect(), bindFailure());
+                hotPath, bluetooth ? "; " + BLUETOOTH_NOTE : "");
         return deviceName;
     }
 
@@ -423,7 +471,7 @@ public final class WasapiRemoteStream {
     private void publish() {
         stats = new Stats(mode, deviceName, fmt.kind().name().toLowerCase(Locale.ROOT) + " " + fmt.channels() + "ch " + fmt.rate() + "Hz",
                 plan.periodFrames(), buffer, fill.target(), fill.floor(), padMin, padMax, fill.starves(), tooLarge, wakes,
-                streamLatHns / 10_000.0, fmt.rate(), latencyKnown);
+                streamLatHns / 10_000.0, fmt.rate(), latencyKnown, bluetooth);
         padMin = Integer.MAX_VALUE;
         padMax = -1;
     }
@@ -457,6 +505,12 @@ public final class WasapiRemoteStream {
     public int bufferFrames() { return buffer; }
 
     public int periodFrames() { return plan == null ? 0 : plan.periodFrames(); }
+
+    /** 端点名看起来是蓝牙耳机（{@link DeviceHints#looksBluetooth}）。 */
+    public boolean bluetooth() { return bluetooth; }
+
+    /** "client direct=.. render direct=..[ (binding failure: ..)]"（打开后）。 */
+    public String hotPath() { return hotPath; }
 
     /** 渲染唤醒次数（渲染线程写；同一线程读）。 */
     public long wakes() { return wakes; }

@@ -1,6 +1,9 @@
 package dev.riffcraft.jam.client;
 
+import dev.riffcraft.audio.io.OpenAlBackend;
 import dev.riffcraft.audio.io.OutputQueuePolicy;
+import dev.riffcraft.audio.io.wasapi.NativeWasapiApi;
+import dev.riffcraft.audio.io.wasapi.WasapiBackend;
 import dev.riffcraft.test.TestConfig;
 import dev.riffcraft.test.TestHooks;
 import org.lwjgl.openal.AL;
@@ -78,13 +81,15 @@ public final class RemoteMixOutput {
 
     /** 与 AudioEngine 走 WASAPI 的条件相同：后端 auto / wasapi，64 位 Windows。 */
     static RemoteOutputSelector standardSelector() {
-        return new RemoteOutputSelector(
+        RemoteOutputSelector sel = new RemoteOutputSelector(
                 () -> dev.riffcraft.audio.AudioEngine.usesWasapi(dev.riffcraft.ClientConfig.BACKEND.get())
                         && dev.riffcraft.audio.io.wasapi.WasapiBackend.platformSupported(),
                 dev.riffcraft.audio.io.wasapi.NativeWasapiApi::new,
                 () -> dev.riffcraft.platform.Platform.get().configDir().resolve(RemoteOutputSelector.LOCK_FILE),
                 OpenAlDevice::new,
                 dev.riffcraft.ClientConfig.BUFFER_FRAMES::get);
+        sel.forcedDevice(RemoteOutHook::spec);
+        return sel;
     }
 
     RemoteMixOutput(RemoteMix.Bus bus, Supplier<Device> devices) {
@@ -267,6 +272,8 @@ public final class RemoteMixOutput {
 
         @Override
         public String open(String name) {
+            String forced = RemoteOutHook.spec();
+            if (forced != null) name = forcedName(forced, name);
             dev = name.isEmpty() ? 0 : alcOpenDevice(name);
             if (dev == 0) {
                 if (!name.isEmpty()) LOG.warn("Remote player audio: device '{}' failed, using default", name);
@@ -311,6 +318,27 @@ public final class RemoteMixOutput {
                 TestHooks.outputQueue(sizer.describe());
             }
             return name;
+        }
+
+        /** 测试钩子 remoteOut：换成对应的 OpenAL 设备名（找不到就照旧）。 */
+        private static String forcedName(String spec, String name) {
+            java.util.List<String> wasapi = java.util.List.of();
+            if (spec.trim().startsWith("#") && WasapiBackend.platformSupported()) {
+                try {
+                    wasapi = WasapiBackend.listDevices(new NativeWasapiApi(), false);
+                } catch (Throwable t) {
+                    LOG.warn("Remote player audio: test hook remoteOut='{}' could not list WASAPI devices: {}", spec, t.toString());
+                }
+            }
+            java.util.List<String> al;
+            try { al = OpenAlBackend.listOutputDevices(); } catch (Throwable t) { al = java.util.List.of(); }
+            String pick = RemoteOutHook.openAlName(spec, wasapi, al);
+            if (pick == null) {
+                LOG.warn("Remote player audio: test hook remoteOut='{}' matched no OpenAL device {}; using '{}'", spec, al, name);
+                return name;
+            }
+            LOG.info("Remote player audio: test hook remoteOut='{}' -> OpenAL device '{}'", spec, pick);
+            return pick;
         }
 
         @Override

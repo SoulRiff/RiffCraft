@@ -14,11 +14,13 @@ import java.util.function.Function;
  * <li>{@code riffcraft.test.clickMs} / {@code clickFreq} / {@code clickDbfs} 咔哒长度（5 ms）、频率（2000 Hz）、电平（−6 dBFS）</li>
  * <li>{@code riffcraft.test.onsetThreshold} 接收端起音阈值（线性，默认 0.05 ≈ −26 dBFS）</li>
  * <li>{@code riffcraft.test.idleQuitSec} 接收端：收到过咔哒之后连续这么多秒没再收到，就像到时间一样汇总并退出（默认 0 = 不用）</li>
+ * <li>{@code riffcraft.test.remoteOut} 接收端：远程混音输出强制用这个设备——{@code #N} = WASAPI 渲染端点枚举顺序里的第 N 个
+ * （WasapiProbe --list-only 的 #N），否则名字子串（不区分大小写）。WASAPI 路径和 OpenAL 回退都生效；不设 = 不动</li>
  * <li>{@code riffcraft.test.netDelayMs} / {@code netJitterMs} 接收端人为加的到达延迟/抖动（均匀分布 0..jitter，默认 0）</li>
  * </ul>
  */
 public record TestConfig(Role role, double clickHz, int durationSec, boolean quit, double clickMs, double clickFreq,
-                         double clickDbfs, float onsetThreshold, int netDelayMs, int netJitterMs, int idleQuitSec) {
+                         double clickDbfs, float onsetThreshold, int netDelayMs, int netJitterMs, int idleQuitSec, String remoteOut) {
     public enum Role { NONE, SENDER, RECEIVER, LOOPBACK }
 
     public static final String PREFIX = "riffcraft.test.";
@@ -67,7 +69,12 @@ public record TestConfig(Role role, double clickHz, int durationSec, boolean qui
                 (float) clamp(dbl(props, "onsetThreshold", 0.05), 0.001, 1.0),
                 (int) clamp(dbl(props, "netDelayMs", 0), 0, 2000),
                 (int) clamp(dbl(props, "netJitterMs", 0), 0, 2000),
-                (int) clamp(dbl(props, "idleQuitSec", 0), 0, 3600));
+                (int) clamp(dbl(props, "idleQuitSec", 0), 0, 3600),
+                blankToNull(props.apply("remoteOut")));
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     private static double dbl(Function<String, String> props, String key, double def) {
