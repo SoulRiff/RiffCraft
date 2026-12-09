@@ -22,6 +22,7 @@ import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.item.PedalItem;
 import dev.riffcraft.item.PickItem;
 import dev.riffcraft.item.StringRules;
+import dev.riffcraft.jam.client.LiveJam;
 import dev.riffcraft.net.ModNetwork;
 import dev.riffcraft.net.PlayStateThrottle;
 import dev.riffcraft.net.StompRules;
@@ -184,6 +185,8 @@ public final class ClientHooks {
         }
         RemoteStates.tick();
         sendPlayState();
+        LiveJam.onTick();
+        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 
     /** 按下踩钉：把绑定的效果器开关切换请求发给服务器。 */
@@ -225,7 +228,9 @@ public final class ClientHooks {
         boolean playing = ClientAudio.isPlaying();
         int level = Math.round(ClientAudio.localLevel() * 15f);
         if (THROTTLE.shouldSend(playing, level, ticks++)) {
+            LiveJam.beforePlayStateSent(playing);
             Platform.get().network().sendToServer(new ModNetwork.PlayState(playing, (byte) level));
+            LiveJam.afterPlayStateSent(playing);   // 服务器先看到"在弹"，再收到这个流的第一个音频包
         }
     }
 
@@ -246,11 +251,14 @@ public final class ClientHooks {
 
     /** 进世界时（加载画面期间）预热音频设备，避免第一次右键演奏时卡画面。 */
     public static void onLogin() {
+        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onLogin();
         ClientAudio.prewarm();
+        LiveJam.onLogin();
     }
 
     public static void onLogout() {
         ClientAudio.shutdown();
         RemoteStates.clear();
+        LiveJam.onLogout();
     }
 }

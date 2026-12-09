@@ -105,7 +105,7 @@ jar：`build/libs/riffcraft-0.1.0.jar`（11-27 17:30 版）。Mac 上开 `./run-
 ## M. 多加载器游戏内检查（NeoForge 与 Fabric 各做一遍）
 
 覆盖 multiloader 分支。命令行验证只到"两个加载器都进得了标题界面、日志无 RiffCraft 报错"，下面这些需要人在游戏里看。
-jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-0.1.0.jar`；或 `./gradlew :neoforge:runClient` / `:fabric:runClient`。
+jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar`；或 `./gradlew :neoforge:runClient` / `:fabric:runClient`。
 每项写两个框：NF = NeoForge，FB = Fabric。
 
 - [ ] **M1 创造标签页、物品、贴图**：标签页存在；物品都有贴图，没有紫黑格。 NF [ ] FB [ ]
@@ -124,3 +124,68 @@ jar：`neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.0.jar`、`fabric/build/
 - [ ] **M14 创造标签页分段标题**：吉他、效果器、音箱等分段标题显示、位置不错。 NF [ ] FB [ ]
 - [ ] **M15 专用服务器**：`runServer`（或把 jar 放进服务端 mods）能启动到 `Done`，客户端能连上。需要接受 EULA。 NF [ ] FB [ ]
   - 2026-11-29：开发服务器启动到 `Done` 已在本机验证（NeoForge 1.4 s、Fabric 4.7 s，日志无 RiffCraft/mixin 错误）；客户端连 `localhost` 也已验证（两个加载器都能进服、停留 40 s 以上不掉线，两边日志无 RiffCraft 错误）。联机下的弹奏/插线/面板同步仍需人工测。
+
+---
+
+## J1. 联机实时演奏声 / Live audio
+
+需要两个客户端（两台电脑，或同一台电脑开两个客户端连局域网/本机服务器）。A 弹琴，B 听。NF = NeoForge，FB = Fabric。服务器设置在 `config/riffcraft-server.json`。
+Needs two clients (two computers, or two clients on one machine against a LAN/local server). A plays, B listens.
+
+- [ ] **J1-1 听得到、随距离变小**：A 弹琴，B 站在 10 格外能听到处理后的吉他声，声音有左右方位；B 走远越来越小，48 格以外完全听不到。 A plays, B hears from 10 blocks; fades with distance; silent at 48+. NF [ ] FB [ ]
+- [ ] **J1-2 5 分钟不断续**：A 连续弹 5 分钟，B 一直听，没有断续、爆音、越来越延迟或越来越卡。 5 minutes with no dropouts or growing lag. NF [ ] FB [ ]
+- [ ] **J1-3 下线即停**：A 弹的时候直接退出游戏（或断网），B 的声音 1 秒内停止，没有残留。 A logs off and B's sound stops within 1 s. NF [ ] FB [ ]
+- [ ] **J1-4 屏蔽/取消屏蔽**：K → 其他玩家，把 A 加入屏蔽，B 听不到 A；取消后又能听到。A 没在弹时，列表里仍然能看到 A（静音/没弹的玩家也在列表里）。 Mute and unmute; silent players are still listed. NF [ ] FB [ ]
+- [ ] **J1-5 音量滑块与开关**：音量 0–200% 实际改变响度（0% 无声，200% 更大不爆）；"听其他玩家"关掉后立刻无声，再打开恢复，不卡顿。 Volume slider and hear-others toggle. NF [ ] FB [ ]
+- [ ] **J1-6 听者没有音频接口**：B 不接声卡、不选输入设备（只有普通耳机/扬声器），仍然能听到 A。 A listener with no audio interface still hears. NF [ ] FB [ ]
+- [ ] **J1-7 中途换声音设备**：B 在游戏里把 MC 的声音设备（选项 → 音乐和声音 → 输出设备）换成另一个，其他玩家的声音在几秒内跟过去，不崩溃；换回也正常。 Change the MC sound device mid-session. NF [ ] FB [ ]
+- [ ] **J1-8 服务器关闭此功能**：服务器 `config/riffcraft-server.json` 里 `liveAudio.enabled` 设为 false 并重启，B 听不到 A；A 自己弹琴不受影响。再改回 true 恢复。可顺便试 `range`（如 16）和 `maxBytesPerSecond`。 Server config disabled. NF [ ] FB [ ]
+- [ ] **J1-9 蓝牙警告**：用蓝牙耳机的麦克风做输入（通话模式）时，K 菜单显示蓝牙通话模式警告行，悬停有说明；换成声卡/内置麦克风后警告消失。 Bluetooth warning line on a BT headset. NF [ ] FB [ ]
+- [ ] **J1-10 有线无爆音**：有线声卡 + 耳机，开 B 听 A 的同时 A、B 都在跑动/加载区块/开着光影，本地吉他声和远端声都没有咔哒声。 No clicks on a wired setup under load. NF [ ] FB [ ]
+- [ ] **J1-11 K 菜单布局**：GUI 缩放 1、2、3、自动下，"其他玩家"分组的按钮（含"让附近玩家听到我"）、滑块、玩家列表、状态行都不重叠、不被截断、都能点到。 K menu layout at small GUI scales. NF [ ] FB [ ]
+- [ ] **J1-12 0.1.0 客户端进 0.1.1 服务器**：A 用 0.1.0 的 jar 进 0.1.1 服务器（同一加载器），能正常进服、正常玩（不被踢、没有"缺少频道"之类的提示）；A 听不到别人的实时演奏声，B（0.1.1）也听不到 A，但 A 弹琴的姿势/状态 B 照样看得到。 0.1.0 client joins a 0.1.1 server: connects fine, no live audio either way. NF [ ] FB [ ]
+- [ ] **J1-13 0.1.1 客户端进 0.1.0 服务器**：B 用 0.1.1 进 0.1.0 服务器，能正常进服、正常弹琴；K → 其他玩家 的状态行显示"空闲"，日志里没有实时音频发包或报错（客户端不编码、不上传）。 0.1.1 client joins a 0.1.0 server: connects fine, nothing is encoded or sent. NF [ ] FB [ ]
+- [ ] **J1-14 让附近玩家听到我**：A 第一次在这个服务器上开始弹，聊天栏出现一次"附近的玩家能听到你的演奏……"；停了再弹、重进服务器都不再出现，换一个服务器会再出现一次。A 在 K → 其他玩家 关掉"让附近玩家听到我"后，B 立刻听不到 A，A 本地照常；再打开（不用停弹）B 又能听到。 One-time notice per server; the share toggle works mid-play. NF [ ] FB [ ]
+- [ ] **J1-15 单人世界不花力气**：单人世界（没开局域网）弹琴时没有 RiffCraft-JamEncode 线程（可用 `jstack`/F3 看 CPU），K 菜单状态行显示"空闲"；对局域网开放后再弹，编码线程出现。 Solo singleplayer runs no encoder until opened to LAN. NF [ ] FB [ ]
+- [ ] **J1-16 输出懒打开**：附近没人弹时状态行是"空闲"；A 开始弹后几秒内变成"正常"；A 停下约 30 秒后回到"空闲"。 JamOut opens on the first voice and closes ~30 s after the last. NF [ ] FB [ ]
+- [ ] **J1-17 本地音量不影响别人**：A 把 K 菜单的"输出音量"拉到 0（自己听不到），B 照样听得到 A。 A's local output volume at 0 doesn't silence what B hears. NF [ ] FB [ ]
+
+---
+
+## W. Windows WASAPI（仅 Windows）
+
+在 Windows 10/11 上测。准备：一块 USB 声卡（输入输出同一块）、耳机、吉他；K 菜单里把这块声卡**明确选为输入和输出**（输出选"默认"不会独占）；游戏声音（选项 → 音乐和声音 → 输出设备）设成另一个设备（电脑扬声器或另一块声卡）；声卡直接监听关掉。日志在 `logs/latest.log`，搜 `WASAPI`。NF = NeoForge，FB = Fabric。
+参考（JAM BUDDY II，Windows 11）：独占两侧周期 3 ms（144 帧），往返约 22 ms，glitches 0；共享低延迟改前约 65 ms、共享改前约 72 ms（共享渲染以前每次补满整个缓冲）；限制共享渲染水位（一个周期 + 1.5 ms）之后，估算共享低延迟约 56 ms、共享约 61 ms（待真机确认）；以前的 OpenAL 约 100 ms。
+
+- [ ] **W1 启动日志**：K 菜单里把声卡明确选为输出（不是"默认"），开始演奏后日志里有 `WASAPI started: capture=exclusive render=exclusive …`，`WASAPI hot path: … direct=true`，估算往返（est. round trip）小于 25 ms；K 菜单显示"WASAPI 独占 · … ms 周期 · 往返约 … ms"。 NF [ ] FB [ ]
+- [ ] **W2 十分钟稳定**：连续弹 10 分钟，每分钟的电平日志里 `glitches=0`，看探针或日志里的欠载分项：稳态下 renderWantsMore / afterLateWake 应接近 0，开始时的 gatePriming 是正常的；没有越来越慢，没有爆音。 NF [ ] FB [ ]
+- [ ] **W3 游戏声音不受影响**：弹琴时游戏自己的声音（音乐、脚步、方块声）继续从它自己的设备正常播放。 NF [ ] FB [ ]
+- [ ] **W4 演奏中拔掉声卡**：K 菜单状态显示"设备已断开"（`device_disconnected`），不会悄悄换成别的麦克风；插回后能重新选择并恢复。 NF [ ] FB [ ]
+- [ ] **W5 Discord/浏览器同卡共享**：Discord 或浏览器（播放视频）使用同一块声卡的共享模式，同时弹琴；两边都正常，没有爆音。 NF [ ] FB [ ]
+- [ ] **W6 独占开关**：K 菜单"独占模式"关闭后，日志/状态变成共享低延迟（延迟变高）；其他程序能同时使用这块声卡；再开回独占，延迟回到 W1 的水平。 NF [ ] FB [ ]
+- [ ] **W7 失败后重试**：先让它失败（例如另一个程序独占着这块声卡），K 菜单显示"WASAPI 未启用，已改用 OpenAL · 原因"；排除原因后点"重试 WASAPI"，不重启就回到 WASAPI。 NF [ ] FB [ ]
+- [ ] **W8 崩溃哨兵**：开始演奏后 5 秒内用任务管理器强制结束 javaw（5 秒后锁文件已经删掉，测不到）；`config/riffcraft-wasapi.lock` 残留；再启动游戏，聊天栏提示"上次启动时 Windows 低延迟音频出错……"，本次走 OpenAL，锁文件被删；K 菜单点重试可恢复。正常退出游戏后 `config/` 里没有 `riffcraft-wasapi.lock` 和 `riffcraft-wasapi-enum.lock`。 NF [ ] FB [ ]
+- [ ] **W9 K 菜单布局**：GUI 缩放 2、3、4 和自动下，WASAPI 状态行、独占开关、重试按钮、其余设置都不重叠、不被截断、都能点到。 NF [ ] FB [ ]
+- [ ] **W10 切换后端**：后端 自动 → openal → wasapi 来回切；每次切换后能弹、有声、状态行与日志的模式正确；切回 wasapi 时没有残留的独占占用（其他程序仍能用这块声卡）。 NF [ ] FB [ ]
+- [ ] **W11 开流静音**：独占模式进游戏、切到电吉他后，前约 0.8 秒没有声音，之后淡入，没有"噗"声；共享模式没有这段静音。 NF [ ] FB [ ]
+- [ ] **W12 看门狗不误判**：JAM BUDDY 独占模式下，进出世界 5 次，每次都保持独占（状态行约 22 ms），从不弹出"独占不稳定，已切到共享"的提示；`config/riffcraft-wasapi-exclusive.lockout` 不存在。 NF [ ] FB [ ]
+- [ ] **W13 掉线提示**：弹琴时拔掉 JAM BUDDY 的 USB（或等电池耗尽），状态显示"设备已断开"，而不是"卡住"；重新插上后点「重试 WASAPI」能恢复。 NF [ ] FB [ ]
+
+## A'. 木吉他琴箱（新）
+- [x] **A'1 试听**：已选加强版（h1–h3）作为游戏默认（2026-12-08）。a1–a3 含蓄版留作对照。
+- [ ] **A'2 游戏内**：拿 D 型 / Jumbo / GA 三把木吉他各弹一段，听得出琴箱共鸣（加强版：低频会"嗡"、中频挖空、高频更亮）和不同箱型的差异；切换吉他时没有咔哒声；电吉他音色不变。 NF [ ] FB [ ]
+- [ ] **A'3 联机**：另一位玩家听到的木吉他也带琴箱音色（不会叠两遍）。
+
+
+### 怎么看日志 / How to read the log
+
+| 日志（搜 `WASAPI`） | 正常值 |
+|---|---|
+| `WASAPI started: capture=… render=…` | 两侧都是 `exclusive`（输出设备与游戏声音设备不同时）；`period=144 frames (3.00 ms)`；`buffer=144/144`；格式 INT16 或设备支持的格式，48000 |
+| `est. round trip=` | 独占 约 22 ms（小于 25 即通过）；共享低延迟 约 56；共享 约 61（限制共享渲染水位后的估算） |
+| `WASAPI hot path: … direct=true` | `client`、`capture`、`render` 三个都是 true（false 只是更多分配，不是错误） |
+| `mode=exclusive/exclusive period=… glitches= underruns= drops=` | `glitches=0`；`underruns` 稳态不涨（开始时几个 gatePriming 正常），共享模式 `renderStarved=0`；`drops`、`drift` 很小且不持续增长 |
+| `WASAPI: could not join MMCSS` | 不应出现；出现说明线程是普通优先级 |
+| 回退原因（`WASAPI not in use` / `disabled: previous run crashed`） | 正常使用时不应出现；出现就按 W7/W8 查原因 |
+
+注意：iVCam 之类的虚拟麦克风在空闲时会持续送 SILENT 包并带 DATA_DISCONTINUITY；这些计为 `idleDisc`（设备空闲，没有音频丢失），不算 glitch。

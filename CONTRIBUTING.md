@@ -24,4 +24,13 @@ cd tools && python3 -m unittest models.test_outlines models.test_raster models.t
   models.test_pixfont test_gen_catalog test_gen_display test_gen_gear test_gen_data test_guitar_variants test_lang
 ./gradlew build
 ```
+## 发版清单 / Release checklist
+1. 改 `gradle.properties` 的 `mod_version`。两个加载器的元数据都从它生成：Fabric 的 `fabric.mod.json`（`${version}`）和 NeoForge 的 `neoforge/src/main/resources/META-INF/neoforge.mods.toml`（`version="${version}"`，由 `neoforge/build.gradle` 的 `processResources` 展开）——不要在这两个文件里手写版本号。README 里的版本号和 jar 文件名一起改。
+2. 重新打包：`./gradlew clean build`。
+3. 检查两个 jar（`neoforge/build/libs/riffcraft-neoforge-1.21.1-<版本>.jar`、`fabric/build/libs/riffcraft-fabric-1.21.1-<版本>.jar`）：
+   - 元数据版本对：`unzip -p <jar> META-INF/neoforge.mods.toml | grep ^version`、`unzip -p <jar> fabric.mod.json | grep '"version"'`；
+   - Concentus 已重定位：`unzip -l <jar> | grep io/github/jaredmdobson` 没有输出，`dev/riffcraft/shaded/concentus` 存在；
+   - 许可证在：`unzip -l <jar> | grep META-INF/licenses/concentus-LICENSE.txt`。
+4. 两个加载器各跑一次 `runServer` 到 `Done` 和 `runClient` 进世界。
+
 PR 说明里写：做了什么、怎么测的、新素材来源；有界面/模型改动请附游戏内截图，有音色改动请附试听 WAV（`DemoRenderTest`）。

@@ -36,7 +36,13 @@ public final class CommonHooks {
                 net.minecraft.sounds.SoundSource.PLAYERS, 0.6f, 1.4f);
     }
 
+    /** 玩家进服（服务端）：把实时音频设置发给 0.1.1 客户端。服务器配置只在启动时读，改了要重启，所以登录时发一次就够。 */
+    public static void onPlayerLogin(Player p) {
+        if (p instanceof net.minecraft.server.level.ServerPlayer sp) dev.riffcraft.jam.net.LiveAudioRelay.sendConfig(sp);
+    }
+
     public static void onPlayerLogout(Player p) {
         StringWear.forget(p.getUUID());
+        dev.riffcraft.jam.net.LiveAudioRelay.forget(p.getUUID());
     }
 }

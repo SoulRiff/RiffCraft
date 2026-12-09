@@ -3,6 +3,7 @@ package dev.riffcraft.client;
 import dev.riffcraft.ClientConfig;
 import dev.riffcraft.audio.AudioEngine;
 import dev.riffcraft.audio.ChainConfig;
+import dev.riffcraft.audio.io.BluetoothCallMode;
 import dev.riffcraft.audio.io.DeviceNames;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.block.PedalboardBlockEntity;
@@ -29,6 +30,11 @@ import net.minecraft.world.phys.Vec3;
 /** 管理本地玩家的弹奏状态，每 tick 把世界里的效果器板/箱头状态整理成信号链快照。 */
 public final class ClientAudio {
     public static final AudioEngine ENGINE = new AudioEngine();
+    static {
+        ENGINE.setWasapiExclusive(ClientConfig.WASAPI_EXCLUSIVE::get);
+        // WASAPI 渲染不在 Minecraft 自己的输出设备上独占（否则游戏声音会被挤掉）
+        ENGINE.setMinecraftOutputDevice(() -> net.minecraft.client.Minecraft.getInstance().options.soundDevice().get());
+    }
     private static boolean playing;
     private static ChainConfig lastConfig = ChainConfig.DRY;
     private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> playDimension;
@@ -80,6 +86,19 @@ public final class ClientAudio {
     }
 
     private static boolean announced;
+    private static String btWarned = "";
+
+    /** 引擎正在用的输入/输出会让蓝牙耳机进通话模式。实际设备名为空（系统默认、后端没报名字）时才看设定里的名字。 */
+    public static boolean usingBluetoothHandsFree() {
+        String in = ENGINE.actualInput(), out = ENGINE.actualOutput();
+        return BluetoothCallMode.active(in == null || in.isEmpty() ? ClientConfig.INPUT_DEVICE.get() : in,
+                out == null || out.isEmpty() ? ClientConfig.OUTPUT_DEVICE.get() : out);
+    }
+
+    /** 蓝牙通话模式的完整建议（按平台：Windows 改用 Stereo 那一项或有线；macOS 换一个输入）。 */
+    public static String bluetoothAdviceKey() {
+        return BluetoothCallMode.MAC ? "gui.riffcraft.bt_handsfree.mac" : "gui.riffcraft.bt_handsfree";
+    }
 
     private static PlayRules.Verdict verdict(Player p) {
         return PlayRules.check(p.getMainHandItem().getItem() instanceof PickItem,
@@ -130,10 +149,18 @@ public final class ClientAudio {
     }
 
     private static int errorShownTicks;
+    private static boolean crashNoticeShown;
 
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
+        if (player != null && !crashNoticeShown && ENGINE.wasapiCrashNotice()) {   // 上次在 WASAPI 里崩溃：本次游戏只提醒一次
+            crashNoticeShown = true;
+            player.displayClientMessage(Component.translatable("message.riffcraft.wasapi_crash").withStyle(ChatFormatting.YELLOW), false);
+        }
+        var unstable = player != null ? ENGINE.takeWasapiUnstableNotice() : null;
+        if (unstable != null)   // 看门狗：某设备独占一直爆音，重开成功后按实际结果提示（共享低延迟 / 共享 / OpenAL；K 菜单"重试 WASAPI"解除）
+            player.displayClientMessage(Component.translatable(unstable.messageKey(), unstable.device()).withStyle(ChatFormatting.YELLOW), false);
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调
@@ -170,9 +197,18 @@ public final class ClientAudio {
             String w = ENGINE.warning();
             player.displayClientMessage(w.startsWith("gui.riffcraft.input_fallback") ? text(w).copy().withStyle(ChatFormatting.YELLOW)
                     : Component.translatable("message.riffcraft.start", dev), true);
+            // 蓝牙耳机通话模式：在聊天栏提醒一次（同一组设备本次游戏只提醒一次）
+            String pair = in + "|" + ENGINE.actualOutput();
+            BluetoothCallMode.clearCache();   // 刚打开设备：重新查（默认设备可能变了）
+            if (usingBluetoothHandsFree() && !pair.equals(btWarned)) {
+                btWarned = pair;
+                player.displayClientMessage(Component.translatable(bluetoothAdviceKey()).withStyle(ChatFormatting.YELLOW), false);
+            }
         }
+        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 主音量出干声"（那就是木吉他的原声，理应有琴箱）
         lastConfig = build(mc, player, guitar).withPickups(
-                dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar));
+                dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar))
+                .withBody(bodyOf(guitar));
         ENGINE.setConfig(lastConfig);
     }
 
@@ -183,6 +219,12 @@ public final class ClientAudio {
         if (!(guitar.getItem() instanceof GuitarItem g)) return null;
         if (g.entry() != null) return dev.riffcraft.audio.dsp.PickupVoice.byId(g.entry().pickup());
         return g.isAcoustic() ? dev.riffcraft.audio.dsp.PickupVoice.PIEZO : dev.riffcraft.audio.dsp.PickupVoice.SINGLE;
+    }
+
+    /** 手上那把琴的琴箱型：电吉他 null；木吉他按目录 body，旧版木吉他（无条目）按 D 型。映射见 {@link dev.riffcraft.audio.dsp.AcousticBody.Type#forGuitar}。 */
+    static dev.riffcraft.audio.dsp.AcousticBody.Type bodyOf(ItemStack guitar) {
+        if (!(guitar.getItem() instanceof GuitarItem g)) return null;
+        return dev.riffcraft.audio.dsp.AcousticBody.Type.forGuitar(g.isAcoustic(), g.entry() == null ? null : g.entry().body());
     }
 
     /** 按实际接线（SignalGraph）生成信号链；断线时按原因提示：电吉他静音、木吉他出干声。 */

@@ -18,9 +18,11 @@ public final class ClientConfig {
     public static final Value<String> INPUT_DEVICE = CONFIG.string("audio", "inputDevice", "", v -> true);
     /** 输出设备名；空 = 系统默认。 */
     public static final Value<String> OUTPUT_DEVICE = CONFIG.string("audio", "outputDevice", "", v -> true);
-    /** auto（macOS: CoreAudio，其余 OpenAL；失败退到 OpenAL 再到 Java Sound）、coreaudio、openal、javasound。 */
+    /** auto（macOS: CoreAudio，Windows: WASAPI，其余 OpenAL；失败退到 OpenAL 再到 Java Sound）、coreaudio、wasapi、openal、javasound。 */
     public static final Value<String> BACKEND = CONFIG.string("audio", "backend", "auto",
-            v -> v.equals("auto") || v.equals("coreaudio") || v.equals("openal") || v.equals("javasound"));
+            v -> v.equals("auto") || v.equals("coreaudio") || v.equals("wasapi") || v.equals("openal") || v.equals("javasound"));
+    /** Windows WASAPI 先试独占模式（延迟最低；独占时其他程序不能同时用这块声卡）。关掉就从共享低延迟模式开始。 */
+    public static final Value<Boolean> WASAPI_EXCLUSIVE = CONFIG.bool("audio", "wasapiExclusive", true);
     /** 输入声道：0 = 左/输入 1，1 = 右/输入 2。 */
     public static final Value<Integer> INPUT_CHANNEL = CONFIG.intRange("audio", "inputChannel", 0, 0, 1);
     /** 音频块大小（帧）：越小延迟越低、CPU 越高。 */
@@ -34,6 +36,17 @@ public final class ClientConfig {
             v -> Arrays.asList(PICKUP_OPTIONS).contains(v));
     /** 踩钉目标效果器：维度|x|y|z|槽位（在效果器板界面里设置）；空 = 未绑定。 */
     public static final Value<String> FOOTSWITCH_TARGET = CONFIG.string("play", "footswitchTarget", "", v -> true);
+
+    /** 听别人演奏的总开关。 */
+    public static final Value<Boolean> HEAR_OTHERS = CONFIG.bool("play", "hearOthers", true);
+    /** 其他玩家演奏的音量（0～2，1 = 原样）。 */
+    public static final Value<Double> OTHER_PLAYERS_VOLUME = CONFIG.doubleRange("play", "otherPlayersVolume", 1.0, 0.0, 2.0);
+    /** 让附近玩家听到我（关掉就不编码、不上传自己的演奏）。 */
+    public static final Value<Boolean> SHARE_LIVE = CONFIG.bool("play", "shareLive", true);
+    /** 已经提示过"附近玩家能听到你"的服务器（地址或 local:世界名）。 */
+    public static final Value<java.util.List<String>> LIVE_NOTICE_SERVERS = CONFIG.stringList("play", "liveNoticeServers", dev.riffcraft.jam.client.LiveShareNotice::validEntry);
+    /** 被你静音的玩家："uuid" 或 "uuid|最后已知名字"。 */
+    public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", dev.riffcraft.jam.client.HeardPlayers::validEntry);
 
     private ClientConfig() {}
 

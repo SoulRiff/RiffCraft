@@ -18,6 +18,11 @@ public final class NeoForgeCommonEvents {
     }
 
     @SubscribeEvent
+    public static void login(PlayerEvent.PlayerLoggedInEvent e) {
+        CommonHooks.onPlayerLogin(e.getEntity());
+    }
+
+    @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
         CommonHooks.onPlayerLogout(e.getEntity());
     }

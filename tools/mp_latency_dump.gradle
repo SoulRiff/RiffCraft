@@ -1,0 +1,13 @@
+// Gradle 初始化脚本（tools/mp_latency_run.sh 用）：执行 runClient/runServer 时不真的启动，
+// 只把运行类路径写到 -PmpDumpDir 指定的目录（<project>-<task>.cp），供脚本直接用 java 启动多个 JVM。
+// 依赖任务（编译、common 的 devlibs jar、architectury 的运行时转换配置）照常执行。
+allprojects {
+    tasks.matching { it.name == 'runClient' || it.name == 'runServer' }.configureEach { t ->
+        t.doFirst {
+            def dir = gradle.startParameter.projectProperties['mpDumpDir']
+            if (dir == null) return
+            new File(dir, "${project.name}-${t.name}.cp").text = t.classpath.asPath
+            throw new StopExecutionException()
+        }
+    }
+}

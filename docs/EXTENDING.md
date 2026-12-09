@@ -74,6 +74,21 @@ public static final DeferredItem<PedalItem> FLANGER_ITEM =
 RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));   // 音频线程：只拷贝
 ```
 
+**把别的声音混进玩家听到的世界声（`RemoteMix`，客户端）**：联机演奏声就是走这条路。附属模组（比如以后的 Loop 投影、鼓机）实现 `dev.riffcraft.jam.client.RemoteMix.MixSource`，用 `RemoteMix.addSource(src)` 加入、`RemoteMix.removeSource(src)` 移除。混音器按 `position()` 做距离衰减（线性平方、范围 48 格）和左右声像，再输出到独立的 OpenAL 设备，不需要声卡。
+```java
+RemoteMix.addSource(new RemoteMix.MixSource() {
+    private volatile Vec3 pos = Vec3.ZERO;            // 主线程每 tick 换一个新的不可变 Vec3
+    public Vec3 position() { return pos; }             // null = 位置未知，不混入
+    public boolean read(float[] block, int frames) {   // 音频输出线程；frames 通常 480（10 ms @ 48 kHz，单声道）
+        return myLoop.copyNext(block, frames);         // false = 这一块没声音
+    }
+});
+```
+- **线程契约**：`read()` 在音频输出线程里调用——每块 10 ms，但输出线程每次补队列时会**连着调最多 4 块**（一次补满约 40 ms 的缓冲），所以别按墙钟节拍假设调用间隔；**不分配、不加锁、不做 I/O**，也别调 MC 的 API；欠载就返回 false 或补零，不要等。`position()` 同样在音频线程调，只返回已经存好的引用。
+- 来源列表是写时复制的数组，`addSource`/`removeSource` 可在任意线程调用，不阻塞音频线程。
+- **听得到的条件**：附属模组的声源和远端玩家一样受玩家设置控制——关掉"听其他玩家"（`HEAR_OTHERS`）或把"其他玩家音量"调到 0 就听不到；只有独立输出线程 RiffCraft-JamOut 在跑时才会被 `read()`（总线上一有声源它就会打开，空了约 30 秒后关闭）。服务器和客户端的"最近 8 路"上限只针对玩家的实时演奏声，不限制附属模组的声源。
+- **不是稳定 API**：`RemoteMix` 在 `dev.riffcraft.jam.client`，不在有版本承诺的 `dev.riffcraft.api` 里，以后的版本可能改动。
+
 **线程规则**：`Effect`、`AmpProcessor`、`ChainStage` 产生的处理器、`AudioTap` 都在音频线程里调用——不分配、不加锁、不做 I/O；和主线程交换数据用 volatile 或无锁环形缓冲。
 **客户端/服务器**：声音只在本地客户端生成；`ChainStage`/`AudioTap` 只在客户端有意义，注册放在客户端设置里。
 
@@ -146,6 +161,8 @@ docs/                                     设计文档、本文档、架构与�
 | pickups | `(SSS)`/`(HH)`/`(HSS)`…；`humbucker`/`single`/`active`/`wide-range`/`wide single`/`toaster`/`piezo` | `gen_catalog.pickup_voice`、`models/guitar.pickup_layout` |
 | fretboard | `rosewood`/`maple`/`roasted maple`/`ebony`；`NN frets`；`trapezoid`/`block`/`bird`/`sharkfin`/`crown`/`vine`/`shell` | `guitar.fretboard_wood`、`pixel.fret_count`、`guitar.inlays` |
 | hardware | `gold`/`black`/`nickel`（默认 chrome） | `guitar.hardware` |
+
+**木吉他琴箱音色（`body` 选箱型）。** `kind` 为 `acoustic` 时，同一个 `body` 字段也决定声音里的琴箱模拟（`dsp/AcousticBody`，拾音器换声之后、效果器之前）：`"d_type"` → D 型大箱（低频厚、中频挖得深）、`"jumbo"` → Jumbo（空气峰最宽、最响）、`"ga_cut"` → GA 缺角（均衡、光泽多）。映射在 `AcousticBody.Type.forGuitar(acoustic, body)`：木吉他的 `body` 不是这三个之一（包括附属模组自己的新琴身，或旧物品没有目录条目、`body` 为 null）时一律按 **D_TYPE**；电吉他（`kind: electric`）不管 `body` 是什么都不加琴箱。附属模组 `new GuitarEntry(...)` 时同样按 `GuitarEntry.body()` 走这条规则。
 
 ### 2.2 新琴身 / 新琴头形状
 
@@ -269,14 +286,14 @@ public interface JackHost {
 ## 6. 音频引擎
 
 ```
-声卡输入 → [输入降噪 NoiseGate] → [拾音器换声 PickupVoicer] → 效果器 1..N → [AmpSim：4× 过采样前级/音色/功放 → 临场 → 箱体] → 混响(部分音色) → 立体声输出（按距离/方向的声像）
+声卡输入 → [输入降噪 NoiseGate] → [拾音器换声 PickupVoicer] → [木吉他琴箱 AcousticBody，仅木吉他] → 效果器 1..N → [AmpSim：4× 过采样前级/音色/功放 → 临场 → 箱体] → 混响(部分音色) → 立体声输出（按距离/方向的声像）
 ```
 
 - **线程**：`AudioEngine` 自己的音频线程；主线程每 tick 生成一份不可变的 `ChainConfig` 快照（`ClientAudio.tick` → `ENGINE.setConfig`），音频线程每块读一次。**主线程和音频线程只通过这份快照与 volatile 字段通信**。
-- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampVoicing, pickupReal, pickupTarget)`。
+- `ChainConfig(pedalTypes, pedalOn, pedalParams, hasAmp, ampParams, cabinets, gainL, gainR, ampModel, pickupReal, pickupTarget, bodyType)`（`bodyType` 为 null = 不加木吉他琴箱）。
 - 效果器实例由引擎按槽位缓存（类型变了才重建）。
 - 后端：`AudioBackend`（`open/readBlock/writeBlock/latency/pause/resume`）。macOS 默认 CoreAudio（JNA，低延迟），其他系统默认 OpenAL（LWJGL 自带），Java Sound 兜底。
-- 声音只在**本地客户端**生成和播放；其他玩家看到的是网络同步的"演奏状态 + 电平"（拨弦动画），听不到你的声音（见第 10 节"多人乐队"）。
+- 声音在**本地客户端**生成，本机零延迟监听。联机时（`dev.riffcraft.jam`）信号链输出再经 Opus 编码发给服务器，服务器只转发给 48 格内能看到你的玩家，对方客户端按位置混进 `RemoteMix`（见第 3 节"把别的声音混进玩家听到的世界声"）；网络延迟约 50–200 ms，所以是"听得到"而不是同步合奏。
 
 ---
 
@@ -333,7 +350,7 @@ public interface JackHost {
 
 ### 10.1 Loop 踏板 / 游戏内乐队
 - **单人 Loop**：在 `audio/dsp` 写 `Looper implements Effect`（预分配环形缓冲，如 60 s × 48 kHz ≈ 11 MB float；录/放/叠录状态由参数或新增网络包控制），注册成 `PedalType`；踩钉（空格）已能切换开关，录制/叠录可扩展 `Stomp` 包或做长按逻辑。
-- **多人乐队**：现在每个人的声音只在自己电脑上。要让别人听到，需要：①把处理后的音频编码（Opus 等）经网络发给附近玩家；②服务器转发、客户端按位置混音；③延迟补偿（乐队同步可按小节对齐 Loop）。建议参考/联动语音模组（如 Simple Voice Chat 的 API）而不是自己写传输。
+- **多人乐队**：实时演奏声已经有了（`dev.riffcraft.jam`：Opus 编码 → 服务器按距离转发 → 客户端 `RemoteMix` 按位置混音，见第 6 节）。网络延迟（50–200 ms）让实时合奏对不齐，所以接下来的工作是 Loop 合奏：录下的 Loop 按本机输出延迟补偿后对齐小节，作为 `RemoteMix.MixSource` 混进世界声。
 - **小节同步**：做一个"节拍器/主时钟"方块，用服务器 tick 广播 BPM 与小节起点，Loop 和鼓机按它对齐。
 
 ### 10.2 鼓机
@@ -357,9 +374,9 @@ public interface JackHost {
 
 后续可考虑（需要时再做，欢迎 PR）：
 1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
-2. 新的信号图节点类型（声源：鼓机、采样器）与多声源混音。
+2. 新的信号图节点类型（声源：鼓机、采样器）。（多声源混音的入口已有：`RemoteMix.addSource`，见 §0。）
 3. 把纯逻辑（`audio.dsp`、`signal`、`ui`、`api`）拆成独立的 `riffcraft-api` 构件发布到 Maven。
-4. 服务器端的"音频转发"接口（多人乐队），可能直接对接语音模组。
+4. 服务器端的"音频转发"接口：J1 已有内置转发（`riffcraft:live_audio_up/down`，见 ARCHITECTURE-AND-PORTING §8）；对接语音模组仍可考虑。
 
 ---
 

@@ -98,5 +98,6 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
             ClientPlayNetworking.registerGlobalReceiver(r.type(), (msg, ctx) -> r.handler().accept(msg));
         }
         net.clientSender = (CustomPacketPayload p) -> ClientPlayNetworking.send(p);
+        net.clientCanSend = ClientPlayNetworking::canSend;
     }
 }

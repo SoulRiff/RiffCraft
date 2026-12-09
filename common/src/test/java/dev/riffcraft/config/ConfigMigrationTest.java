@@ -35,6 +35,7 @@ class ConfigMigrationTest {
         ClientConfig.reloadFrom(dir);
         assertEquals("", ClientConfig.INPUT_DEVICE.get());
         assertEquals("auto", ClientConfig.BACKEND.get());
+        assertTrue(ClientConfig.WASAPI_EXCLUSIVE.get());
         assertEquals(0, ClientConfig.INPUT_CHANNEL.get());
         assertEquals(128, ClientConfig.BUFFER_FRAMES.get());
         assertEquals(1.0, ClientConfig.INPUT_GAIN.get());
@@ -42,6 +43,9 @@ class ConfigMigrationTest {
         assertEquals(-62.0, ClientConfig.GATE_THRESHOLD_DB.get());
         assertEquals("off", ClientConfig.REAL_PICKUP.get());
         assertEquals("", ClientConfig.FOOTSWITCH_TARGET.get());
+        assertEquals(1.0, ClientConfig.OTHER_PLAYERS_VOLUME.get());
+        assertTrue(ClientConfig.HEAR_OTHERS.get());
+        assertTrue(ClientConfig.MUTED_PLAYERS.get().isEmpty());
         assertTrue(Files.exists(dir.resolve("riffcraft-client.json")));
     }
 
@@ -86,7 +90,7 @@ class ConfigMigrationTest {
     void outOfRangeIsClampedAndBadValuesRejected(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("riffcraft-client.json"), """
                 {"audio": {"bufferFrames": 99999, "inputGain": -3, "inputChannel": 7, "gateThresholdDb": -500,
-                           "backend": "wasapi", "realPickup": "banjo", "outputVolume": "loud"}}
+                           "backend": "asio", "realPickup": "banjo", "outputVolume": "loud"}}
                 """);
         ClientConfig.reloadFrom(dir);
         assertEquals(1024, ClientConfig.BUFFER_FRAMES.get());
@@ -99,8 +103,11 @@ class ConfigMigrationTest {
 
         ClientConfig.BUFFER_FRAMES.set(10);
         assertEquals(64, ClientConfig.BUFFER_FRAMES.get());
-        ClientConfig.BACKEND.set("wasapi");
+        ClientConfig.BACKEND.set("asio");
         assertEquals("auto", ClientConfig.BACKEND.get());
+        ClientConfig.BACKEND.set("wasapi");
+        assertEquals("wasapi", ClientConfig.BACKEND.get());
+        assertTrue(ClientConfig.WASAPI_EXCLUSIVE.get(), "WASAPI exclusive defaults to on");
         ClientConfig.BACKEND.set("javasound");
         assertEquals("javasound", ClientConfig.BACKEND.get());
     }
@@ -150,5 +157,22 @@ class ConfigMigrationTest {
         assertFalse(Files.exists(dir.resolve("riffcraft-client.json.tmp")));
         ClientConfig.reloadFrom(dir);
         assertEquals(256, ClientConfig.BUFFER_FRAMES.get());
+    }
+
+    @Test
+    void mutedPlayersDropInvalidUuidsAndRoundTrip(@TempDir Path dir) throws Exception {
+        String a = "123e4567-e89b-12d3-a456-426614174000", b = "00000000-0000-0000-0000-000000000001";
+        Files.writeString(dir.resolve("riffcraft-client.json"),
+                "{\"play\":{\"mutedPlayers\":[\"" + a + "\",\"not-a-uuid\",5,\"" + a + "\",\"\"],"
+                        + "\"otherPlayersVolume\":9,\"hearOthers\":false}}");
+        ClientConfig.reloadFrom(dir);
+        assertEquals(java.util.List.of(a), ClientConfig.MUTED_PLAYERS.get());
+        assertEquals(2.0, ClientConfig.OTHER_PLAYERS_VOLUME.get());
+        assertFalse(ClientConfig.HEAR_OTHERS.get());
+
+        ClientConfig.MUTED_PLAYERS.set(java.util.List.of(a, b, "junk"));
+        assertEquals(java.util.List.of(a, b), ClientConfig.MUTED_PLAYERS.get());
+        ClientConfig.reloadFrom(dir);
+        assertEquals(java.util.List.of(a, b), ClientConfig.MUTED_PLAYERS.get());
     }
 }

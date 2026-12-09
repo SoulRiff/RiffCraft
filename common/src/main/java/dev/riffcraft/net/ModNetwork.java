@@ -28,6 +28,13 @@ public final class ModNetwork {
         n.toServer(PedalBlockParam.TYPE, PedalBlockParam.CODEC, ModNetwork::handlePedalBlock);
         n.toServer(BoardPedalParam.TYPE, BoardPedalParam.CODEC, ModNetwork::handleBoardPedal);
         n.toClient(PlayStateUpdate.TYPE, PlayStateUpdate.CODEC, ModNetwork::handlePlayStateUpdate);
+        // 实时音频（0.1.1）：可选频道，0.1.0 与 0.1.1 能互相连接，只是实时音频只在两边都是 0.1.1 时才有
+        n.toServerOptional(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp.CODEC,
+                dev.riffcraft.jam.net.LiveAudioRelay::onPacket);
+        n.toClientOptional(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioDown.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioDown.CODEC,
+                dev.riffcraft.jam.net.LiveAudioRelay::onClientPacket);
+        n.toClientOptional(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioConfig.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioConfig.CODEC,
+                dev.riffcraft.jam.net.LiveAudioRelay::onClientConfig);
     }
 
     /** 客户端 → 服务端：我是否在演奏、当前电平（0～15）。 */

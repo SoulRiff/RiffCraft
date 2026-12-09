@@ -43,6 +43,33 @@ final class NeoForgeNetwork implements Network {
         registrar.playToClient(type, codec, (msg, ctx) -> ctx.enqueueWork(() -> handler.accept(msg)));
     }
 
+    @Override
+    public <P extends CustomPacketPayload> void toServerOptional(Type<P> type, StreamCodec<? super RegistryFriendlyByteBuf, P> codec,
+                                                                 BiConsumer<P, ServerPlayer> handler) {
+        registrar.optional().playToServer(type, codec,
+                (msg, ctx) -> ctx.enqueueWork(() -> handler.accept(msg, (ServerPlayer) ctx.player())));
+    }
+
+    @Override
+    public <P extends CustomPacketPayload> void toClientOptional(Type<P> type, StreamCodec<? super RegistryFriendlyByteBuf, P> codec,
+                                                                 Consumer<P> handler) {
+        registrar.optional().playToClient(type, codec, (msg, ctx) -> ctx.enqueueWork(() -> handler.accept(msg)));
+    }
+
+    @Override public boolean canSend(ServerPlayer player, Type<?> type) {
+        return player.connection != null && player.connection.hasChannel(type);
+    }
+
+    @Override public boolean serverAccepts(Type<?> type) { return ClientSide.hasChannel(type); }
+
+    /** 只在客户端调用（专用服务器上不会加载这个类）。 */
+    private static final class ClientSide {
+        static boolean hasChannel(Type<?> type) {
+            var c = net.minecraft.client.Minecraft.getInstance().getConnection();
+            return c != null && c.hasChannel(type);
+        }
+    }
+
     @Override public void sendToServer(CustomPacketPayload payload) { PacketDistributor.sendToServer(payload); }
 
     @Override public void sendToTracking(Entity entity, CustomPacketPayload payload) {

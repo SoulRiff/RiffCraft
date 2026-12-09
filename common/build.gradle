@@ -9,6 +9,8 @@ loom {
 }
 
 dependencies {
+    // Opus 编解码（纯 Java）；加载器模块把它 relocate 到 dev.riffcraft.shaded.concentus 后打进 jar
+    implementation 'io.github.jaredmdobson:concentus:1.0.2'
     testImplementation "org.junit.jupiter:junit-jupiter:${junit_version}"
     testImplementation 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'

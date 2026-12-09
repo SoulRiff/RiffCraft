@@ -154,3 +154,89 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 | 试玩清单 | `docs/test-checklist-2026-11-28.md` |
 
 开发过程台账（每期的决定与理由）在 `.superpowers/sdd/*/progress.md`（不进开源仓库，本地备份里有）。
+
+---
+
+## 8. J1 联机实时演奏声 / Live audio (J1)
+
+数据通路：本地处理后的单声道（不含本地输出音量）→ Opus（Concentus，内置并重定位到 `dev.riffcraft.shaded.concentus`，48 kbps，20 ms 一帧，两帧一包）→ 服务器转发（范围 8–48 格、默认 48，限速，按 PlayRules 过滤，每个听者只转最近的 8 个活跃发送者）→ 听者抖动缓冲 → 独立 OpenAL 输出（距离衰减 + 声像）。
+包（两个加载器共用，走原版自定义载荷）：`riffcraft:live_audio_up`（客户端→服务器：seq u16、epoch u8、帧数 1–2、帧）、`riffcraft:live_audio_down`（服务器→客户端：同上加发送者实体 id）、`riffcraft:live_audio_config`（服务器→客户端，登录时发一次：enabled、range）。服务器设置 `config/riffcraft-server.json`（`liveAudio.enabled/range/maxBytesPerSecond`，启动时读取）。
+跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
+
+```
+CAPTURE
+ AudioEngine 音频线程（CoreAudio 回调 / OpenAL / JavaSound 循环）
+   ChainRunner.tap -> LiveCapture.onBlock   [重采样到 48k + 拷贝；零分配、无锁]
+     -> PcmRing (SPSC, 16384 floats, 约 340 ms)
+ RiffCraft-JamEncode 线程
+   读 960 采样帧 -> OpusCodec.Encoder -> Packetizer (2 帧/包) -> Platform.network().sendToServer
+   只在 LiveJam.uploadAllowed 时存在（每 tick 判定；关掉就停线程）
+ 主线程 (ClientHooks.sendPlayState)
+   发 PlayState 前 disarm；发后 epoch+1 并 arm
+
+RECEIVE
+ 主线程: LiveAudioRelay.onClientPacket -> HeardPlayersFeed.note（静音玩家也记）
+   -> RemoteVoices.offer：实体 id -> 远端玩家 UUID -> 静音集合过滤 -> SpscQueue(512)
+ RiffCraft-JamDecode 线程（约 5 ms 一轮），持有全部 JitterBuffer(60 ms) 与 Decoder
+   只有可听的路（最多 8 路）每 20 ms：pull -> 解码/丢包补偿 -> 每路 PcmRing(8192)
+   不可听的路只 push 不解码、不持有解码器；变可听时积压超过 60 ms 就清空抖动缓冲重新起播；1 s 无包则释放
+ 主线程 tick (LiveJam.onTick)：听者位置/朝向换成新的不可变快照；最近 8 路标为可听
+
+PLAYBACK
+ RiffCraft-JamOut 线程：独立 OpenAL 设备 + 线程本地上下文（跟随 MC 声音设备选项）
+   懒打开：总线上第一次有声源（远端玩家或附属模组的声源）时开，总线空了约 30 s 后关
+   每 2 ms 补 4x10 ms 缓冲队列，来自 RemoteMix.Bus.mix() -> 立体声 16 位
+   Voice.read：只读环形缓冲；预填 40 ms，漂移 ±1 采样/块修正，超过 120 ms（HARD_WATER 6 帧）时淡出裁到 50 ms（TRIM_TARGET 2.5 帧）再淡入，欠载淡出
+```
+
+要点：远端声音**不进** `AudioEngine`（它由输入采集驱动，无法只输出），所以听者不需要声卡；附属模组混音入口是 `RemoteMix.addSource`（见 EXTENDING §0）。
+
+---
+
+## 9. Windows WASAPI 后端 / Windows audio backend
+
+Windows 上 `auto` = WASAPI，失败退回 OpenAL（再退 JavaSound）。代码在 `audio.io.wasapi`，纯逻辑（格式协商、周期选择、模式回退、延迟估算、样本转换、哨兵）都可在 Mac 上单元测试；原生部分只能在 Windows 上实测。设计见 `docs/superpowers/specs/2026-11-30-wasapi-backend-design.md`。无新依赖：通过 Minecraft 自带的 JNA 调系统 COM（`CREDITS.md`）。
+
+**线程**：一个专用音频线程，加入 MTA（`CoInitializeEx`），MMCSS "Pro Audio" 提权；同时等采集事件和渲染事件。
+
+```
+RiffCraft-WASAPI 线程（MTA，MMCSS Pro Audio）
+  WaitForMultipleObjects([采集事件, 渲染事件])
+    采集事件触发 -> 排空采集端所有包 -> 进输入环形缓冲（有 DATA_DISCONTINUITY 则 glitches+1）
+    渲染事件触发 -> 取一个周期输入 -> RealtimeProcessor（效果链）-> 写渲染缓冲
+  零分配、无锁、不打日志；两侧周期不同也各自及时处理（采集不会因为只等渲染事件而溢出）
+  退出：停线程并 join -> Stop -> Release（不跨线程释放）-> CloseHandle -> AvRevertMmThreadCharacteristics -> CoUninitialize
+```
+
+**每侧的模式链**：采集与渲染各自走一条链 EXCLUSIVE（事件驱动，格式按设备协商：float32 / int32 / int24-in-32 / packed int24（3 字节）/ int16，44.1/48 kHz）→ SHARED_LOW（`IAudioClient3.InitializeSharedAudioStream`，周期落在引擎的 min + k·fundamental 网格上）→ SHARED（普通共享事件驱动）→ OPENAL（终点）。K 菜单的缓冲设置是下限，再吸附到合法网格。两侧的采样率必须相同。两侧都独占时先试公共周期。
+**共享渲染水位**：共享模式下每次渲染唤醒只补到"一个周期 + 1.5 ms"（`min(空闲, 水位 − padding)`），开始时也只预填这么多；以前每次都补满整个缓冲，排队一直是整个引擎缓冲（真机 1056 帧，多 ~11 ms）。唤醒时 padding 已经是 0 记一次 `renderStarved` 并把水位抬高一个余量（最多到缓冲）。独占不变（缓冲就是一个周期）。
+**渲染独占门**：只有输出设备不同于 Minecraft 当前的声音设备（且不是"系统默认"）才允许渲染端独占，否则渲染端用共享低延迟/共享；采集端可以独立独占。原因：独占会把设备从混音器拿走，游戏声音会没声或被抢。
+
+**HotBinding 直接调用**：`Function.invokeInt(Object[])` 每次调用都分配（复制参数数组、装箱返回值），音频线程不能用。`HotBinding` 把一个只有 `static native`（参数全是 long/int）的类，用 JNA 的 `OPTION_SYMBOL_PROVIDER` 把方法名解析成 vtable 槽地址，走 JNI 快速路径、零分配。JNI 的 RegisterNatives 每个类进程内只绑一次，所以后来的对象先比较自己的槽地址，不同或绑定失败就走 `ComObject` 的回退路径（会分配，但不会调错函数）。每次启动日志会打印 `WASAPI hot path: client direct=… capture direct=… render direct=…`，正常都是 true。
+**GetLastError 的教训**：JNA 5.14 的 `NativeLibrary` 构造函数在 Windows 上、库名是 "kernel32" 时，会自己建一个 `GetLastError` 的 `Function`（JNA 的特殊处理），而这个 `Function` 通过本库的 `SymbolProvider` 查地址。我们的 `HotBinding` 绑定把 kernel32 当宿主库，以前的 `SymbolProvider` 对不是 vtable 槽的名字一律拒绝，于是 `NativeLibrary.getInstance` 在 Windows 上必然失败，三个接口全部退回会分配的慢路径（Mac/Linux 不建这个函数，单元测试看不出来）。修法在游戏代码的 `HotBinding.VtableSymbolProvider`：表里没有的名字交给 parent（JNA 默认解析）；表里的名字总是先命中，绑定前还检查 Direct 类的每个 native 方法都在表里，所以不会误绑到同名导出。另外，CreateEvent 失败时原因里带上 `WasapiNative.getLastError()`（JNA 在调用后保存的 `Native.getLastError()`），例如 `CreateEvent failed (GetLastError=1450)`。
+
+**崩溃哨兵**（`CrashSentinel`）：
+- 流：初始化前写 `config/riffcraft-wasapi.lock`，稳定运行 5 秒后在非音频线程删除；JVM 退出钩子也会删。下次启动发现残留（先 `consumeLeftOver()`，再 `beforeInit()`）就整个禁用 WASAPI，原因显示为 crash protection，聊天栏提示一次，锁已删除，下次启动重试；K 菜单的"重试 WASAPI"也能清掉。
+- 枚举：K 菜单列设备在 `RiffCraft-WASAPI-List` 线程上异步做，由 `config/riffcraft-wasapi-enum.lock` 保护（并发的输入/输出列表共用计数）；K 菜单（渲染线程）最多等 300 ms，没等到就先显示 OpenAL 的列表、枚举在后台继续；只有枚举超过 `wasapiEnumTimeoutMs`（3 秒）还没回来，锁才故意保持武装（线程可能卡在驱动里），本次游戏里不再起新的枚举。残留的枚举锁同样禁用 WASAPI。
+- 所有哨兵 I/O 错误都吞掉，返回安全默认值。
+
+**WasapiProbe 自检工具**：不需要游戏和吉他，只碰 JNA（+ slf4j-api），输出为零（处理器把每块清零，绝不出声）。用普通 `java` 在 Windows 上跑：
+
+```
+java -cp "riffcraft-neoforge-1.21.1-0.1.1.jar;jna-5.14.0.jar;slf4j-api-2.0.9.jar" dev.riffcraft.audio.io.wasapi.WasapiProbe --list-only
+java -cp "..." dev.riffcraft.audio.io.wasapi.WasapiProbe --in-index 2 --out-index 3 --mc-device-index 1 --seconds 15
+```
+
+jna 和 slf4j-api 的 jar 在 `.minecraft/libraries` 里。选项：`--list-only`（只列设备，打印 `#N` 序号）、`--in-index/--out-index/--mc-device-index N`（用序号选设备；PowerShell 5.1 会弄坏非 ASCII 参数，所以别传设备名）、`--in/--out/--mc-device "<名字>"`、`--mode EXCLUSIVE|SHARED_LOW|SHARED`、`--seconds N`（默认 10）、`--block N`（默认 128）、`--sentinel-dir`。每个模式依次跑并核对所有 COM 对象/事件/MMCSS 都成对释放；退出码 0 = 全部干净。
+
+**踩过的坑**：
+1. 独占采集和渲染周期不同时，只等渲染事件会让采集溢出 → 两个事件都等，各自排空。
+2. 渲染端独占会抢走游戏自己的设备 → 渲染独占门（见上）。
+3. 设备拔出被当成超时，会让 WASAPI 被误判不可用、静默锁死回 OpenAL → 拔出报 `device_disconnected`，不静默换麦克风。
+4. 虚拟麦克风（iVCam 之类）空闲时持续送 SILENT 包并带 `DATA_DISCONTINUITY`：这些计为 `idleDisc`（设备空闲，没有音频丢失），不算 glitch；只有持续送数据时的不连续才算。
+5. 部分 USB 声卡独占只支持 24/32 位整数 → 格式协商要覆盖 int16/int24/int32/float。
+6. 一次失败不能让 WASAPI 在本次会话里永久锁死 → K 菜单"重试 WASAPI"可清除失败状态。
+7. vtable 序号只能逐个对 Windows SDK 头文件核实；用回调式的假 vtable 测试验证 this 指针和参数。
+8. COM 在已经是 STA 的线程上会 `RPC_E_CHANGED_MODE` → 换一个新的工作线程（K 菜单枚举也一样）。
+9. JNA 5.14 给名为 "kernel32" 的库自建 `GetLastError` Function，并通过我们的 `SymbolProvider` 查它 → 拒绝非 vtable 名字会让 `NativeLibrary.getInstance` 在 Windows 上失败、热路径全部退回分配路径；`HotBinding.VtableSymbolProvider` 必须把不认识的名字交给 parent（见上文"GetLastError 的教训"）。
+10. 有些声卡暂停时停掉采集、恢复后采集就卡住 → 引擎记住这套设备，之后暂停时 `keepCaptureWhilePaused` 让采集一直开着（恢复时丢掉攒下的旧数据）；代价是暂停期间麦克风一直打开，Windows 的麦克风隐私指示也一直亮着。

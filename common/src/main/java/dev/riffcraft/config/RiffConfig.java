@@ -2,6 +2,7 @@ package dev.riffcraft.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -43,6 +44,12 @@ public final class RiffConfig {
                 v -> valid.test(v) ? v : null));
     }
 
+    public Value<Boolean> bool(String section, String key, boolean def) {
+        return add(new Value<>(this, section, key, def,
+                e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean() ? e.getAsBoolean() : null,
+                v -> v));
+    }
+
     public Value<Integer> intRange(String section, String key, int def, int min, int max) {
         return add(new Value<>(this, section, key, def, e -> {
             Double d = number(e);
@@ -55,6 +62,22 @@ public final class RiffConfig {
             Double d = number(e);
             return d == null ? null : Math.max(min, Math.min(max, d));
         }, v -> Double.isNaN(v) ? null : Math.max(min, Math.min(max, v))));
+    }
+
+    /** 字符串列表：非字符串/不合法的元素在读入时丢弃，重复项去重，顺序保留。 */
+    public Value<List<String>> stringList(String section, String key, Predicate<String> itemValid) {
+        return add(new Value<>(this, section, key, List.<String>of(), e -> {
+            if (!e.isJsonArray()) return null;
+            List<String> out = new ArrayList<>();
+            for (JsonElement x : e.getAsJsonArray()) {
+                if (x.isJsonPrimitive() && x.getAsJsonPrimitive().isString()) out.add(x.getAsString());
+            }
+            return out;
+        }, v -> {
+            List<String> out = new ArrayList<>();
+            for (String x : v) if (x != null && itemValid.test(x) && !out.contains(x)) out.add(x);
+            return List.copyOf(out);
+        }));
     }
 
     private <T> Value<T> add(Value<T> v) {
@@ -196,6 +219,12 @@ public final class RiffConfig {
         private JsonElement toJson() {
             T v = value;
             if (v instanceof Number n) return new JsonPrimitive(n);
+            if (v instanceof Boolean b) return new JsonPrimitive(b);
+            if (v instanceof List<?> l) {
+                JsonArray a = new JsonArray();
+                for (Object o : l) a.add(String.valueOf(o));
+                return a;
+            }
             return new JsonPrimitive(String.valueOf(v));
         }
     }

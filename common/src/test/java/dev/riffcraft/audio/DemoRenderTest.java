@@ -16,6 +16,12 @@ import java.util.*;
  * 想用自己吉他的真实 DI：录一段干声存成 audio-demos/my_di.wav，结果在 audio-demos/my_di/。
  * 结尾 2 秒是余音衰减到底噪，听降噪对比。
  * 输出：audio-demos/*.wav，另有 audio-demos/stats.txt（响度、频谱重心、波峰因数）。
+ *
+ * <p>木吉他琴箱 A/B（{@link #renderAcoustic}）：同一段扫弦 + 分解和弦 DI，分别过"现在的木吉他（仅压电换声）"
+ * 与新琴箱三型的默认 / HOT 调音，响度统一对齐 a0，写到 &lt;根&gt;/acoustic/（另有 stats.txt）。
+ * 根目录默认是 audio-demos/，可用<b>环境变量</b> RIFF_DEMO_DIR 指到别处（比如主仓库的 audio-demos）。只有环境变量有效：
+ * Gradle 不会把命令行的 -D 系统属性传给测试 JVM，所以这里不读系统属性；
+ * 根目录里有 my_di.wav 时再渲染一组 my_*。
  */
 @EnabledIfEnvironmentVariable(named = "RIFF_DEMO", matches = ".+")
 class DemoRenderTest {
@@ -124,6 +130,163 @@ class DemoRenderTest {
             Files.createDirectories(out);
             renderAll(out, demos, di, diNoisy);
         }
+    }
+
+    /** 木吉他试听 DI：G–C–D–Em 扫弦（下、下、上）→ C、G 分解和弦 → G 和弦余音；再过同一个"双线圈"拾音器。 */
+    static float[] acousticRiff() {
+        Random rnd = new Random(11);
+        float[] g = new float[LEN];
+        double[][] chords = {
+                {98.0, 123.47, 146.83, 196.0, 246.94, 392.0},          // G
+                {130.81, 164.81, 196.0, 261.63, 329.63},               // C
+                {146.83, 220.0, 293.66, 369.99},                       // D
+                {82.41, 123.47, 164.81, 196.0, 246.94, 329.63}};       // Em
+        for (int c = 0; c < 4; c++) {
+            strum(g, c, chords[c], false, 0.11f, 0.55, rnd);
+            strum(g, c + 0.5, chords[c], false, 0.09f, 0.3, rnd);
+            strum(g, c + 0.75, chords[c], true, 0.07f, 0.3, rnd);
+        }
+        int[][] arp = {{0, 2, 3, 4, 3, 2, 4, 3}, {0, 2, 3, 5, 4, 3, 5, 4}};   // 和弦内音序号
+        double[][] arpCh = {chords[1], chords[0]};
+        for (int a = 0; a < 2; a++)
+            for (int i = 0; i < 8; i++)
+                pluck(g, 4.0 + a * 2 + i * 0.25, arpCh[a][Math.min(arp[a][i], arpCh[a].length - 1)], 0.13f, 1.4, rnd);
+        strum(g, 8.0, chords[0], false, 0.1f, 1.9, rnd);
+        pickup(g);
+        return g;
+    }
+
+    /** 扫弦：每根弦间隔 18 ms；上扫从高音弦开始、只扫前 4 根。 */
+    static void strum(float[] out, double t, double[] hz, boolean up, float amp, double dur, Random rnd) {
+        int n = up ? Math.min(4, hz.length) : hz.length;
+        for (int i = 0; i < n; i++) {
+            double f = up ? hz[hz.length - 1 - i] : hz[i];
+            pluck(out, t + i * 0.018, f, amp, dur - i * 0.018, rnd);
+        }
+    }
+
+    record AcDemo(String name, AcousticBody.Type type, boolean hot) {}
+
+    static final List<AcDemo> AC_DEMOS = List.of(
+            new AcDemo("a0_current_piezo_only", null, false),
+            new AcDemo("a1_d_type", AcousticBody.Type.D_TYPE, false),
+            new AcDemo("a2_jumbo", AcousticBody.Type.JUMBO, false),
+            new AcDemo("a3_ga_cut", AcousticBody.Type.GA_CUT, false),
+            new AcDemo("h1_d_type_hot", AcousticBody.Type.D_TYPE, true),
+            new AcDemo("h2_jumbo_hot", AcousticBody.Type.JUMBO, true),
+            new AcDemo("h3_ga_cut_hot", AcousticBody.Type.GA_CUT, true));
+
+    static final double[] BANDS = {100, 200, 400, 1000, 6000};
+
+    @Test
+    void renderAcoustic() throws IOException {
+        String o = System.getenv("RIFF_DEMO_DIR");   // 只认环境变量（见类注释）
+        Path root = o != null && !o.isBlank() ? Paths.get(o) : Paths.get(System.getProperty("user.dir"), "audio-demos");
+        Path dir = root.resolve("acoustic");
+        Files.createDirectories(dir);
+        StringBuilder st = new StringBuilder();
+        st.append("# 木吉他琴箱 A/B。输入：真实拾音器 = HUMBUCKER，目标 = PIEZO（与游戏里木吉他相同）。\n")
+          .append("# raw_dB = 归一化前 RMS 相对 a0；out_dB = 写出文件 RMS 相对 a0（应在 ±0.5 内）；\n")
+          .append("# K_dB = K 加权（近似 LUFS）RMS 相对 a0；centroid = 频谱重心 Hz；\n")
+          .append("# band_X = 1/3 倍频程频带能量相对 a0 同频带（dB，响度对齐后）。\n\n");
+        renderAcousticSet(dir, "", acousticRiff(), st);
+        Path my = root.resolve("my_di.wav");
+        if (Files.exists(my)) renderAcousticSet(dir, "my_", readWav(my), st);
+        Files.writeString(dir.resolve("stats.txt"), st.toString());
+        System.out.println(st);
+    }
+
+    static void renderAcousticSet(Path dir, String prefix, float[] dry, StringBuilder st) throws IOException {
+        int len = dry.length / BLOCK * BLOCK;
+        List<float[]> outs = new ArrayList<>();
+        for (AcDemo d : AC_DEMOS) {
+            float[] buf = Arrays.copyOf(dry, len);
+            PickupVoicer pv = new PickupVoicer(SR);
+            pv.set(PickupVoice.HUMBUCKER, PickupVoice.PIEZO);
+            AcousticBody body = new AcousticBody(SR);
+            if (d.hot()) dev.riffcraft.audio.dsp.AcousticBodyDemoAccess.hot(body);
+            else dev.riffcraft.audio.dsp.AcousticBodyDemoAccess.subtle(body);
+            body.setType(d.type());
+            float[] blk = new float[BLOCK];
+            for (int i = 0; i < SR / 10 / BLOCK; i++) {              // 先空跑 0.1 s，让换型淡入走完，不吃掉第一下扫弦
+                Arrays.fill(blk, 0f);
+                body.process(blk, BLOCK);
+            }
+            for (int off = 0; off < len; off += BLOCK) {              // 顺序同 ChainRunner：拾音器换声 → 琴箱
+                System.arraycopy(buf, off, blk, 0, BLOCK);
+                pv.process(blk, BLOCK);
+                body.process(blk, BLOCK);
+                System.arraycopy(blk, 0, buf, off, BLOCK);
+            }
+            outs.add(buf);
+        }
+        // 统一响度：所有文件同一个 RMS 目标（≈ −18 dBFS，若有文件峰值会超 −1 dBFS 则整体再降）
+        double target = 0.125;
+        double[] raw = new double[outs.size()];
+        for (int i = 0; i < outs.size(); i++) {
+            raw[i] = rmsOf(outs.get(i));
+            target = Math.min(target, 0.89 * raw[i] / (peakOf(outs.get(i)) + 1e-12));
+        }
+        double[][] band = new double[outs.size()][BANDS.length];
+        double[] outDb = new double[outs.size()], kDb = new double[outs.size()], cen = new double[outs.size()];
+        for (int i = 0; i < outs.size(); i++) {
+            float k = (float) (target / (raw[i] + 1e-12));
+            float[] w = outs.get(i).clone();
+            for (int j = 0; j < w.length; j++) w[j] = Math.round(Math.max(-1, Math.min(1, w[j] * k)) * 32767) / 32767f;  // 与写出的 16 位一致
+            outDb[i] = 20 * Math.log10(rmsOf(w));
+            kDb[i] = 20 * Math.log10(rmsOf(kWeight(w)));
+            cen[i] = centroid(w);
+            for (int b = 0; b < BANDS.length; b++) band[i][b] = 20 * Math.log10(rmsOf(thirdOctave(w, BANDS[b])) + 1e-12);
+            writeWav(dir.resolve(prefix + AC_DEMOS.get(i).name() + ".wav"), outs.get(i), k);
+        }
+        st.append(String.format("%-22s %7s %7s %7s %9s", "name", "raw_dB", "out_dB", "K_dB", "centroid"));
+        for (double f : BANDS) st.append(String.format(" %8s", "band_" + (f >= 1000 ? (int) (f / 1000) + "k" : (int) f)));
+        st.append(String.format("   (a0 out = %.2f dBFS, K = %.2f dBFS)%n", outDb[0], kDb[0]));
+        for (int i = 0; i < outs.size(); i++) {
+            double rawRel = 20 * Math.log10(raw[i] / raw[0]), outRel = outDb[i] - outDb[0];
+            if (Math.abs(outRel) > 0.5) throw new AssertionError(prefix + AC_DEMOS.get(i).name() + " not RMS-matched: " + outRel);
+            st.append(String.format("%-22s %+7.2f %+7.2f %+7.2f %9.0f", prefix + AC_DEMOS.get(i).name(), rawRel, outRel, kDb[i] - kDb[0], cen[i]));
+            for (int b = 0; b < BANDS.length; b++) st.append(String.format(" %+8.2f", band[i][b] - band[0][b]));
+            st.append('\n');
+        }
+        st.append('\n');
+    }
+
+    static double rmsOf(float[] x) {
+        double s = 0;
+        for (float v : x) s += (double) v * v;
+        return Math.sqrt(s / x.length);
+    }
+
+    static double peakOf(float[] x) {
+        double p = 0;
+        for (float v : x) p = Math.max(p, Math.abs(v));
+        return p;
+    }
+
+    /** 一阶差分估计的频谱重心（与 renderAll 同法）。 */
+    static double centroid(float[] x) {
+        double num = 0, den = 0;
+        for (int i = 1; i < x.length; i++) { double d = x[i] - x[i - 1]; num += d * d; den += (double) x[i] * x[i]; }
+        return SR / (2 * Math.PI) * Math.sqrt(num / Math.max(den, 1e-12));
+    }
+
+    /** 近似 BS.1770 K 加权：≈ 1.68 kHz 起 +4 dB 高搁架 + 38 Hz 高通（不做门限，所以只是"LUFS 近似"）。 */
+    static float[] kWeight(float[] x) {
+        Biquad sh = new Biquad(SR, Biquad.HIGHSHELF, 1681, 0.707, 4.0), hp = new Biquad(SR, Biquad.HP, 38, 0.5, 0);
+        float[] y = new float[x.length];
+        for (int i = 0; i < x.length; i++) y[i] = hp.process(sh.process(x[i]));
+        return y;
+    }
+
+    /** 1/3 倍频程带通近似：边界 f·2^(±1/6)，各用两级二阶巴特沃斯高通 / 低通（每边 24 dB/oct）。 */
+    static float[] thirdOctave(float[] x, double f) {
+        double lo = f / Math.pow(2, 1 / 6.0), hi = f * Math.pow(2, 1 / 6.0);
+        Biquad h1 = new Biquad(SR, Biquad.HP, lo, 0.707, 0), h2 = new Biquad(SR, Biquad.HP, lo, 0.707, 0);
+        Biquad l1 = new Biquad(SR, Biquad.LP, hi, 0.707, 0), l2 = new Biquad(SR, Biquad.LP, hi, 0.707, 0);
+        float[] y = new float[x.length];
+        for (int i = 0; i < x.length; i++) y[i] = l2.process(l1.process(h2.process(h1.process(x[i]))));
+        return y;
     }
 
     static void renderAll(Path dir, List<Demo> demos, float[] dry, float[] noisy) throws IOException {
