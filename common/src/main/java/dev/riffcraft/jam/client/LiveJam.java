@@ -104,6 +104,7 @@ public final class LiveJam {
         boolean hear = ClientConfig.HEAR_OTHERS.get();
         boolean hasSources = RemoteMix.global().sources().length > 0;
         long idle = IDLE.update(hasSources, System.nanoTime());
+        OUTPUT.tick(System.nanoTime());   // WASAPI 远程输出稳定后删崩溃哨兵锁（文件 I/O 在主线程）
         switch (outputAction(session, level != null, hear, OUTPUT.running(), hasSources, idle)) {
             case START -> OUTPUT.start(soundDevice());
             case STOP -> OUTPUT.stop();
@@ -128,6 +129,12 @@ public final class LiveJam {
             return e instanceof Player p ? p.getEyePosition() : null;
         }, eye);
     }
+
+    /** K 菜单"重试 WASAPI"：远程输出也重新试 WASAPI（正在播放就立刻重开）。 */
+    public static void retryWasapiOutput() { OUTPUT.retryWasapi(); }
+
+    /** 远程输出的 WASAPI 回退过 / 被崩溃保护禁用了。 */
+    public static boolean wasapiOutputNeedsRetry() { return OUTPUT.wasapiNeedsRetry(); }
 
     /** K 菜单"其他玩家"一栏显示用。 */
     public static OutputStatus.Status outputStatus() { return OUTPUT.status().get(); }

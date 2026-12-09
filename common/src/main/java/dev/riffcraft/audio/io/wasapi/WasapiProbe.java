@@ -33,7 +33,9 @@ import static dev.riffcraft.audio.io.wasapi.WasapiIds.*;
  * 选项：{@code --list-only}、{@code --in "<名字>"}、{@code --out "<名字>"}、{@code --mc-device "<名字>"}（"" = 系统默认）、
  * {@code --in-index N}、{@code --out-index N}、{@code --mc-device-index N}（--list-only 打印的 #N；PowerShell 5.1 会弄坏非 ASCII 参数）、
  * {@code --mode EXCLUSIVE|SHARED_LOW|SHARED}、{@code --seconds N}（默认 10）、{@code --block N}（默认 128）、
- * {@code --sentinel-dir <目录>}（默认 %TEMP%\riffcraft-probe）。
+ * {@code --sentinel-dir <目录>}（默认 %TEMP%\riffcraft-probe）、
+ * {@code --remote-output}（只开远程玩家混音用的 WASAPI 共享输出流 {@link WasapiRemoteStream}，设备 = --mc-device / 默认 eMultimedia，
+ * 放 N 秒静音，打印周期、缓冲、水位、延迟、饿的次数；不开采集）。
  *
  * <p>安全：处理器把每一块都清零、增益为 0；写设备前计数器层再检查一遍并清零，所以绝不出声。
  * 每个模式结束都 close（独占的声卡随之释放），并核对每个 COM 对象 / 事件 / MMCSS / CoInitialize 都成对释放。
@@ -61,9 +63,9 @@ public final class WasapiProbe {
 
     /** 参数。 */
     record Args(boolean listOnly, String in, String out, String mcDevice, WasapiMode mode, double seconds, int block,
-                Path sentinelDir, int inIndex, int outIndex, int mcIndex) {
+                Path sentinelDir, int inIndex, int outIndex, int mcIndex, boolean remoteOutput) {
         static Args parse(String[] a) {
-            boolean list = false;
+            boolean list = false, remote = false;
             String in = null, out = null, mc = "";
             int inIx = -1, outIx = -1, mcIx = -1;
             WasapiMode mode = null;
@@ -74,6 +76,7 @@ public final class WasapiProbe {
                 String k = a[i];
                 switch (k) {
                     case "--list-only" -> list = true;
+                    case "--remote-output" -> remote = true;
                     case "--in" -> in = val(a, ++i, k);
                     case "--out" -> out = val(a, ++i, k);
                     case "--mc-device" -> mc = val(a, ++i, k);
@@ -95,7 +98,7 @@ public final class WasapiProbe {
             if (in != null && inIx >= 0) throw new IllegalArgumentException("use --in or --in-index, not both");
             if (out != null && outIx >= 0) throw new IllegalArgumentException("use --out or --out-index, not both");
             if (!mc.isEmpty() && mcIx >= 0) throw new IllegalArgumentException("use --mc-device or --mc-device-index, not both");
-            return new Args(list, in, out, mc, mode, sec, Math.max(16, block), dir, inIx, outIx, mcIx);
+            return new Args(list, in, out, mc, mode, sec, Math.max(16, block), dir, inIx, outIx, mcIx, remote);
         }
 
         private static int index(String[] a, int i, String k) {
@@ -124,7 +127,7 @@ public final class WasapiProbe {
             o.println("ERROR bad arguments: " + e.getMessage());
             o.println("usage: WasapiProbe [--list-only] [--in NAME | --in-index N] [--out NAME | --out-index N] "
                     + "[--mc-device NAME | --mc-device-index N] [--mode EXCLUSIVE|SHARED_LOW|SHARED] [--seconds N] [--block N] "
-                    + "[--sentinel-dir DIR]   (indices are the #N shown by --list-only)");
+                    + "[--sentinel-dir DIR] [--remote-output]   (indices are the #N shown by --list-only)");
             return 1;
         }
 
@@ -203,6 +206,12 @@ public final class WasapiProbe {
         o.println("[select] in='" + in + "' out='" + out + "' mcDevice='" + mcDevice + "'"
                 + " (\"\" = system default)");
 
+        if (args.remoteOutput()) {
+            boolean r = runRemoteOutput(o, apiFactory, mcDevice, args.seconds());
+            o.println("RESULT remote-output " + (r ? "OK" : "FAILED"));
+            return r ? 0 : 1;
+        }
+
         // ---- 4/5. 每个模式
         List<WasapiMode> modes = args.mode() != null ? List.of(args.mode()) : List.of(MODES);
         int passed = 0;
@@ -222,6 +231,72 @@ public final class WasapiProbe {
         try { Files.deleteIfExists(marker); } catch (Exception ignored) { }
         o.println("RESULT " + (ok ? "OK" : "FAILED") + " modesPassed=" + passed + "/" + modes.size());
         return ok ? 0 : 1;
+    }
+
+    // ================================================================ 远程混音输出
+
+    /** 在自己的线程上（COM 线程模型干净）开 {@link WasapiRemoteStream}，放 seconds 秒静音。 */
+    static boolean runRemoteOutput(PrintStream o, Supplier<WasapiApi> factory, String mcDevice, double seconds) {
+        o.println("--- remote-output (WASAPI shared, " + seconds + " s, silent; device '" + mcDevice + "', \"\" = default eMultimedia) ---");
+        boolean[] ok = {false};
+        Thread t = new Thread(() -> ok[0] = remoteOutputBody(o, factory.get(), mcDevice, seconds), "RiffCraft-Probe-RemoteOut");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join((long) (seconds * 1000) + 10_000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (t.isAlive()) {
+            o.println("ERROR remote-output thread hung (no return within " + (seconds + 10) + " s)");
+            return false;
+        }
+        return ok[0];
+    }
+
+    private static boolean remoteOutputBody(PrintStream o, WasapiApi api, String mcDevice, double seconds) {
+        WasapiRemoteStream.Hook hook = new WasapiRemoteStream.Hook() {
+            @Override public void beforeMix(long aheadMicros) {}
+            @Override public void stats(String d) { o.println("[remote] " + d); }
+        };
+        WasapiRemoteStream.Mixer silence = (buf, n) -> java.util.Arrays.fill(buf, 0, 2 * n, 0f);
+        WasapiRemoteStream s = new WasapiRemoteStream(api);
+        boolean low = true;
+        try {
+            s.hook(hook);
+            String dev = s.open(mcDevice, true);
+            o.println("[remote] opened '" + dev + "' " + s.stats().describe()
+                    + (s.lowLatencyWhy() == null ? "" : " (shared-low: " + s.lowLatencyWhy() + ")"));
+            long end = System.nanoTime() + (long) (seconds * 1e9);
+            while (System.nanoTime() < end) {
+                int r = s.pump(silence);
+                if (r == S_OK) continue;
+                if (r == WasapiRemoteStream.REOPEN_DEEPER && low) {
+                    o.println("[remote] shared-low starved at its full buffer -> reopening in plain shared mode (as the game does)");
+                    s.close();
+                    s = new WasapiRemoteStream(api);
+                    s.hook(hook);
+                    low = false;
+                    o.println("[remote] reopened '" + s.open(mcDevice, false) + "' " + s.stats().describe());
+                    continue;
+                }
+                o.println("ERROR remote-output pump: " + (r == WasapiRemoteStream.REOPEN_STALLED ? "stalled (events stopped)"
+                        : r == WasapiRemoteStream.REOPEN_DEFAULT_CHANGED ? "default device changed" : name(r)));
+                return false;
+            }
+            s.pump(silence);
+            WasapiRemoteStream.Stats st = s.stats();
+            o.println("PROBE remote-output mode=" + st.mode().label() + " period=" + st.periodFrames() + " buffer=" + st.bufferFrames()
+                    + " fill=" + st.fillTarget() + " floor=" + st.fillFloor() + " starves=" + st.starves() + " tooLarge=" + st.tooLarge()
+                    + " wakes=" + st.wakes() + String.format(Locale.ROOT, " periodMs=%.2f streamLatencyMs=%.2f latencyMs=%.2f",
+                    st.periodMs(), st.streamLatencyMs(), st.latencyMs()));
+            return true;
+        } catch (Throwable e) {
+            o.println("ERROR remote-output: " + e.getMessage());
+            return false;
+        } finally {
+            s.close();
+        }
     }
 
     // ================================================================ 设备

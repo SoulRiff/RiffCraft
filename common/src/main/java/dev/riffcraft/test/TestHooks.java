@@ -107,9 +107,10 @@ public final class TestHooks {
         }
         if (CFG.receiver() && !outputLogged && outputDevice != null && lastOutMicros >= 0) {
             outputLogged = true;
-            LOG.info("[rc-test] backend=remote-output:OpenAL-Soft device='{}' mode=shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS) "
-                            + "queue=[{}] estOutLatencyMs={} (queue ahead + AL_SOFT_source_latency) listenerGain={} (onset detection is before gain)",
-                    outputDevice, outputQueueDesc, fmt(lastOutMicros / 1000.0), RemoteMix.global().listener().gain());
+            LOG.info("[rc-test] backend=remote-output:{} device='{}' mode={} "
+                            + "queue=[{}] estOutLatencyMs={} ({}) listenerGain={} (onset detection is before gain)",
+                    outputBackend, outputDevice, outputMode, outputQueueDesc, fmt(lastOutMicros / 1000.0), outputEstimate,
+                    RemoteMix.global().listener().gain());
         }
     }
 
@@ -181,6 +182,22 @@ public final class TestHooks {
     public static void outputQueue(String desc) { outputQueueDesc = desc; }
 
     private static volatile String outputQueueDesc = "?";
+
+    /**
+     * 远程混音输出用的是哪种设备（OpenAL Soft / WASAPI 共享），打开时由输出线程调。
+     * @param label    backend 行里 remote-output: 后面的名字（"OpenAL-Soft" / "WASAPI-shared"）
+     * @param mode     模式说明
+     * @param estimate estOutLatencyMs 是怎么估的
+     */
+    public static void outputBackend(String label, String mode, String estimate) {
+        outputBackend = label;
+        outputMode = mode;
+        outputEstimate = estimate;
+    }
+
+    private static volatile String outputBackend = "OpenAL-Soft",
+            outputMode = "shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS)",
+            outputEstimate = "queue ahead + AL_SOFT_source_latency";
 
     /**
      * RemoteMixOutput 每混一块之前调：记下这一块的输出延迟估计；正在检测的那一路不在总线上了就换一路。

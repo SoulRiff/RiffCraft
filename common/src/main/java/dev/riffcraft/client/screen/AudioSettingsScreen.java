@@ -110,10 +110,11 @@ public class AudioSettingsScreen extends Screen {
                     .bounds(left, y, 148, 20).build());
             retryButton = addRenderableWidget(Button.builder(Component.translatable("gui.riffcraft.wasapi_retry"), b -> {
                 ClientAudio.ENGINE.retryWasapi();
+                dev.riffcraft.jam.client.LiveJam.retryWasapiOutput();   // 其他玩家的输出也重新试 WASAPI
                 rebuildWidgets();   // 设备列表缓存清了：重新枚举
                 restartIfRunning();
             }).bounds(left + 152, y, 148, 20).build());
-            retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry();
+            retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry() || dev.riffcraft.jam.client.LiveJam.wasapiOutputNeedsRetry();
             y += 24;
             if (lay.statusY() >= 0) y += 11;   // 矮窗口：状态行放到底部信息区，不挤占控件
         }
@@ -263,7 +264,7 @@ public class AudioSettingsScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
-        if (retryButton != null) retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry();
+        if (retryButton != null) retryButton.visible = ClientAudio.ENGINE.wasapiNeedsRetry() || dev.riffcraft.jam.client.LiveJam.wasapiOutputNeedsRetry();
         List<java.util.UUID> now = new ArrayList<>();
         for (HeardPlayers.Row r : HeardPlayers.rows(System.nanoTime(), HEARD_WINDOW_NANOS)) now.add(r.id());
         now = now.subList(0, Math.min(now.size(), rowCap));

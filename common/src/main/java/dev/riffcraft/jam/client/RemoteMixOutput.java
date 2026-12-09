@@ -32,6 +32,9 @@ import static org.lwjgl.openal.ALC10.*;
  * ≈ 一个周期 + 一块，从实际取走的帧数里学，只往大了学），不再写死 4 块；欠载时目标加一块，攒够目标再重新播放。
  * 循环里零分配：缓冲 id 用 int 数组，PCM 用预分配的堆外 ShortBuffer。
  * <p>生命周期（打开/重开/退避/放弃）与设备操作分开：设备是 {@link Device}，测试里用假的。
+ * <p>Windows 上走 WASAPI 路径时（与 AudioEngine 同一条件），设备改由 {@link RemoteOutputSelector} 选：WASAPI 共享模式
+ * （{@link dev.riffcraft.audio.io.wasapi.WasapiRemoteStream}，事件驱动，绕开 OpenAL Soft 约 50 ms 的设备缓冲），
+ * 打不开就回退到下面的 OpenAL 设备并记住（本次游戏）；Mac / Linux 仍然是 OpenAL。
  */
 public final class RemoteMixOutput {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
@@ -51,6 +54,9 @@ public final class RemoteMixOutput {
         boolean pump(RemoteMix.Bus bus);
 
         void close();
+
+        /** pump 自己等设备事件（WASAPI 事件驱动）：循环里不再额外睡 2 ms。 */
+        default boolean blocking() { return false; }
     }
 
     private final RemoteMix.Bus bus;
@@ -67,7 +73,18 @@ public final class RemoteMixOutput {
     private volatile boolean gaveUp;
     private final OutputStatus status = new OutputStatus();
 
-    public RemoteMixOutput(RemoteMix.Bus bus) { this(bus, OpenAlDevice::new); }
+    /** Windows + WASAPI 路径：WASAPI 共享模式（失败回退 OpenAL）；其他系统：OpenAL Soft。 */
+    public RemoteMixOutput(RemoteMix.Bus bus) { this(bus, standardSelector()); }
+
+    /** 与 AudioEngine 走 WASAPI 的条件相同：后端 auto / wasapi，64 位 Windows。 */
+    static RemoteOutputSelector standardSelector() {
+        return new RemoteOutputSelector(
+                () -> dev.riffcraft.audio.AudioEngine.usesWasapi(dev.riffcraft.ClientConfig.BACKEND.get())
+                        && dev.riffcraft.audio.io.wasapi.WasapiBackend.platformSupported(),
+                dev.riffcraft.audio.io.wasapi.NativeWasapiApi::new,
+                () -> dev.riffcraft.platform.Platform.get().configDir().resolve(RemoteOutputSelector.LOCK_FILE),
+                OpenAlDevice::new);
+    }
 
     RemoteMixOutput(RemoteMix.Bus bus, Supplier<Device> devices) {
         this.bus = bus;
@@ -85,6 +102,25 @@ public final class RemoteMixOutput {
     static final class FatalOutputException extends RuntimeException {
         FatalOutputException(String m) { super(m); }
     }
+
+    /** "重试 WASAPI"：清掉远程输出的 WASAPI 回退 / 崩溃禁用；正在播放就立刻重开（用 WASAPI 再试）。 */
+    public synchronized void retryWasapi() {
+        if (!(devices instanceof RemoteOutputSelector sel)) return;
+        sel.retry();
+        Thread t = thread;
+        if (t != null) {
+            deviceChanged.set(true);
+            LockSupport.unpark(t);
+        }
+    }
+
+    /** 主线程每 tick：WASAPI 稳定后删掉崩溃哨兵锁（文件 I/O 不在输出线程上）。 */
+    public void tick(long nowNanos) {
+        if (devices instanceof RemoteOutputSelector sel) sel.tick(nowNanos);
+    }
+
+    /** 远程输出的 WASAPI 回退过 / 被崩溃保护禁用了（K 菜单显示"重试 WASAPI"）。 */
+    public boolean wasapiNeedsRetry() { return devices instanceof RemoteOutputSelector sel && sel.needsRetry(); }
 
     /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
     public OutputStatus status() { return status; }
@@ -204,7 +240,7 @@ public final class RemoteMixOutput {
                     LOG.warn("Remote player audio device disconnected; reopening");
                     return;
                 }
-                LockSupport.parkNanos(2_000_000L);
+                if (!dev.blocking()) LockSupport.parkNanos(2_000_000L);
             }
         } finally {
             dev.close();
@@ -268,7 +304,11 @@ public final class RemoteMixOutput {
             playedFrames = lastPos = 0;
             playing = false;
             LOG.info("Remote player audio output: device frequency={} Hz refresh={} Hz -> queue {}", freq, refresh, sizer.describe());
-            if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
+            if (TestConfig.ACTIVE) {
+                TestHooks.outputBackend("OpenAL-Soft", "shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS)",
+                        "queue ahead + AL_SOFT_source_latency");
+                TestHooks.outputQueue(sizer.describe());
+            }
             return name;
         }
 

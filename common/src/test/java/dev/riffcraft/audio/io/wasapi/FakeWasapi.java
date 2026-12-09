@@ -158,9 +158,18 @@ public final class FakeWasapi implements WasapiApi {
 
     @Override public void closeHandle(long handle) { if (handle != 0) { rel(Kind.EVENT); calls.add("CloseHandle"); } }
 
+    /** 远程混音输出流（一个事件）：waitMode 1 = 超时；否则睡 1 ms 后事件到。 */
     @Override public int waitForSingleObject(long handle, int timeoutMs) {
-        throw new AssertionError("the audio loop waits on both events");
+        waits.incrementAndGet();
+        if (waitMode == 1) return WAIT_TIMEOUT;
+        try { Thread.sleep(1); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        return WAIT_OBJECT_0;
     }
+
+    /** ≥ 0：共享渲染的 GetCurrentPadding 用这个值（模拟引擎取走了多少）；-1 = 缓冲的一半。 */
+    public volatile int renderPadding = -1;
+    /** 渲染写进去的非静音帧数（ReleaseBuffer 计）。 */
+    public final java.util.concurrent.atomic.AtomicLong renderedFrames = new java.util.concurrent.atomic.AtomicLong();
 
     @Override public int waitForTwo(long h0, long h1, int timeoutMs) {
         waits.incrementAndGet();
@@ -361,7 +370,11 @@ public final class FakeWasapi implements WasapiApi {
         @Override public int reset() { calls.add("Reset:" + side()); return S_OK; }
         @Override public int currentPadding() { return renderHr; }
         @Override public int paddingFrames() { return padding(); }
-        int padding() { return started && !"exclusive".equals(initMode) ? bufferFrames / 2 : 0; }
+        int padding() {
+            if (!started || "exclusive".equals(initMode)) return 0;
+            int p = renderPadding;
+            return p >= 0 ? Math.min(p, bufferFrames) : bufferFrames / 2;
+        }
         @Override public ComResult<Capture> captureClient(int maxFrames) {
             if (!initialized) return ComResult.fail(AUDCLNT_E_NOT_INITIALIZED);
             int hr = check("getService:capture");
@@ -425,6 +438,7 @@ public final class FakeWasapi implements WasapiApi {
         @Override public void write(byte[] src, int bytes) {}
         @Override public int releaseBuffer(int frames, int flags) {
             if (flags == AUDCLNT_BUFFERFLAGS_SILENT) { prefilled += frames; calls.add("Prefill:" + frames); }
+            else renderedFrames.addAndGet(frames);
             return S_OK;
         }
         @Override public boolean isDirect() { return true; }
