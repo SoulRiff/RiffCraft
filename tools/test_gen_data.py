@@ -73,7 +73,7 @@ class GenDataTest(unittest.TestCase):
                                "feather", "quartz", "amethyst_shard", "prismarine_shard", "obsidian", "blaze_powder", "white_wool",
                                "glowstone_dust", "kelp", "emerald", "honeycomb", "glow_ink_sac", "nautilus_shell", "repeater",
                                "magma_cream", "snowball", "comparator", "mangrove_planks", "dark_oak_planks", "birch_planks",
-                               "bamboo_planks", "crimson_planks", "cherry_planks", "spruce_planks"}
+                               "bamboo_planks", "crimson_planks", "cherry_planks", "spruce_planks", "black_concrete"}
         known |= {d + "_dye" for d in D.DYES} | {d + "_wool" for d in D.DYES}
 
         def items(v):

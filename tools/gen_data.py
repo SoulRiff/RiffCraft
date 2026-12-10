@@ -26,7 +26,7 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 
 # ------------------------------------------------------------------ 掉落表
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
-               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
+               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger", "recording_desk"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
@@ -163,6 +163,9 @@ def gear_recipes():
     r["patch_cable"] = shapeless("patch_cable", ["string", "copper_ingot", "iron_nugget"], count=2)
     r["speaker_cable"] = shapeless("speaker_cable", ["string", "string", "copper_ingot", "copper_ingot", "black_wool"])
     r["wireless_receiver"] = shaped("wireless_receiver", ["IEI", "IRI"], {"I": "iron_ingot", "E": "ender_pearl", "R": "redstone"})
+    # 录音台：铁锭机身 + 红石电路 + 音符盒（录放头）+ 黑色混凝土台面
+    r["recording_desk"] = shaped("recording_desk", ["CCC", "RNR", "III"],
+                                 {"C": "black_concrete", "R": "redstone", "N": "note_block", "I": "iron_ingot"})
     # 展示方块
     r["guitar_stand"] = shaped("guitar_stand", [" I ", " I ", "I I"], {"I": "iron_ingot"})
     r["guitar_wall_hanger"] = shaped("guitar_wall_hanger", ["I I", "PPP"], {"I": "iron_nugget", "P": "oak_planks"})

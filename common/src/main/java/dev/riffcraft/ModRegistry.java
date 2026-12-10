@@ -145,6 +145,14 @@ public final class ModRegistry {
             R.blockEntity("guitar_display", () -> BlockEntityType.Builder.of(dev.riffcraft.block.GuitarDisplayBlockEntity::new,
                     GUITAR_STAND.get(), GUITAR_WALL_HANGER.get(), GUITAR_DISPLAY_CASE.get()).build(null));
     public static final Reg<BlockItem> WIRELESS_RECEIVER_ITEM = R.blockItem("wireless_receiver", WIRELESS_RECEIVER);
+    // 四轨录音台（J2）：不能被活塞推动——推走会让歌和位置对不上
+    public static final Reg<RecordingDeskBlock> RECORDING_DESK =
+            R.block("recording_desk", () -> new RecordingDeskBlock(BlockBehaviour.Properties.of().strength(1.5f).sound(SoundType.METAL)
+                    .noOcclusion().pushReaction(net.minecraft.world.level.material.PushReaction.BLOCK)));
+    public static final Reg<BlockItem> RECORDING_DESK_ITEM = R.blockItem("recording_desk", RECORDING_DESK);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<RecordingDeskBlockEntity>> RECORDING_DESK_BE =
+            R.blockEntity("recording_desk", () -> BlockEntityType.Builder.of(RecordingDeskBlockEntity::new, RECORDING_DESK.get()).build(null));
 
     // ---------- 连接线 ----------
     public static final Reg<DataComponentType<dev.riffcraft.signal.CableEnd>> CABLE_START =
@@ -243,6 +251,7 @@ public final class ModRegistry {
                 out.accept(PEDALBOARD_MEDIUM_ITEM.get());
                 out.accept(PEDALBOARD_LARGE_ITEM.get());
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
+                out.accept(RECORDING_DESK_ITEM.get());
             }).build());
 
     /** 触发本类与吉他目录的静态注册（须在各加载器触发注册之前调用）。 */

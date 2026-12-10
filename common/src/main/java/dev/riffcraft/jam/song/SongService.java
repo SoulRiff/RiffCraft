@@ -207,6 +207,46 @@ public final class SongService implements SongServerSink {
         }
     }
 
+    /**
+     * 录音台所在区块卸载：只从内存里拿掉，歌留在原处（区块再载入时方块实体会重新登记）。
+     * 进行中的录音作废（录音者已经不在附近了）；songId 不符（该位置已换成别的歌）时什么也不做。
+     */
+    public void unregister(DeskKey key, UUID songId) {
+        Desk d = desks.get(key);
+        if (d == null || !d.songId.equals(songId)) return;
+        abandon(d);
+        desks.remove(key);
+        bySong.remove(d.songId);
+        tracks.evictSong(d.songId);
+    }
+
+    /**
+     * 红石控制（不受权限限制）：powered = 上升沿 → 播放；false = 下降沿 → 停止。
+     * 和按键的 PLAY / STOP 同样处理（停止会作废预备拍 / 录音中的那一条）。
+     * @return true = 状态变了（已广播）。
+     */
+    public boolean redstone(DeskKey key, boolean powered, long now) {
+        Desk d = desks.get(key);
+        if (d == null) return false;
+        String r;
+        if (powered) {
+            if (d.song.startedAtServerMs() >= 0) return false;
+            r = commit(d, d.song.withStartedAt(now));
+        } else {
+            RecordingPhase before = d.phase;
+            abandonIfTiming(d);
+            boolean abandoned = d.phase != before;
+            if (d.song.startedAtServerMs() < 0) {
+                if (abandoned) broadcast(d);
+                return abandoned;
+            }
+            r = commit(d, d.song.withStartedAt(-1));
+        }
+        if (r != null) return false;
+        broadcast(d);
+        return true;
+    }
+
     public Optional<Song> songAt(DeskKey key) {
         Desk d = desks.get(key);
         return d == null ? Optional.empty() : Optional.of(d.song);

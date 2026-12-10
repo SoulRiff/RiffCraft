@@ -28,6 +28,10 @@ Outline data derived from these files is shared under the same licence (CC BY-SA
 琴身与部分琴头的照片测量来源写在 `tools/models/outlines.py` 各条目的注释里（维基共享资源上的照片与矢量图，作者与文件名见注释）。
 Sources for body and other headstock measurements are noted inline in `tools/models/outlines.py`.
 
+## 录音台尺寸 / Recording desk proportions
+四轨录音台（致敬名 Tapewell TW-4）的比例取自公开规格文字，没有使用或描摹任何图片：TASCAM 424MKIII 用户手册的规格页（419 × 115 × 357 mm，[manualsdir.com](https://www.manualsdir.com/manuals/216431/tascam-424mkiii.html?page=44)）和 Sound On Sound 评测里对推子与电平表的描述（[soundonsound.com](https://www.soundonsound.com/reviews/tascam-424-mkiii-414-mkii)）。详见 `tools/gen_desk.py` 开头。
+The Four-Track Recording Desk (tribute name Tapewell TW-4) takes its proportions from published spec text only (no images): the TASCAM 424MKIII manual specifications page and the Sound On Sound review linked above. See the header of `tools/gen_desk.py`.
+
 ## Opus 编解码 / Opus codec (Concentus)
 联机弹奏（jam）的音频编码使用 [Concentus](https://github.com/lostromb/concentus)（`io.github.jaredmdobson:concentus:1.0.2`，Opus 的纯 Java 移植），随 jar 打包并重定位到 `dev.riffcraft.shaded.concentus`。
 Jam audio is encoded with Concentus 1.0.2, a pure-Java port of Opus, bundled and relocated to `dev.riffcraft.shaded.concentus`.

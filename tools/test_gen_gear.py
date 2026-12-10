@@ -395,5 +395,42 @@ class GenGearRestTest(unittest.TestCase):
                         self.assertTrue(os.path.exists(tex_path(ref)), (f, ref))
 
 
+
+class GenDeskTest(unittest.TestCase):
+    """J2 录音台：单格、按规格比例（419 × 115 × 357 mm → 宽 16、深 13.5、后沿高 4.5）、前低后高。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_desk_model_size(self):
+        els = load("block/recording_desk")["elements"]
+        xs = [v for e in els for v in (e["from"][0], e["to"][0])]
+        ys = [v for e in els for v in (e["from"][1], e["to"][1])]
+        zs = [v for e in els for v in (e["from"][2], e["to"][2])]
+        self.assertEqual((min(xs), max(xs)), (0, 16))
+        self.assertEqual(max(zs) - min(zs), 13.5)
+        self.assertTrue(0 <= min(ys) and max(ys) <= 5.0, ys)
+        tiers = sorted((e for e in els if e.get("name", "").startswith("tier")), key=lambda e: e["from"][2])
+        tops = [e["to"][1] for e in tiers]
+        self.assertEqual(tops, sorted(tops))              # 台面从前往后升高（像调音台那样倾斜）
+        self.assertEqual((tops[0], tops[-1]), (2.5, 4.5))
+
+    def test_desk_parts_and_glow(self):
+        els = load("block/recording_desk")["elements"]
+        names = [e.get("name") for e in els]
+        self.assertEqual(names.count("fader"), 5)          # 4 通道 + 总推子
+        self.assertEqual(names.count("transport_key"), 5)
+        for n in ("meter", "counter"):
+            self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in els if e.get("name") == n), n)
+        for ref in load("block/recording_desk")["textures"].values():
+            path = tex_path(ref)
+            self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+
+    def test_desk_blockstate_and_item(self):
+        with open(os.path.join(A, "blockstates", "recording_desk.json"), encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["variants"]), 8)      # 4 朝向 × 有无红石信号
+        self.assertEqual(load("item/recording_desk")["parent"], "riffcraft:block/recording_desk")
+
+
 if __name__ == "__main__":
     unittest.main()
