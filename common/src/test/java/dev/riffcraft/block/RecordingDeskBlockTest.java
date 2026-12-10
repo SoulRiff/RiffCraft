@@ -49,20 +49,28 @@ class RecordingDeskBlockTest {
     void redstoneRisingEdgePlays() {
         RecordingDeskBlock.placed(songs, DESK, PLACER);
         assertTrue(song().startedAtServerMs() < 0, "a new song is stopped");
-        assertTrue(RecordingDeskBlock.signal(songs, DESK, false, true, 5000));
+        assertTrue(RecordingDeskBlock.redstoneLatch(songs, DESK, false, true, 5000), "new POWERED value");
         assertEquals(5000, song().startedAtServerMs());
         // 信号保持不变：不是边沿，不重新开始
-        assertFalse(RecordingDeskBlock.signal(songs, DESK, true, true, 9000));
+        assertTrue(RecordingDeskBlock.redstoneLatch(songs, DESK, true, true, 9000));
         assertEquals(5000, song().startedAtServerMs());
     }
 
     @Test
     void redstoneFallingEdgeStops() {
         RecordingDeskBlock.placed(songs, DESK, PLACER);
-        RecordingDeskBlock.signal(songs, DESK, false, true, 5000);
-        assertTrue(RecordingDeskBlock.signal(songs, DESK, true, false, 7000));
+        RecordingDeskBlock.redstoneLatch(songs, DESK, false, true, 5000);
+        assertFalse(RecordingDeskBlock.redstoneLatch(songs, DESK, true, false, 7000), "new POWERED value");
         assertTrue(song().startedAtServerMs() < 0);
-        assertFalse(RecordingDeskBlock.signal(songs, DESK, false, false, 8000));
+        // 一直没信号：不是边沿，之后按按键播放的歌不会被它停掉
+        songs.redstone(DESK, true, 7500);
+        assertFalse(RecordingDeskBlock.redstoneLatch(songs, DESK, false, false, 8000));
+        assertEquals(7500, song().startedAtServerMs());
+    }
+
+    @Test
+    void latchWorksWithoutService() {
+        assertTrue(RecordingDeskBlock.redstoneLatch(null, DESK, false, true, 0), "POWERED still follows the signal");
     }
 
     @Test

@@ -57,7 +57,7 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext ctx) {
-        // 放在已有信号旁边不算上升沿：记下当前信号，之后的变化才触发
+        // 放在已有信号旁边（或在有信号时新建歌）不会自动播放：新歌是空的，记下当前信号，之后的变化才触发
         return defaultBlockState().setValue(FACING, ctx.getHorizontalDirection().getOpposite())
                 .setValue(POWERED, ctx.getLevel().hasNeighborSignal(ctx.getClickedPos()));
     }
@@ -94,11 +94,9 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
     protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block block, BlockPos from, boolean moving) {
         super.neighborChanged(state, level, pos, block, from, moving);
         if (level.isClientSide) return;
-        boolean was = state.getValue(POWERED), now = level.hasNeighborSignal(pos);
-        if (was == now) return;
-        level.setBlock(pos, state.setValue(POWERED, now), Block.UPDATE_CLIENTS);
-        SongService songs = SongService.get();
-        if (songs != null) signal(songs, DeskKey.of(level, pos), was, now, SongService.nowMs());
+        boolean was = state.getValue(POWERED);
+        boolean powered = redstoneLatch(SongService.get(), DeskKey.of(level, pos), was, level.hasNeighborSignal(pos), SongService.nowMs());
+        if (powered != was) level.setBlock(pos, state.setValue(POWERED, powered), Block.UPDATE_CLIENTS);
     }
 
     @Override
@@ -118,11 +116,13 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
         return songs.create(key, placer);
     }
 
-    /** 红石信号从 was 变为 now：只在边沿上动作。@return true = 是边沿。 */
-    static boolean signal(SongService songs, DeskKey key, boolean was, boolean now, long nowMs) {
-        if (was == now) return false;
-        songs.redstone(key, now, nowMs);
-        return true;
+    /**
+     * 红石锁存：上次信号 was、这次 now；只在边沿上让歌播放 / 停止（songs 为 null 时只跟踪信号）。
+     * @return 新的 POWERED 值。
+     */
+    static boolean redstoneLatch(SongService songs, DeskKey key, boolean was, boolean now, long nowMs) {
+        if (was != now && songs != null) songs.redstone(key, now, nowMs);
+        return now;
     }
 
     /** 拆掉：歌转为孤立。 */

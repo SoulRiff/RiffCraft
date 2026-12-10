@@ -222,29 +222,15 @@ public final class SongService implements SongServerSink {
 
     /**
      * 红石控制（不受权限限制）：powered = 上升沿 → 播放；false = 下降沿 → 停止。
-     * 和按键的 PLAY / STOP 同样处理（停止会作废预备拍 / 录音中的那一条）。
-     * @return true = 状态变了（已广播）。
+     * 与按键 PLAY / STOP 走同一套 {@link #play} / {@link #stop}。
+     * @return true = 执行了（已广播；已经在放 / 已经停着也算）。
      */
     public boolean redstone(DeskKey key, boolean powered, long now) {
         Desk d = desks.get(key);
         if (d == null) return false;
-        String r;
-        if (powered) {
-            if (d.song.startedAtServerMs() >= 0) return false;
-            r = commit(d, d.song.withStartedAt(now));
-        } else {
-            RecordingPhase before = d.phase;
-            abandonIfTiming(d);
-            boolean abandoned = d.phase != before;
-            if (d.song.startedAtServerMs() < 0) {
-                if (abandoned) broadcast(d);
-                return abandoned;
-            }
-            r = commit(d, d.song.withStartedAt(-1));
-        }
-        if (r != null) return false;
-        broadcast(d);
-        return true;
+        String r = powered ? play(d, now) : stop(d);
+        if (r == null) broadcast(d);
+        return r == null;
     }
 
     public Optional<Song> songAt(DeskKey key) {
@@ -295,12 +281,9 @@ public final class SongService implements SongServerSink {
                 abandon(d);
                 yield null;
             }
-            case PLAY -> s.startedAtServerMs() >= 0 ? null : commit(d, s.withStartedAt(now));
+            case PLAY -> play(d, now);
+            case STOP -> stop(d);
             // 作废进行中的录音可能恢复歌的开始时刻，所以之后读 d.song，不用上面的 s
-            case STOP -> {
-                abandonIfTiming(d);
-                yield d.song.startedAtServerMs() < 0 ? null : commit(d, d.song.withStartedAt(-1));
-            }
             case REWIND -> {
                 abandonIfTiming(d);
                 yield d.song.startedAtServerMs() < 0 ? null : commit(d, d.song.withStartedAt(now));   // 停着就已经在开头
@@ -330,6 +313,17 @@ public final class SongService implements SongServerSink {
         };
         if (r == null) broadcast(d);
         return r;
+    }
+
+    /** 播放：已经在放就不动（不回到开头）。不广播。 */
+    private String play(Desk d, long now) {
+        return d.song.startedAtServerMs() >= 0 ? null : commit(d, d.song.withStartedAt(now));
+    }
+
+    /** 停止：预备拍 / 录音中的那一条作废（可能恢复歌的开始时刻，所以之后读 d.song）。不广播。 */
+    private String stop(Desk d) {
+        abandonIfTiming(d);
+        return d.song.startedAtServerMs() < 0 ? null : commit(d, d.song.withStartedAt(-1));
     }
 
     private String record(Desk d, Actor a, PlayerView v, long now) {

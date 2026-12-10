@@ -71,7 +71,7 @@ ALL6 = ("north", "south", "east", "west", "up", "down")
 def _top(z0, z1, extra):
     """一级台阶的顶面贴图：u = 16 − x，v = z1 − z（面上 rotation 180，字头朝后、从正面读）。"""
     D = z1 - z0
-    cw, ch = 32, int(D * 2)
+    ch = int(D * 2)
 
     def paint(i, j):
         if j == 0 or j == ch - 1:
@@ -121,7 +121,7 @@ def _bridge_tier(img, z1):
 def _meter_face():
     """电平表窗（正面）：4 轨 + 左右总线共 6 条横向 LED 柱，左低右高：绿 → 黄 → 红。"""
     W, Hh = METER[1] - METER[0], METER_Y[1] - METER_Y[0]
-    cw, ch = int(W * 2), int(Hh * 2)
+    cw = int(W * 2)
 
     def paint(i, j):
         if i in (0, cw - 1):                     # 左右窗框
@@ -183,7 +183,8 @@ def _counter_top():
 
 def _key_top(rgb):
     """走带键顶面：前沿略亮，左右各一像素暗缝（相邻的键才分得开）。"""
-    img = Gr.face(1, 2, lambda i, j: (Gr.shade(rgb, 1.15) if j == 3 else rgb, "plastic", 140 if j == 3 else 132))
+    front_row = 3                              # 键面 1 × 2 单位 = 2 × 4 格，最后一行（v 最大）是朝向观众的前沿
+    img = Gr.face(1, 2, lambda i, j: (Gr.shade(rgb, 1.15) if j == front_row else rgb, "plastic", 140 if j == front_row else 132))
     for u in (0.0625, 0.9375):
         Gr.mark(img, u, 0, 1, 2 * Gr.PX, Gr.shade(rgb, 0.45))
     return img
