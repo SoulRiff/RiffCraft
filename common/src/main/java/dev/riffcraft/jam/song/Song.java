@@ -35,6 +35,12 @@ public record Song(UUID id, String name, int bpm, int bars, boolean metronome, U
     /** 一个 loop 的采样数（48 kHz，4/4）。 */
     public long loopSamples() { return (long) bars * 4 * 60 * SAMPLE_RATE / bpm; }
 
+    /** 一小节（= 预备拍）的毫秒数，取整。服务器状态机和客户端倒计时共用。 */
+    public long barMs() { return Math.round(240_000.0 / bpm); }
+
+    /** 一个 loop 的毫秒数（不取整）。 */
+    public double loopMs() { return loopSamples() * 1000.0 / SAMPLE_RATE; }
+
     public Song withName(String v) { return new Song(id, v, bpm, bars, metronome, leader, members, tracks, startedAtServerMs); }
     public Song withBpm(int v) { return new Song(id, name, v, bars, metronome, leader, members, tracks, startedAtServerMs); }
     public Song withBars(int v) { return new Song(id, name, bpm, v, metronome, leader, members, tracks, startedAtServerMs); }

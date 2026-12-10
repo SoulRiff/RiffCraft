@@ -275,6 +275,172 @@ def elements():
     return els
 
 
+# ------------------------------------------------------------------ 界面面板（Task 7：录音台操作面板，实物面板风格）
+# 一张 16 × 12 单位（128 × 96 贴图像素）的正面图：与方块同一套颜色和材质，走带键、BPM / 小节数码管窗、
+# 状态液晶窗、8 条通道条（胶带名签、M / S 键、推子槽、删除键）、底下一排乐队成员键 / 清空键 / 翻页键。
+# 会变的东西（数码管的数字、推子帽、指示灯、文字）由 Java 端在这些位置上画；这里只出底板，位置写进 panels/recording_desk.txt。
+# 坐标都是贴图像素（细节层每单位 8 像素），矩形 (x0, y0, x1, y1) 右下不含。
+
+PANEL_W, PANEL_H = 16, 12
+TAPE = (214, 206, 180)       # 胶带名签（调音台上贴纸胶带写音轨名的习惯）
+WELL = (24, 24, 26)          # 按键 / 显示窗周围的凹槽
+KEY_MUTE = (96, 98, 104)
+KEY_DEL = (84, 70, 70)
+
+STRIP_X0, STRIP_W = 4, 15    # 8 条通道条：x = 4 + 15k
+STRIP_Y = (37, 88)           # 通道条区域（成员弹窗盖在这里）
+
+# 走带键：倒回开头、停止、播放、录音（观众从左到右）
+TRANSPORT = (("rew", 92), ("stop", 100), ("play", 108), ("rec", 116))
+KEY_Y = (4, 16)
+
+# 小符号（1 = 亮），比 pixfont 更小的键面图案
+GLYPH = {
+    "rew": ["10001", "10011", "10111", "10011", "10001"],
+    "stop": ["111", "111", "111"],
+    "play": ["100", "110", "111", "110", "100"],
+    "rec": ["01110", "11111", "11111", "11111", "01110"],
+    "plus": ["010", "111", "010"],
+    "minus": ["111"],
+    "x": ["101", "010", "101"],
+    "prev": ["001", "011", "111", "011", "001"],
+    "next": ["100", "110", "111", "110", "100"],
+    "metro": ["00100", "00100", "01010", "01010", "11111"],
+}
+
+
+def _fill(img, x0, y0, x1, y1, rgb, mat="plastic", h=128):
+    px, cv = img.load(), img.info["pbr"]
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            px[x, y] = tuple(rgb) + (255,)
+            cv.set(x, y, mat, h)
+
+
+def _glyph(img, rows, cx, cy, rgb):
+    """把小符号按中心 (cx, cy) 盖上去（贴图像素）。"""
+    w, hh = len(rows[0]), len(rows)
+    x0, y0 = int(round(cx - w / 2)), int(round(cy - hh / 2))
+    for j, row in enumerate(rows):
+        for i, c in enumerate(row):
+            if c == "1":
+                _fill(img, x0 + i, y0 + j, x0 + i + 1, y0 + j + 1, rgb, "plastic", 150)
+
+
+def _key(img, x0, y0, x1, y1, rgb, glyph=None, ink=INK):
+    """轻触键：四周 1 像素凹槽（与相邻键共用）、上沿亮一行、下沿暗一行，中间印符号。"""
+    _fill(img, x0, y0, x1, y1, WELL, "plastic", 112)
+    _fill(img, x0 + 1, y0 + 1, x1 - 1, y1 - 1, rgb, "plastic", 140)
+    _fill(img, x0 + 1, y0 + 1, x1 - 1, y0 + 2, Gr.shade(rgb, 1.2), "plastic", 144)
+    _fill(img, x0 + 1, y1 - 2, x1 - 1, y1 - 1, Gr.shade(rgb, 0.75), "plastic", 136)
+    if glyph:
+        _glyph(img, GLYPH[glyph] if isinstance(glyph, str) and glyph in GLYPH else glyph,
+               (x0 + x1) / 2, (y0 + y1) / 2, ink)
+
+
+def _window(img, x0, y0, x1, y1, rgb=LCD):
+    """显示窗：外圈凹槽 + 深色玻璃。"""
+    _fill(img, x0, y0, x1, y1, WELL, "plastic", 112)
+    _fill(img, x0 + 1, y0 + 1, x1 - 1, y1 - 1, rgb, "glass", 124)
+
+
+def _label(img, s, cx, y):
+    Gr.text(img, s, cx / Gr.PX, y / Gr.PX, INK)
+
+
+def panel_texture():
+    """返回 (贴图, rects)。rects 按 Java 端 RecordingDeskLayout 的名字。"""
+    W, H = PANEL_W * Gr.PX, PANEL_H * Gr.PX
+    img = Gr.face(PANEL_W, PANEL_H, lambda i, j: (PANEL, "black_metal", 128))
+    # 外沿一圈倒角
+    for x0, y0, x1, y1 in ((0, 0, W, 1), (0, H - 1, W, H), (0, 0, 1, H), (W - 1, 0, W, H)):
+        _fill(img, x0, y0, x1, y1, Gr.shade(PANEL, 0.8), "black_metal", 116)
+    rects = []
+
+    def put(name, r):
+        rects.append((name,) + tuple(r))
+
+    # 顶排：BPM 数码管（3 位）、速度旋钮、小节数码管（2 位）、小节旋钮、节拍器键、走带键
+    for name, r in (("bpm", (4, 4, 28, 16)), ("bars", (44, 4, 60, 16))):
+        _window(img, *r, rgb=(20, 10, 10))      # 红色数码管的暗红底
+        put(name, r)
+    for cx, label in ((16, "BPM"), (52, "BARS"), (83, "CLICK")):
+        _label(img, label, cx, 17.5)
+    for cx in (36, 68):                          # 旋钮外圈的刻度环底座
+        _fill(img, cx - 5, 5, cx + 5, 15, Gr.shade(PANEL, 0.9), "black_metal", 124)
+    metro = (78, 4, 88, 16)
+    _key(img, *metro, KEY, "metro")
+    put("metro", metro)
+    for name, x in TRANSPORT:
+        r = (x, KEY_Y[0], x + 8, KEY_Y[1])
+        _key(img, *r, KEY_REC if name == "rec" else KEY, name)
+        put(name, r)
+    # 指示灯（灯座）：节拍器、播放、录音键上方
+    for name, x in (("led_metro", 81), ("led_play", 110), ("led_rec", 118)):
+        r = (x, 1, x + 4, 3)
+        _fill(img, r[0] - 1, 0, r[2] + 1, 4, WELL, "plastic", 112)
+        _fill(img, *r, (60, 20, 18), "glass", 124)
+        put(name, r)
+
+    # 状态液晶窗
+    status = (4, 23, 124, 35)
+    _window(img, *status)
+    put("status", status)
+
+    # 通道条
+    y0, y1 = STRIP_Y
+    put("strips", (STRIP_X0, y0, STRIP_X0 + 8 * STRIP_W, y1))
+    for k in range(8):
+        x = STRIP_X0 + k * STRIP_W
+        if k:
+            _fill(img, x, y0, x + 1, y1 - 1, Gr.shade(PANEL, 0.7), "black_metal", 120)   # 通道之间的分隔线
+        name = (x + 1, 37, x + 14, 45)
+        _fill(img, *name, TAPE, "matte", 132)
+        _fill(img, name[0], name[3] - 1, name[2], name[3], Gr.shade(TAPE, 0.85), "matte", 130)
+        put(f"name{k}", name)
+        mute, solo = (x + 1, 47, x + 7, 54), (x + 8, 47, x + 14, 54)
+        _key(img, *mute, KEY_MUTE, ["10001", "11011", "10101", "10001"])          # M
+        _key(img, *solo, KEY_MUTE, ["011", "100", "010", "001", "110"])           # S
+        put(f"mute{k}", mute)
+        put(f"solo{k}", solo)
+        fader = (x + 2, 56, x + 13, 80)
+        _fill(img, x + 6, 57, x + 9, 79, SLOT, "plastic", 108)                    # 推子槽
+        for t in range(0, 23, 4):                                                 # 槽左边的刻度
+            _fill(img, x + 3, 57 + t, x + 5, 58 + t, INK, "plastic", 150)
+        put(f"fader{k}", fader)
+        delete = (x + 4, 81, x + 11, 87)
+        _key(img, *delete, KEY_DEL, "x")
+        put(f"delete{k}", delete)
+
+    # 底排：加 / 减乐队成员、成员名单窗、清空、翻页
+    bottom = 88, 95
+    for name, x0, x1, g in (("add", 4, 12, "plus"), ("remove", 13, 21, "minus")):
+        r = (x0, bottom[0], x1, bottom[1])
+        _key(img, *r, KEY, g)
+        put(name, r)
+    band = (23, bottom[0], 93, bottom[1])
+    _window(img, *band)
+    put("band", band)
+    clear = (95, bottom[0], 109, bottom[1])
+    _key(img, *clear, KEY_DEL)
+    Gr.text(img, "CLR", (clear[0] + clear[2]) / 2 / Gr.PX, (bottom[0] + 1) / Gr.PX, INK)
+    put("clear", clear)
+    for name, x0, x1, g in (("prev", 111, 117, "prev"), ("next", 118, 124, "next")):
+        r = (x0, bottom[0], x1, bottom[1])
+        _key(img, *r, KEY, g)
+        put(name, r)
+    return img, rects
+
+
+def panel():
+    """录音台操作面板：贴图 + panels/recording_desk.txt（两个旋钮：0 = 速度，1 = 小节数）。"""
+    import gen_gear
+    img, rects = panel_texture()
+    knob = ((36 / Gr.PX, 10 / Gr.PX, 0.5, 0, "tempo", (200, 200, 196), (20, 20, 20), INK),
+            (68 / Gr.PX, 10 / Gr.PX, 0.5, 1, "bars", (200, 200, 196), (20, 20, 20), INK))
+    gen_gear.write_panel(DESK_ID, Gr.write_texture(img), (0, 0, PANEL_W, PANEL_H), knob, rects=rects)
+
+
 def _blockstate():
     """朝向 × 红石信号：信号只用于检测边沿，外观不变。"""
     v = {}
@@ -289,6 +455,7 @@ def _blockstate():
 def desk():
     Gr.write_model(f"block/{DESK_ID}", elements(), textures(), {"parent": "minecraft:block/block"})
     _blockstate()
+    panel()
     with open(os.path.join(Gr.ASSETS, "models", "item", DESK_ID + ".json"), "w", encoding="utf-8") as fh:
         json.dump({"parent": f"{Gr.MOD}:block/{DESK_ID}"}, fh, indent=1)
 

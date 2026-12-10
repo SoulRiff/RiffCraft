@@ -57,9 +57,10 @@ SCREEN_GREEN = (70, 235, 110)
 PANEL_DIR = os.path.join(Gr.ASSETS, "panels")
 
 
-def write_panel(dev_id, tex_ref, crop, knobs, switch=None, led=None, screen=None):
+def write_panel(dev_id, tex_ref, crop, knobs, switch=None, led=None, screen=None, rects=None):
     """写 assets/riffcraft/panels/<id>.txt（纯文本，Java 端 PanelLayout 解析）。坐标单位：贴图像素（细节层，每单位 8 像素）。
-    knobs: [(u, v, 半径单位, 参数下标, 名字键或 None, 帽色, 指针色, 刻度色)]，u/v/半径都是"单位"，这里换算成像素。"""
+    knobs: [(u, v, 半径单位, 参数下标, 名字键或 None, 帽色, 指针色, 刻度色)]，u/v/半径都是"单位"，这里换算成像素。
+    rects: [(名字, x0, y0, x1, y1)]，已经是贴图像素（录音台这类多控件面板的按键、显示窗），按顺序写成 rect 行。"""
     P = Gr.PX
     lines = [f"texture {tex_ref}", "crop " + " ".join(str(int(round(c * P))) for c in crop)]
     for u, v, r, idx, name, cap, ptr, tick in knobs:
@@ -70,6 +71,8 @@ def write_panel(dev_id, tex_ref, crop, knobs, switch=None, led=None, screen=None
         lines.append("led " + " ".join(f"{c * P:g}" for c in led))
     if screen:
         lines.append("screen " + " ".join(f"{c * P:g}" for c in screen))
+    for name, *r in rects or ():
+        lines.append(f"rect {name} " + " ".join(f"{c:g}" for c in r))
     os.makedirs(PANEL_DIR, exist_ok=True)
     with open(os.path.join(PANEL_DIR, dev_id + ".txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

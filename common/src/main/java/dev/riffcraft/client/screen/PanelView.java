@@ -88,6 +88,52 @@ public final class PanelView {
         if (on) g.fill(x + (int) (led[0] * s) - s, y + (int) (led[1] * s) - s, x + (int) (led[2] * s) + s, y + (int) (led[3] * s) + s, 0x40F03028);
     }
 
+    /** 指示灯（任意颜色，argb 为亮时颜色；灭时是它的暗色）。led = 贴图像素 {x0, y0, x1, y1}。 */
+    public static void drawLed(GuiGraphics g, float[] led, boolean on, int argb, int x, int y, int s) {
+        if (led == null) return;
+        int x0 = x + (int) (led[0] * s), y0 = y + (int) (led[1] * s), x1 = x + (int) (led[2] * s), y1 = y + (int) (led[3] * s);
+        g.fill(x0, y0, x1, y1, on ? argb : 0xFF000000 | shade(argb & 0xFFFFFF, 0.3f));
+        if (on) g.fill(x0 - s, y0 - s, x1 + s, y1 + s, 0x40000000 | (argb & 0xFFFFFF));
+    }
+
+    /** 七段数码管每一位亮哪几段（位 0..6 = a b c d e f g）。 */
+    private static final int[] SEGMENTS = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    /** 一位数字 5 × 9 贴图像素，位间距 2。 */
+    private static final int DIGIT_W = 5, DIGIT_H = 9, DIGIT_GAP = 2;
+
+    /**
+     * 七段数码管：在贴图像素矩形 win（显示窗外沿，含 1 像素凹槽）里右对齐画 digits 位数字，
+     * 不亮的段画成暗影（真数码管的"8"底影）。value < 0 时全部不亮。
+     */
+    public static void drawSevenSeg(GuiGraphics g, float[] win, int digits, int value, int on, int off, int x, int y, int s) {
+        int innerW = (int) (win[2] - win[0]) - 2, innerH = (int) (win[3] - win[1]) - 2;
+        int w = digits * DIGIT_W + (digits - 1) * DIGIT_GAP;
+        int u0 = (int) win[0] + 1 + (innerW - w + 1) / 2, v0 = (int) win[1] + 1 + (innerH - DIGIT_H + 1) / 2;
+        String text = value < 0 ? "" : Integer.toString(value);
+        for (int d = 0; d < digits; d++) {
+            int idx = text.length() - digits + d;          // 右对齐：前面不足的位只画底影
+            int mask = idx >= 0 ? SEGMENTS[text.charAt(idx) - '0'] : 0;
+            int u = u0 + d * (DIGIT_W + DIGIT_GAP);
+            for (int seg = 0; seg < 7; seg++) segment(g, x, y, s, u, v0, seg, (mask >> seg & 1) != 0 ? on : off);
+        }
+    }
+
+    private static void segment(GuiGraphics g, int x, int y, int s, int u, int v, int seg, int argb) {
+        switch (seg) {
+            case 0 -> span(g, x, y, s, u + 1, v, 3, 1, argb);                  // a
+            case 1 -> span(g, x, y, s, u + 4, v + 1, 1, 3, argb);              // b
+            case 2 -> span(g, x, y, s, u + 4, v + 5, 1, 3, argb);              // c
+            case 3 -> span(g, x, y, s, u + 1, v + 8, 3, 1, argb);              // d
+            case 4 -> span(g, x, y, s, u, v + 5, 1, 3, argb);                  // e
+            case 5 -> span(g, x, y, s, u, v + 1, 1, 3, argb);                  // f
+            default -> span(g, x, y, s, u + 1, v + 4, 3, 1, argb);             // g
+        }
+    }
+
+    private static void span(GuiGraphics g, int x, int y, int s, int u, int v, int w, int h, int argb) {
+        g.fill(x + u * s, y + v * s, x + (u + w) * s, y + (v + h) * s, argb);
+    }
+
     private static void cell(GuiGraphics g, int x, int y, int s, int u, int v, int argb) {
         g.fill(x + u * s, y + v * s, x + (u + 1) * s, y + (v + 1) * s, argb);
     }

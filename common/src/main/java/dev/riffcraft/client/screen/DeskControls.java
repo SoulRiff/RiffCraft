@@ -1,0 +1,79 @@
+package dev.riffcraft.client.screen;
+
+import dev.riffcraft.jam.net.SongPayloads.Op;
+import dev.riffcraft.jam.net.SongPayloads.RecPhase;
+import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongPermissions;
+import dev.riffcraft.jam.song.SongPermissions.Role;
+import dev.riffcraft.jam.song.TrackMeta;
+
+import java.util.UUID;
+
+/**
+ * 录音台面板上哪些控件可用（纯逻辑，不依赖客户端）。权限判断全部转给服务器用的同一套
+ * {@link SongPermissions}，这里不重复规则，只加上界面自己的两条：录音键在别人录音时变灰、BPM / 小节数在有音轨后锁定
+ * （锁定规则同样来自 {@link Song#settingsLocked()}）。
+ * <p><b>OP</b>：客户端不知道自己的 OP 等级，一律按 opLevel2 = false 判断，所以 OP（服务器视同队长）在这里只看到
+ * 自己真实角色（多半是成员或外人）的控件；但他发的命令服务器照样接受。
+ */
+public final class DeskControls {
+    private final Song song;
+    private final UUID viewer;
+    private final UUID recorder;
+    private final RecPhase phase;
+
+    public DeskControls(SongState state, UUID viewer) {
+        this.song = state.song();
+        this.viewer = viewer;
+        this.recorder = state.recorder();
+        this.phase = state.phase();
+    }
+
+    private boolean may(Op op, UUID target) { return SongPermissions.allowed(song, viewer, false, op, target); }
+
+    public Role role() { return SongPermissions.role(song, viewer, false); }
+
+    /** 录音键此刻发的命令：空闲时开录，录音者自己按则是停止（作废）这一条。 */
+    public Op recordOp() { return phase == RecPhase.IDLE ? Op.RECORD : Op.STOP_RECORD; }
+
+    /** 录音键可按：空闲时有录音权限；有人在录时只有录音者自己能按（停止）。队长要打断别人用停止键。 */
+    public boolean recordKey() {
+        if (phase == RecPhase.IDLE) return may(Op.RECORD, null);
+        return viewer.equals(recorder) && may(Op.STOP_RECORD, null);
+    }
+
+    /** 走带键：PLAY / STOP / REWIND。 */
+    public boolean transport(Op op) { return may(op, null); }
+
+    public boolean mute(TrackMeta t) { return may(Op.MUTE, t.id()); }
+
+    public boolean solo(TrackMeta t) { return may(Op.SOLO, t.id()); }
+
+    public boolean volume(TrackMeta t) { return may(Op.VOLUME, t.id()); }
+
+    public boolean delete(TrackMeta t) { return may(Op.DELETE_TRACK, t.id()); }
+
+    /** BPM 旋钮：能改设置，且还没有音轨。 */
+    public boolean tempo() { return may(Op.SET_SETTINGS, null) && !song.settingsLocked(); }
+
+    /** 小节数旋钮：同 BPM。 */
+    public boolean bars() { return tempo(); }
+
+    /** 节拍器开关：能改设置就行（有音轨也能开关）。 */
+    public boolean metronome() { return may(Op.SET_SETTINGS, null); }
+
+    public boolean clear() { return may(Op.CLEAR, null); }
+
+    public boolean rename() { return may(Op.RENAME, null); }
+
+    public boolean addMember() { return may(Op.ADD_MEMBER, null); }
+
+    public boolean removeMember() { return may(Op.REMOVE_MEMBER, null); }
+
+    /** 导出 WAV：Task 11 接上之前一律不可用。 */
+    public boolean export() { return false; }
+
+    /** 是自己录的音轨（界面上名字换个颜色）。 */
+    public boolean own(TrackMeta t) { return t.recorder().equals(viewer); }
+}

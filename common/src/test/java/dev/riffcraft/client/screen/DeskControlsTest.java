@@ -1,0 +1,120 @@
+package dev.riffcraft.client.screen;
+
+import dev.riffcraft.jam.net.SongPayloads.Op;
+import dev.riffcraft.jam.net.SongPayloads.RecPhase;
+import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongPermissions.Role;
+import dev.riffcraft.jam.song.TrackMeta;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 录音台面板上哪些控件可用（与服务器同一套 SongPermissions）。 */
+class DeskControlsTest {
+    static final BlockPos POS = new BlockPos(0, 64, 0);
+    static final UUID LEADER = new UUID(0, 1), MEMBER = new UUID(0, 2), MEMBER2 = new UUID(0, 4), OUTSIDER = new UUID(0, 3);
+
+    static TrackMeta track(UUID id, UUID recorder) {
+        return new TrackMeta(id, recorder, "p" + recorder.getLeastSignificantBits(), "", 100, 48000, 1f, false, false,
+                Vec3.ZERO, 0f, "", 0, 0, true, new byte[0], "", false);
+    }
+
+    static final UUID T_LEADER = new UUID(7, 1), T_MEMBER = new UUID(7, 2);
+
+    static Song song(boolean withTracks) {
+        Song s = Song.create(new UUID(9, 9), LEADER).withMembers(Set.of(LEADER, MEMBER, MEMBER2));
+        return withTracks ? s.withTracks(List.of(track(T_LEADER, LEADER), track(T_MEMBER, MEMBER))) : s;
+    }
+
+    static SongState idle(Song s) { return new SongState(POS, s, null, RecPhase.IDLE, -1); }
+
+    static TrackMeta t(Song s, UUID id) { return s.tracks().stream().filter(x -> x.id().equals(id)).findFirst().orElseThrow(); }
+
+    @Test
+    void controlsDisabledByRole() {
+        Song s = song(true);
+        // 外人：只能看
+        DeskControls out = new DeskControls(idle(s), OUTSIDER);
+        assertEquals(Role.OUTSIDER, out.role());
+        assertFalse(out.recordKey());
+        assertFalse(out.transport(Op.PLAY));
+        assertFalse(out.transport(Op.STOP));
+        assertFalse(out.transport(Op.REWIND));
+        assertFalse(out.mute(t(s, T_MEMBER)));
+        assertFalse(out.solo(t(s, T_MEMBER)));
+        assertFalse(out.volume(t(s, T_MEMBER)));
+        assertFalse(out.delete(t(s, T_MEMBER)));
+        assertFalse(out.metronome());
+        assertFalse(out.rename());
+        assertFalse(out.addMember());
+        assertFalse(out.removeMember());
+        assertFalse(out.clear());
+
+        // 成员：走带、静音 / 独奏、只能调 / 删自己的轨；不能改设置、改名、管成员、清空
+        DeskControls mem = new DeskControls(idle(s), MEMBER);
+        assertEquals(Role.MEMBER, mem.role());
+        assertTrue(mem.recordKey());
+        assertEquals(Op.RECORD, mem.recordOp());
+        assertTrue(mem.transport(Op.PLAY));
+        assertTrue(mem.transport(Op.STOP));
+        assertTrue(mem.transport(Op.REWIND));
+        assertTrue(mem.mute(t(s, T_LEADER)));
+        assertTrue(mem.solo(t(s, T_LEADER)));
+        assertTrue(mem.volume(t(s, T_MEMBER)));
+        assertTrue(mem.delete(t(s, T_MEMBER)));
+        assertFalse(mem.volume(t(s, T_LEADER)), "not own track");
+        assertFalse(mem.delete(t(s, T_LEADER)), "not own track");
+        assertFalse(mem.tempo());
+        assertFalse(mem.bars());
+        assertFalse(mem.metronome());
+        assertFalse(mem.rename());
+        assertFalse(mem.addMember());
+        assertFalse(mem.removeMember());
+        assertFalse(mem.clear());
+
+        // 队长：全部；但有音轨后 BPM / 小节数锁定（节拍器开关不锁）
+        DeskControls lead = new DeskControls(idle(s), LEADER);
+        assertEquals(Role.LEADER, lead.role());
+        assertTrue(lead.volume(t(s, T_MEMBER)));
+        assertTrue(lead.delete(t(s, T_MEMBER)));
+        assertTrue(lead.metronome());
+        assertTrue(lead.rename());
+        assertTrue(lead.addMember());
+        assertTrue(lead.removeMember());
+        assertTrue(lead.clear());
+        assertFalse(lead.tempo(), "locked once there are tracks");
+        assertFalse(lead.bars(), "locked once there are tracks");
+        DeskControls fresh = new DeskControls(idle(song(false)), LEADER);
+        assertTrue(fresh.tempo());
+        assertTrue(fresh.bars());
+
+        // 导出 WAV：Task 11 之前对谁都不可用
+        assertFalse(lead.export());
+    }
+
+    @Test
+    void recordGreyedWhileOtherRecording() {
+        Song s = song(true);
+        for (RecPhase ph : new RecPhase[]{RecPhase.COUNT_IN, RecPhase.RECORDING, RecPhase.UPLOADING}) {
+            SongState st = new SongState(POS, s, MEMBER, ph, 1000);
+            DeskControls other = new DeskControls(st, MEMBER2);
+            assertFalse(other.recordKey(), ph + ": another member is recording");
+            assertFalse(new DeskControls(st, LEADER).recordKey(), ph + ": leader uses STOP, not REC, for someone else's take");
+            assertFalse(new DeskControls(st, OUTSIDER).recordKey());
+            // 录音者自己：录音键变成"停止录音"
+            DeskControls me = new DeskControls(st, MEMBER);
+            assertTrue(me.recordKey(), ph.name());
+            assertEquals(Op.STOP_RECORD, me.recordOp());
+            // 走带键不受录音影响
+            assertTrue(other.transport(Op.STOP));
+        }
+        assertTrue(new DeskControls(idle(s), MEMBER2).recordKey(), "free again when idle");
+    }
+}

@@ -18,6 +18,11 @@ public final class ClientAccess {
 
     public static void openPedalBlockScreen(BlockPos pos) { Minecraft.getInstance().setScreen(new PedalScreen(pos)); }
 
+    /** 录音台操作面板（状态由服务器在右键时单独发来，面板从 DeskStates 实时读）。 */
+    public static void openRecordingDesk(BlockPos pos) {
+        Minecraft.getInstance().setScreen(new dev.riffcraft.client.screen.RecordingDeskScreen(pos));
+    }
+
     /** 效果器板上某个槽位的效果器：调旋钮。 */
     public static void openBoardPedalScreen(BlockPos board, int slot) { Minecraft.getInstance().setScreen(new PedalScreen(board, slot)); }
 }

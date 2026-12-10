@@ -256,6 +256,7 @@ public final class ClientHooks {
         ClientAudio.prewarm();
         LiveJam.onLogin();
         dev.riffcraft.jam.clock.ClockClient.onLogin();
+        dev.riffcraft.jam.client.DeskClient.onLogin();
     }
 
     public static void onLogout() {
@@ -263,5 +264,6 @@ public final class ClientHooks {
         RemoteStates.clear();
         LiveJam.onLogout();
         dev.riffcraft.jam.clock.ClockClient.onLogout();
+        dev.riffcraft.jam.client.DeskClient.onLogout();
     }
 }

@@ -1,7 +1,6 @@
 package dev.riffcraft.block;
 
 import com.mojang.serialization.MapCodec;
-import dev.riffcraft.RiffCraft;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import net.minecraft.core.BlockPos;
@@ -31,7 +30,7 @@ import java.util.UUID;
 /**
  * 四轨录音台：一台录音台 = 一首歌（歌存在世界目录，方块实体只记歌的 UUID）。
  * 放置者成为队长；拆掉时歌移到 orphaned/。红石：上升沿 = 播放，下降沿 = 停止，不受权限限制。
- * 右键打开的操作面板在 Task 7 做，这里暂时只保证有歌。
+ * 右键：服务端保证有歌并把当前状态立即发给这个玩家；客户端打开操作面板（RecordingDeskScreen，不用容器菜单）。
  */
 public class RecordingDeskBlock extends HorizontalDirectionalBlock implements EntityBlock {
     public static final MapCodec<RecordingDeskBlock> CODEC = simpleCodec(RecordingDeskBlock::new);
@@ -82,10 +81,12 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (!level.isClientSide && level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be) {
+        if (level.isClientSide) {
+            dev.riffcraft.client.ClientAccess.openRecordingDesk(pos);
+        } else if (level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be) {
             be.ensureSong(player.getUUID());       // 例如 /setblock 放出来的录音台：第一个右键的人当队长
-            RiffCraft.LOG.debug("Recording desk at {} used by {} (song {}); panel comes in Task 7",
-                    pos, player.getGameProfile().getName(), be.songId());
+            SongService songs = SongService.get();
+            if (songs != null) songs.sendState(DeskKey.of(level, pos), player.getUUID());   // 不等补发，面板马上有内容
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

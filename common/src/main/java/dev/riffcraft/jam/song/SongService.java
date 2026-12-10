@@ -70,6 +70,12 @@ public final class SongService implements SongServerSink {
     public static final double MAX_OFFSET = RECORD_RANGE + 2;
     /** 每隔多久检查一次"新走进 64 格的玩家"并补发状态。 */
     static final long SYNC_INTERVAL_MS = 500;
+    /**
+     * 心跳：每隔这么久把每台录音台的状态重发给附近所有人（状态没变也发）。
+     * 客户端据此判断录音台还在（DeskStates.STALE_MS 内没收到就当作过期，关掉面板）；
+     * 区块卸载、走出 64 格、服务器卡住时不会有 SongRemoved，只能靠它。
+     */
+    public static final long HEARTBEAT_MS = 2000;
     /** 被限速时各处理函数返回的原因（同一个对象，测试可以用 == 比）。 */
     public static final String RATE_LIMITED = "rate limited";
 
@@ -148,6 +154,7 @@ public final class SongService implements SongServerSink {
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
     private final TrackServer tracks;
     private long nextSync;
+    private long nextHeartbeat = Long.MIN_VALUE;
 
     public SongService(SongStore store, Supplier<SongLimits> limits, Broadcaster out) {
         this.store = store;
@@ -231,6 +238,12 @@ public final class SongService implements SongServerSink {
         String r = powered ? play(d, now) : stop(d);
         if (r == null) broadcast(d);
         return r == null;
+    }
+
+    /** 右键打开面板时：立刻把当前状态单独发给这个玩家（不等补发 / 心跳）。该位置没有录音台时什么也不做。 */
+    public void sendState(DeskKey key, UUID player) {
+        Desk d = desks.get(key);
+        if (d != null) out.send(player, state(d));
     }
 
     public Optional<Song> songAt(DeskKey key) {
@@ -337,8 +350,8 @@ public final class SongService implements SongServerSink {
         if (s.loopSamples() > (long) lim.maxTrackSeconds() * Song.SAMPLE_RATE) return "loop longer than maxTrackSeconds";
         if (totalBytes(s) >= lim.maxBytesPerSong()) return "song size limit";
 
-        long bar = Math.round(240_000.0 / s.bpm());
-        double loopMs = s.loopSamples() * 1000.0 / Song.SAMPLE_RATE;
+        long bar = s.barMs();
+        double loopMs = s.loopMs();
         long start;
         if (s.startedAtServerMs() >= 0 && !s.tracks().isEmpty()) {
             // 在放：下一轮开头，且留得出完整 1 小节预备拍
@@ -541,6 +554,12 @@ public final class SongService implements SongServerSink {
     /** 推进录音状态机，检查作废条件，给新走近的玩家补发状态。players 返回 null 表示不在线。 */
     public void tick(long now, Function<UUID, PlayerView> players) {
         for (Desk d : new ArrayList<>(desks.values())) advance(d, now, players);
+        if (nextHeartbeat == Long.MIN_VALUE) {
+            nextHeartbeat = now + HEARTBEAT_MS;      // 第一次 tick 只定时，不发
+        } else if (now >= nextHeartbeat) {
+            nextHeartbeat = now + HEARTBEAT_MS;
+            for (Desk d : desks.values()) broadcast(d);
+        }
         if (now >= nextSync) {
             nextSync = now + SYNC_INTERVAL_MS;
             for (Desk d : desks.values()) syncNewcomers(d);

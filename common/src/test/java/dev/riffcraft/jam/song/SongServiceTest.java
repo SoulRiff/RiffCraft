@@ -208,6 +208,37 @@ class SongServiceTest {
     }
 
     @Test
+    void sendStateGoesStraightToThatPlayer() {
+        newSong();
+        sent.clear();
+        svc.sendState(DESK, OUTSIDER.id());
+        assertEquals(1, sent.size());
+        assertEquals(OUTSIDER.id(), sent.get(0).to());
+        var st = (SongPayloads.SongState) sent.get(0).msg();
+        assertEquals(DESK.pos(), st.pos());
+        assertEquals(song(), st.song());
+        sent.clear();
+        svc.sendState(new DeskKey(OW, DESK.pos().above()), OUTSIDER.id());
+        assertTrue(sent.isEmpty(), "no desk there");
+    }
+
+    @Test
+    void heartbeatResendsStateToEveryoneNearby() {
+        newSong();
+        nearby.add(OUTSIDER.id());
+        nearby.add(MEMBER.id());
+        tick(1000);
+        sent.clear();
+        tick(1000 + SongService.HEARTBEAT_MS - 1);
+        assertTrue(sent.isEmpty(), "not before the heartbeat");
+        tick(1000 + SongService.HEARTBEAT_MS);
+        var to = sent.stream().filter(s -> s.msg() instanceof SongPayloads.SongState).map(Sent::to).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of(OUTSIDER.id(), MEMBER.id()), to);
+        assertTrue(SongService.HEARTBEAT_MS * 2 < dev.riffcraft.jam.client.DeskStates.STALE_MS,
+                "clients treat a desk as stale after missing two heartbeats");
+    }
+
+    @Test
     void abandonsOnDisconnect() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));

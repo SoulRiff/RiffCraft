@@ -13,6 +13,8 @@ class PanelUiTest {
             switch 0 56 64 104
             led 28 4 36 8
             screen 12 8 52 28
+            rect play 92 4 100 16
+            rect name0 5 37 18 45
             """;
 
     @Test
@@ -32,6 +34,9 @@ class PanelUiTest {
         assertNotNull(p.led());
         assertNotNull(p.screen());
         assertNull(PanelLayout.parse("texture a\ncrop 0 0 1 1\nknob 1 1 1 0 - 000000 ffffff ffffff\n").knobs().get(0).name());
+        assertEquals(java.util.List.of("play", "name0"), java.util.List.copyOf(p.rects().keySet()), "file order kept");
+        assertArrayEquals(new float[]{92, 4, 100, 16}, p.rects().get("play"));
+        assertTrue(PanelLayout.parse("texture a\ncrop 0 0 1 1\n").rects().isEmpty());
     }
 
     @Test
