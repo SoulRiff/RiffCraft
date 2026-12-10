@@ -49,6 +49,43 @@ class ClockSyncTest {
         assertTrue(ok >= 180, ok + "/200 within 5 ms");
     }
 
+    /** 服务器时钟比本机快 ppm：跑 15 分钟（按实际发包节奏），返回进服 120 秒后每次检查的误差（ms）。 */
+    private static double[] driftRun(long seed, double ppm) {
+        Random r = new Random(seed);
+        ClockSync s = new ClockSync();
+        ClockPingSchedule sched = new ClockPingSchedule();
+        long off = 1234 * MS;
+        java.util.function.LongUnaryOperator server = c -> (long) ((c - BASE) * (1 + ppm * 1e-6)) + BASE + off;
+        java.util.List<Double> errs = new java.util.ArrayList<>();
+        for (long t = BASE; t < BASE + 15 * 60_000 * MS; t += 10 * MS) {
+            if (!sched.due(t)) continue;
+            long up = (20 + r.nextInt(101)) * MS + r.nextInt(1_000_000);
+            long down = (20 + r.nextInt(101)) * MS + r.nextInt(1_000_000);
+            long recv = t + up + down;
+            s.onPong(t, Math.floorDiv(server.applyAsLong(t + up), MS), recv);
+            long check = recv + 1_000 * MS;   // 两次 ping 之间
+            if (check - BASE >= 120_000 * MS) errs.add(Math.abs(s.serverNowNanos(check) - server.applyAsLong(check)) / 1e6);
+        }
+        double[] e = errs.stream().mapToDouble(Double::doubleValue).sorted().toArray();
+        assertTrue(e.length > 300);
+        return e;
+    }
+
+    @Test
+    void tracksDriftingClocks() {
+        // 两边单调时钟相对漂移 ±100 ppm，单程 20–120 ms 抖动，按真实节奏（260 ms × 8，之后每 2 秒）跑 15 分钟。
+        // 界限：p50 < 2.5 ms、p95 < 6 ms、单次 < 15 ms（60 个随机种子扫描：p50 最差 2.06，max 最差 10.9；p95 约 7% 的种子超过 6）
+        long seed = 11;
+        for (double ppm : new double[]{+100, -100, 0}) {
+            double[] e = driftRun(seed++, ppm);
+            double p50 = e[e.length / 2], p95 = e[(int) (e.length * 0.95)], max = e[e.length - 1];
+            String msg = ppm + " ppm: p50=" + p50 + " p95=" + p95 + " max=" + max;
+            assertTrue(p50 < 2.5, msg);
+            assertTrue(p95 < 6, msg);
+            assertTrue(max < 15, msg);
+        }
+    }
+
     @Test
     void ignoresAsymmetricOutliers() {
         Random r = new Random(7);
@@ -113,13 +150,13 @@ class ClockSyncTest {
         assertEquals(BASE + 7 * 260 * MS, lastFast);
         // 服务器按 1 秒固定窗口限 4 次：任何 1 秒内最多 4 个
         for (int i = 0; i + 4 < pings.size(); i++) assertTrue(pings.get(i + 4) - pings.get(i) >= 1_000 * MS);
-        for (; t < lastFast + 5_000 * MS; t += 10 * MS) assertFalse(p.due(t));
+        for (; t < lastFast + 2_000 * MS; t += 10 * MS) assertFalse(p.due(t));
         assertTrue(p.due(t));
-        assertFalse(p.due(t + 4_950 * MS));
-        assertTrue(p.due(t + 5_000 * MS));
+        assertFalse(p.due(t + 1_990 * MS));
+        assertTrue(p.due(t + 2_000 * MS));
         p.reset();
-        assertTrue(p.due(t + 5_010 * MS));
-        assertFalse(p.due(t + 5_260 * MS));
-        assertTrue(p.due(t + 5_270 * MS));
+        assertTrue(p.due(t + 2_010 * MS));
+        assertFalse(p.due(t + 2_260 * MS));
+        assertTrue(p.due(t + 2_270 * MS));
     }
 }
