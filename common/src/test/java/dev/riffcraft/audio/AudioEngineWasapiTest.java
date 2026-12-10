@@ -534,6 +534,16 @@ class AudioEngineWasapiTest {
         assertNull(e.wasapiLockouts, "the lock-out store was created from wasapiNeedsRetry()");
     }
 
+    /** 假的 Minecraft 声音引擎：在"客户端线程"上直接跑，记录重载次数。 */
+    private static class FakeMcSound implements AudioEngine.MinecraftSound {
+        final AtomicBoolean loaded;
+        final AtomicInteger reloads = new AtomicInteger();
+        FakeMcSound(boolean loaded) { this.loaded = new AtomicBoolean(loaded); }
+        @Override public boolean loaded() { return loaded.get(); }
+        @Override public void reload() { reloads.incrementAndGet(); loaded.set(true); }
+        @Override public void onClientThread(Runnable r) { r.run(); }
+    }
+
     /** Windows 实测：独占 JAM BUDDY 时用户把系统默认播放设备换成它（Minecraft 跟随默认）→ 引擎重开成共享，不锁定。 */
     @Test
     void defaultPlaybackDeviceMovingOntoTheExclusiveRenderReopensShared() throws Exception {
@@ -541,24 +551,59 @@ class AudioEngineWasapiTest {
         f.multimediaDefaultRender = "ren-0";
         AudioEngine e = engine(f);
         e.setMinecraftOutputDevice(() -> "");
-        start(e, IN, OUT, 128);
-        waitFor(() -> "OK".equals(e.status()) && e.wasapiState().active() != null);
-        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
-        f.multimediaDefaultRender = "ren-1";
-        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
-                && e.wasapiState().active().render() != WasapiMode.EXCLUSIVE);
-        assertTrue(e.wasapiLockouts.isEmpty(), "no lockout");
-        assertFalse(e.wasapiNeedsRetry());
-        e.stop();
-        e.shutdown();
+        // Minecraft 先察觉默认设备变了、在被独占的设备上重启声音失败（loaded=false），之后不会自己再试
+        FakeMcSound mc = new FakeMcSound(false);
+        e.setMinecraftSound(mc);
+        try {
+            start(e, IN, OUT, 128);
+            waitFor(() -> "OK".equals(e.status()) && e.wasapiState().active() != null);
+            assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+            assertEquals(0, mc.reloads.get(), "a normal start never touches Minecraft's sound engine");
+            f.multimediaDefaultRender = "ren-1";
+            waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
+                    && e.wasapiState().active().render() != WasapiMode.EXCLUSIVE);
+            assertTrue(e.wasapiLockouts.isEmpty(), "no lockout");
+            assertFalse(e.wasapiNeedsRetry());
+            waitFor(() -> mc.reloads.get() == 1);
+            e.stop();
+            e.shutdown();
+            waitFor(() -> f.totalLive() == 0);
+            // 换回去：下次打开又是独占
+            f.multimediaDefaultRender = "ren-0";
+            start(e, IN, OUT, 128);
+            waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
+            assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+            assertEquals(1, mc.reloads.get(), "restarted exactly once");
+        } finally {
+            e.stop();
+            e.shutdown();
+        }
         waitFor(() -> f.totalLive() == 0);
-        // 换回去：下次打开又是独占
-        f.multimediaDefaultRender = "ren-0";
-        start(e, IN, OUT, 128);
-        waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
-        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
-        e.stop();
-        e.shutdown();
-        waitFor(() -> f.totalLive() == 0);
+    }
+
+    @Test
+    void minecraftSoundRestartOnlyAfterADefaultDeviceReopenThatEndedShared() {
+        for (AudioEngine.Reopen r : AudioEngine.Reopen.values()) {
+            for (WasapiMode m : WasapiMode.values()) {
+                boolean expected = r == AudioEngine.Reopen.DEFAULT_DEVICE && m != WasapiMode.EXCLUSIVE;
+                assertEquals(expected, AudioEngine.shouldRestartMinecraftSound(r, m), r + " / " + m);
+            }
+            assertFalse(AudioEngine.shouldRestartMinecraftSound(r, null), "no render mode known");
+        }
+    }
+
+    @Test
+    void minecraftSoundIsRestartedOnlyWhenItIsOff() {
+        FakeMcSound on = new FakeMcSound(true);
+        assertFalse(AudioEngine.restartMinecraftSoundIfOff(on));
+        assertEquals(0, on.reloads.get(), "a working sound engine is left alone (a reload would cut every sound)");
+        FakeMcSound off = new FakeMcSound(false);
+        assertTrue(AudioEngine.restartMinecraftSoundIfOff(off));
+        assertEquals(1, off.reloads.get());
+        FakeMcSound broken = new FakeMcSound(false) {
+            @Override public boolean loaded() { throw new IllegalStateException("no client"); }
+        };
+        assertFalse(AudioEngine.restartMinecraftSoundIfOff(broken), "errors are swallowed");
+        assertEquals(0, broken.reloads.get());
     }
 }

@@ -133,7 +133,7 @@ public final class RemoteMixOutput {
     /** 远程输出的 WASAPI 回退过 / 被崩溃保护禁用了（K 菜单显示"重试 WASAPI"）。 */
     public boolean wasapiNeedsRetry() { return devices instanceof RemoteOutputSelector sel && sel.needsRetry(); }
 
-    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
+    /** 当前状态（OK / RETRYING / WAITING / GAVE_UP + 原因），任意线程可读。 */
     public OutputStatus status() { return status; }
 
     public boolean running() { return thread != null; }
@@ -210,6 +210,7 @@ public final class RemoteMixOutput {
                 wait = REOPEN_NANOS;
             } catch (RetrySoonException e) {
                 wait = REOPEN_NANOS;   // 原因由设备记（只记第一次）；failures 不变，退避不增长
+                synchronized (this) { if (thread == me) status.waiting(e.getMessage()); }   // K 菜单：等设备，不是"打不开"
             } catch (FatalOutputException e) {
                 synchronized (this) {
                     // 只有设备没换过、也没被 stop/重启替换时才放弃；否则这次失败作废，接着用新设备试

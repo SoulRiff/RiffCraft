@@ -13,6 +13,10 @@ description='''
 Plug your audio interface into Minecraft: guitars, amp stacks, pedals and pedalboards.
 '''
 
+# 两个加载器共用的 mixin（common 里，目前只有客户端的访问器）
+[[mixins]]
+config="riffcraft-common.mixins.json"
+
 [[dependencies.riffcraft]]
 modId="neoforge"
 type="required"

@@ -366,7 +366,7 @@ public class AudioSettingsScreen extends Screen {
         }
         int stColor = switch (os.state()) {
             case OK -> 0xFF80C080;
-            case RETRYING -> 0xFFE0C040;
+            case RETRYING, WAITING -> 0xFFE0C040;
             case GAVE_UP -> 0xFFE06060;
             case OFF -> 0xFF888888;
         };

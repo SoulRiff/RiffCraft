@@ -31,8 +31,10 @@ class ExclusiveDefaultDeviceTest {
         WasapiBackend b = open(f, "");
         try {
             assertEquals(WasapiMode.EXCLUSIVE, b.renderMode());
-            Thread.sleep(1300);
+            int enumerators = f.enumerators.get();
+            Thread.sleep(2300);
             assertFalse(b.renderDefaultConflict(), "default is elsewhere: no conflict");
+            assertEquals(enumerators, f.enumerators.get(), "the 1 s check reuses the stream's enumerator");
             f.multimediaDefaultRender = "ren-1";   // 用户把默认播放设备换成 JAM BUDDY
             waitFor(b::renderDefaultConflict, 3000);
             assertEquals(WasapiBackend.Health.OK, b.health(), "the stream itself is fine; the engine decides to reopen");

@@ -129,6 +129,7 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
         fallbackReason = "";
         warned = false;
         badReopens = 0;
+        inUseRetries = 0;
     }
 
     /** 主线程每 tick：WASAPI 稳定跑满 5 秒后删掉哨兵锁（文件 I/O 不在输出线程上做）。 */
@@ -220,6 +221,7 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                                 + "retrying WASAPI every second");
                     throw new RemoteMixOutput.RetrySoonException(String.valueOf(t.getMessage()));
                 }
+                if (hr == WasapiIds.AUDCLNT_E_DEVICE_IN_USE) inUseRetries = 0;   // 这一轮用完了；下一次被占用重新给 30 次
                 if (reopen && WasapiRemoteStream.transientFailure(hr)) {
                     // 重开时设备暂时不在 / 被占用：这一次先用 OpenAL，下次重开再试 WASAPI（不粘住）
                     LOG.info("Remote player audio: WASAPI reopen failed ({}); using OpenAL until the next reopen", t.getMessage());

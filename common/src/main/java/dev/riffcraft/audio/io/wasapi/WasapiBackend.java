@@ -134,6 +134,8 @@ public final class WasapiBackend implements AutoCloseable {
         /** 渲染端点 id；Minecraft 跟随系统默认设备（minecraftDevice 为空或找不到）。 */
         String renDevId;
         boolean mcFollowsDefault;
+        /** 打开时建的枚举器：留到 teardown（和设备同寿命），独占渲染时每秒查默认设备复用它。 */
+        WasapiApi.Enumerator en;
 
         boolean anyExclusive() { return capMode == WasapiMode.EXCLUSIVE || renMode == WasapiMode.EXCLUSIVE; }
     }
@@ -403,19 +405,14 @@ public final class WasapiBackend implements AutoCloseable {
     /** eMultimedia 默认渲染设备是不是现在独占着的渲染设备（Minecraft / OpenAL Soft 跟着它走）。出错按"不是"。 */
     private boolean defaultIsRenderDevice(Stream st) {
         try {
-            ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
-            if (!er.ok()) return false;
-            WasapiApi.Enumerator en = er.value();
+            WasapiApi.Enumerator en = st.en;
+            if (en == null) return false;
+            ComResult<WasapiApi.Device> dr = en.defaultDevice(E_RENDER, E_MULTIMEDIA);
+            if (!dr.ok()) return false;
             try {
-                ComResult<WasapiApi.Device> dr = en.defaultDevice(E_RENDER, E_MULTIMEDIA);
-                if (!dr.ok()) return false;
-                try {
-                    return st.renDevId.equals(dr.value().id());
-                } finally {
-                    dr.value().release();
-                }
+                return st.renDevId.equals(dr.value().id());
             } finally {
-                en.release();
+                dr.value().release();
             }
         } catch (Throwable t) {
             return false;
@@ -455,15 +452,12 @@ public final class WasapiBackend implements AutoCloseable {
         ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
         if (!er.ok()) return "device enumerator: " + name(er.hr());
         WasapiApi.Enumerator en = er.value();
-        try {
-            String err = resolve(en, st, o, true);
-            if (err != null) return err;
-            err = resolve(en, st, o, false);
-            if (err != null) return err;
-        } finally {
-            en.release();
-        }
-        String err = probeSide(st, true);
+        st.en = en;   // 失败返回时由 teardown 释放
+        String err = resolve(en, st, o, true);
+        if (err != null) return err;
+        err = resolve(en, st, o, false);
+        if (err != null) return err;
+        err = probeSide(st, true);
         if (err != null) return "capture: " + err;
         err = probeSide(st, false);
         if (err != null) return "render: " + err;
@@ -868,6 +862,7 @@ public final class WasapiBackend implements AutoCloseable {
         releaseStreamObjects(st);
         if (st.capDev != null) { st.capDev.release(); st.capDev = null; }
         if (st.renDev != null) { st.renDev.release(); st.renDev = null; }
+        if (st.en != null) { st.en.release(); st.en = null; }
     }
 
     // ================================================================ 状态（任何线程）

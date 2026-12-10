@@ -114,7 +114,7 @@ public final class AudioEngine implements Runnable {
     private volatile java.util.function.Supplier<String> minecraftOutputDevice = () -> "";
     private CaptureStallPolicy wasapiStalls = new CaptureStallPolicy();
     /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
-    private enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG, DEFAULT_DEVICE }
+    enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG, DEFAULT_DEVICE }
     /** 看门狗刚锁定了哪个设备（界面提示一次后清掉）。 */
     private final java.util.concurrent.atomic.AtomicReference<UnstableNotice> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
 
@@ -287,6 +287,51 @@ public final class AudioEngine implements Runnable {
     /** Minecraft 声音设置里的输出设备（"" = 系统默认）：WASAPI 渲染不在这个设备上独占。 */
     public void setMinecraftOutputDevice(java.util.function.Supplier<String> source) {
         minecraftOutputDevice = source == null ? () -> "" : source;
+    }
+
+    /**
+     * Minecraft 自己的声音引擎（客户端由 ClientAudio 提供；测试里是假的）。用途：Windows 默认播放设备换到吉他独占着的设备上时，
+     * Minecraft 先察觉、在那个设备上重启声音失败（"Turning off sounds &amp; music"，loaded=false），之后它不会自己再试
+     * （它记下了新的默认设备名，下次比较时"没变"）。引擎把吉他输出改成共享之后替它重启一次。
+     */
+    public interface MinecraftSound {
+        boolean loaded();
+        void reload();
+        /** 在客户端主线程上执行（SoundManager 只能在那里动）。 */
+        void onClientThread(Runnable r);
+    }
+
+    private volatile MinecraftSound minecraftSound;
+
+    public void setMinecraftSound(MinecraftSound s) { minecraftSound = s; }
+
+    /** 只有"默认设备挪到独占渲染上"的重开、而且重开后渲染不再独占时，才去看 Minecraft 的声音引擎。 */
+    static boolean shouldRestartMinecraftSound(Reopen reopen, dev.riffcraft.audio.io.wasapi.WasapiMode render) {
+        return reopen == Reopen.DEFAULT_DEVICE && render != null && render != dev.riffcraft.audio.io.wasapi.WasapiMode.EXCLUSIVE;
+    }
+
+    /** 客户端线程上：声音引擎关着才重启（开着时重启会把所有声音掐断一下）。返回是否重启了；出错不抛。 */
+    static boolean restartMinecraftSoundIfOff(MinecraftSound s) {
+        try {
+            if (s.loaded()) return false;
+            LOG.info("Minecraft's sound engine is off (it failed to start on the default playback device while the guitar "
+                    + "output held it exclusively); the guitar output is shared now, restarting Minecraft's sound once");
+            s.reload();
+            return true;
+        } catch (Throwable t) {
+            LOG.warn("Could not restart Minecraft's sound engine: {}", t.toString());
+            return false;
+        }
+    }
+
+    private void requestMinecraftSoundRestart() {
+        MinecraftSound s = minecraftSound;
+        if (s == null) return;
+        try {
+            s.onClientThread(() -> restartMinecraftSoundIfOff(s));
+        } catch (Throwable t) {
+            LOG.warn("Could not schedule a restart of Minecraft's sound engine: {}", t.toString());
+        }
     }
 
     private String minecraftDevice() {
@@ -782,6 +827,7 @@ public final class AudioEngine implements Runnable {
         }
         if (wasapiReopen == Reopen.WATCHDOG)   // 重开成功了才提示，措辞按被怪那一侧的实际模式（共享低延迟 / 共享）
             wasapiUnstableNotice.set(new UnstableNotice(wdDevice, unstableMessageKey(wdCapture ? wb.captureMode() : wb.renderMode())));
+        if (shouldRestartMinecraftSound(wasapiReopen, wb.renderMode())) requestMinecraftSoundRestart();
         wasapiReopen = Reopen.NONE;
         backendName = "WASAPI";
         actualInput = wb.inputName();

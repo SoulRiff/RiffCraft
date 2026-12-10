@@ -493,6 +493,7 @@
  "gui.riffcraft.others_output.off": "空闲（附近有人弹奏时打开）",
  "gui.riffcraft.others_output.ok": "正常",
  "gui.riffcraft.others_output.retrying": "打不开，正在重试",
+ "gui.riffcraft.others_output.waiting": "等待设备（正被占用）",
  "gui.riffcraft.others_output.gave_up": "不可用（在 选项 › 音乐和声音 › 设备 里换个设备可重试）",
  "message.riffcraft.remote_output_gave_up": "RiffCraft：无法另开一路音频输出来播放其他玩家的声音——在 选项 › 音乐和声音 › 设备 里换一下设备即可重试",
  "gui.riffcraft.bt_handsfree": "这是蓝牙耳机的通话模式：音质差、延迟高。请改用有线设备，或只把耳机的「Stereo」一项当输出。",

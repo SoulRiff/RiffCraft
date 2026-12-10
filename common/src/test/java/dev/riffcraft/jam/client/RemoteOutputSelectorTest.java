@@ -278,6 +278,7 @@ class RemoteOutputSelectorTest {
         assertEquals(0, openalOpens(), "no OpenAL: it would fail on the same exclusively held device and back off");
         assertFalse(sel.fallback());
         assertTrue(fake.clients.size() >= 3, "retried about every second: " + fake.clients.size());
+        assertEquals(OutputStatus.State.WAITING, out.status().state(), "the K menu says it is waiting for the device");
         long t0 = System.nanoTime();
         fake.clearFail("initialize:render:shared-low");
         fake.clearFail("initialize:render:shared");
@@ -304,6 +305,62 @@ class RemoteOutputSelectorTest {
         }
         assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retries);
         assertEquals(1, openalOpens(), "after the cap: the normal path (OpenAL)");
+    }
+
+    /** 一次打开：RetrySoon → "retry"，打开成功 → "ok"（关掉），走了 OpenAL → "openal"。 */
+    private static String openOnce(RemoteOutputSelector sel) {
+        RemoteMixOutput.Device d = sel.get();
+        try {
+            d.open("");
+            return sel.active().equals(RemoteOutputSelector.WASAPI_LABEL) ? "ok" : "openal";
+        } catch (RemoteMixOutput.RetrySoonException e) {
+            return "retry";
+        } finally {
+            d.close();
+        }
+    }
+
+    private static int retriesUntilSomethingElse(RemoteOutputSelector sel) {
+        int n = 0;
+        while (n <= RemoteOutputSelector.MAX_IN_USE_RETRIES && "retry".equals(openOnce(sel))) n++;
+        return n;
+    }
+
+    @Test void retryButtonGivesTheInUseRetriesAFreshStart() {
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        RemoteOutputSelector sel = selector();
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retriesUntilSomethingElse(sel), "cap reached, then OpenAL");
+        sel.retry();
+        assertEquals("retry", openOnce(sel), "after 'Retry WASAPI' the in-use retries start over");
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES - 1, retriesUntilSomethingElse(sel));
+        sel.retry();
+        for (int i = 0; i < 10; i++) assertEquals("retry", openOnce(sel));
+        sel.retry();   // 中途按"重试 WASAPI"：也是从头算
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retriesUntilSomethingElse(sel));
+    }
+
+    @Test void aSuccessResetsTheInUseRetries() {
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        RemoteOutputSelector sel = selector();
+        for (int i = 0; i < RemoteOutputSelector.MAX_IN_USE_RETRIES - 1; i++) assertEquals("retry", openOnce(sel));
+        fake.clearFail("initialize:render:shared-low");
+        fake.clearFail("initialize:render:shared");
+        assertEquals("ok", openOnce(sel));
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retriesUntilSomethingElse(sel), "a full set of retries again");
+    }
+
+    @Test void eachInUseEpisodeAfterTheCapGetsItsOwnRetries() {
+        RemoteOutputSelector sel = selector();
+        assertEquals("ok", openOnce(sel));   // 开过一次：之后的失败按"重开"处理（OpenAL 只用这一次，不粘住）
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retriesUntilSomethingElse(sel), "first episode, then OpenAL once");
+        assertFalse(sel.fallback(), "a reopen failure is not sticky");
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retriesUntilSomethingElse(sel), "next episode: a full set again");
     }
 
     private static void waitFor(BooleanSupplier c) throws InterruptedException {
