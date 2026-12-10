@@ -186,6 +186,7 @@ public final class ClientHooks {
         RemoteStates.tick();
         sendPlayState();
         LiveJam.onTick();
+        dev.riffcraft.jam.clock.ClockClient.onTick();
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 
@@ -254,11 +255,13 @@ public final class ClientHooks {
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onLogin();
         ClientAudio.prewarm();
         LiveJam.onLogin();
+        dev.riffcraft.jam.clock.ClockClient.onLogin();
     }
 
     public static void onLogout() {
         ClientAudio.shutdown();
         RemoteStates.clear();
         LiveJam.onLogout();
+        dev.riffcraft.jam.clock.ClockClient.onLogout();
     }
 }

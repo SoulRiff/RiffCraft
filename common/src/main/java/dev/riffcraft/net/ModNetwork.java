@@ -35,6 +35,45 @@ public final class ModNetwork {
                 dev.riffcraft.jam.net.LiveAudioRelay::onClientPacket);
         n.toClientOptional(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioConfig.TYPE, dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioConfig.CODEC,
                 dev.riffcraft.jam.net.LiveAudioRelay::onClientConfig);
+        // J2 时钟同步：同样是可选频道，没有它的旧客户端/服务器照样能连
+        n.toServerOptional(ClockPing.TYPE, ClockPing.CODEC, ModNetwork::handleClockPing);
+        n.toClientOptional(ClockPong.TYPE, ClockPong.CODEC, ModNetwork::handleClockPong);
+    }
+
+    /** 客户端 → 服务端：时钟同步 ping，带发出时的本机 nanoTime（服务器原样带回）。 */
+    public record ClockPing(long clientNanos) implements CustomPacketPayload {
+        public static final Type<ClockPing> TYPE = new Type<>(RiffCraft.id("clock_ping"));
+        public static final StreamCodec<ByteBuf, ClockPing> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_LONG, ClockPing::clientNanos,
+                ClockPing::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** 服务端 → 客户端：回 ping，带服务器单调毫秒（System.nanoTime() / 10⁶）。 */
+    public record ClockPong(long clientNanos, long serverMs) implements CustomPacketPayload {
+        public static final Type<ClockPong> TYPE = new Type<>(RiffCraft.id("clock_pong"));
+        public static final StreamCodec<ByteBuf, ClockPong> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_LONG, ClockPong::clientNanos,
+                ByteBufCodecs.VAR_LONG, ClockPong::serverMs,
+                ClockPong::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** 每个玩家每秒最多回 4 个 pong。 */
+    private static final java.util.Map<Player, RateLimiter> CLOCK_PING_LIMIT = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static void handleClockPing(ClockPing msg, ServerPlayer p) {
+        if (!CLOCK_PING_LIMIT.computeIfAbsent(p, k -> new RateLimiter(4, 1000)).allow(System.currentTimeMillis())) return;
+        if (!Platform.get().network().canSend(p, ClockPong.TYPE)) return;
+        Platform.get().network().sendToPlayer(p, new ClockPong(msg.clientNanos(), System.nanoTime() / 1_000_000));
+    }
+
+    private static void handleClockPong(ClockPong msg) {
+        dev.riffcraft.jam.clock.ClockClient.onPong(msg);
     }
 
     /** 客户端 → 服务端：我是否在演奏、当前电平（0～15）。 */

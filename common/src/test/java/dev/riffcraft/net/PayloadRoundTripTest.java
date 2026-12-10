@@ -40,6 +40,9 @@ class PayloadRoundTripTest {
         roundTrip(ModNetwork.Stomp.CODEC, new ModNetwork.Stomp(pos, 5));
         roundTrip(ModNetwork.AmpParam.CODEC, new ModNetwork.AmpParam(pos, 6, 1.0f));
         roundTrip(ModNetwork.PedalParam.CODEC, new ModNetwork.PedalParam(true, 1, 0.5f));
+        roundTrip(ModNetwork.ClockPing.CODEC, new ModNetwork.ClockPing(-8_123_456_789_012L));
+        roundTrip(ModNetwork.ClockPing.CODEC, new ModNetwork.ClockPing(Long.MAX_VALUE));
+        roundTrip(ModNetwork.ClockPong.CODEC, new ModNetwork.ClockPong(Long.MIN_VALUE, 987_654_321L));
     }
 
     private static byte[] bytes(int n, int fill) {
@@ -145,11 +148,12 @@ class PayloadRoundTripTest {
         ModNetwork.register(n);
         String m = RiffCraft.MODID + ":";
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
-                m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up"), Set.copyOf(n.toServer));
-        assertEquals(7, n.toServer.size());
-        assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config"), n.toClient);
-        // 0.1.0 和 0.1.1 能互相连接：只有实时音频的三个包是可选的，原来的 7 个保持必需
-        assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config"), n.optional);
+                m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping"), Set.copyOf(n.toServer));
+        assertEquals(8, n.toServer.size());
+        assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong"), n.toClient);
+        // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
+        assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
+                m + "clock_ping", m + "clock_pong"), n.optional);
     }
 
     @Test
