@@ -42,3 +42,9 @@ Mac 本机 Fabric，零网络延迟：链路输入 → 混音交出 中位 121�
 蓝牙设备（WH-1000XM5）会标 bluetooth=true，编码/无线延迟（100–200 ms）不在估算里。
 剩下的大头：抖动缓冲 ~60（设计值）+ "rest"（凑帧、两帧一包 40 ms、编解码、网络）36–57 ms，轮间波动主要来自包相位。
 一包一帧（约省 20 ms、包数翻倍）：用户 2026-12-09 决定保持两帧一包，不改。
+
+### Windows 真吉他联机实测（2026-12-10，0.1.1 / mp-test4，三客户端同机约 9 分钟）
+- Beacon→Listener：丢包 2.6%（多数在三端刚进服加载时），mix 中位 142.2、到扬声器中位约 154 ms；Listener 全程 underruns/ringSqueeze/ringStretch/jbDup 0，WASAPI 远端输出 starves 0。
+- 真吉他端（JAM BUDDY 独占 3 ms 周期，往返估算 18 ms）：前 4 分钟 glitches 1、underruns 7，之后不再增加；无断开。
+- 发现：测试中把 Windows 默认播放设备改成正被吉他独占的 JAM BUDDY 时，Minecraft 自己报 Invalid device 关掉声音，远端 WASAPI 打开得到 AUDCLNT_E_DEVICE_IN_USE，退回 OpenAL 后进入退避重试。修复见 fix/exclusive-default-device。
+- 音色、爆音等听感要用户自己判断，测试端听不到。
