@@ -73,7 +73,10 @@ public final class ClockSync {
     /** 至少 5 个样本后为真。 */
     public boolean synced() { return synced; }
 
-    /** 本机此刻（nowNanos = System.nanoTime()）对应的服务器单调毫秒。 */
+    /**
+     * 本机此刻（nowNanos = System.nanoTime()）对应的服务器单调毫秒。
+     * 调用方应先看 {@link #synced()}；估计在区间交集与中位数之间切换、或新样本收窄区间时，返回值可能一步跳几毫秒。
+     */
     public long serverNowMs(long nowNanos) { return Math.floorDiv(nowNanos + offsetNanos, MS); }
 
     /** 同上，但精确到纳秒（走带时钟用，避免毫秒量化成 48 个采样的台阶）。 */

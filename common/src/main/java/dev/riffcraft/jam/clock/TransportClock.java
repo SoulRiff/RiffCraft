@@ -50,13 +50,19 @@ public final class TransportClock {
         return Math.floorMod((serverNowMs - s.startedAtServerMs) * (SAMPLE_RATE / 1000), s.loopSamples);
     }
 
-    /** 音频线程：返回这一块第一帧的 loop 位置，并把本机位置推进约 frames（±0.5%）。没有歌时为 0。 */
+    /**
+     * 音频线程：返回这一块第一帧的 loop 位置，并把本机位置推进约 frames（±0.5%）。没有歌时为 0。
+     * 调用方应先看 {@code sync.synced()}：没同步前偏移是 0，位置没有意义（同步后第一块会直接跳到正确位置）。
+     */
     public long nextAudioPosition(int frames) {
         Loop s = song;
         if (s == null) return 0;
         long elapsedNanos = sync.serverNowNanos(nanoClock.getAsLong()) - s.startedAtServerMs * 1_000_000L;
         long expected = Math.floorDiv(elapsedNanos * 6, 125_000L);   // × 48000 / 10⁹
-        if (s != playing || Math.abs(expected - pos) > JUMP_SAMPLES) {
+        // 按值比较：服务器重发同一首歌（开始时刻和长度都没变）不算重新开始
+        boolean sameSong = playing != null && playing.startedAtServerMs == s.startedAtServerMs
+                && playing.loopSamples == s.loopSamples;
+        if (!sameSong || Math.abs(expected - pos) > JUMP_SAMPLES) {
             playing = s;
             pos = expected;
             carry = 0;

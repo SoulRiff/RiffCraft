@@ -105,19 +105,21 @@ class ClockSyncTest {
     void pingScheduleFastThenSlow() {
         ClockPingSchedule p = new ClockPingSchedule();
         long t = BASE;
-        int sent = 0;
-        long lastFast = 0;
-        // 每 50 ms 一个 tick，模拟 3 秒
-        for (int tick = 0; tick < 60; tick++, t += 50 * MS) if (p.due(t)) { sent++; lastFast = t; }
-        assertEquals(8, sent, "8 fast pings in the first 1.4 s, then nothing until 5 s later");
-        assertEquals(BASE + 1400 * MS, lastFast);
-        for (; t < lastFast + 5_000 * MS; t += 50 * MS) assertFalse(p.due(t));
+        java.util.List<Long> pings = new java.util.ArrayList<>();
+        // 每 10 ms 问一次，模拟 3 秒
+        for (; t < BASE + 3_000 * MS; t += 10 * MS) if (p.due(t)) pings.add(t);
+        assertEquals(8, pings.size(), "8 fast pings, then nothing until 5 s later");
+        long lastFast = pings.get(7);
+        assertEquals(BASE + 7 * 260 * MS, lastFast);
+        // 服务器按 1 秒固定窗口限 4 次：任何 1 秒内最多 4 个
+        for (int i = 0; i + 4 < pings.size(); i++) assertTrue(pings.get(i + 4) - pings.get(i) >= 1_000 * MS);
+        for (; t < lastFast + 5_000 * MS; t += 10 * MS) assertFalse(p.due(t));
         assertTrue(p.due(t));
         assertFalse(p.due(t + 4_950 * MS));
         assertTrue(p.due(t + 5_000 * MS));
         p.reset();
         assertTrue(p.due(t + 5_010 * MS));
-        assertFalse(p.due(t + 5_100 * MS));
-        assertTrue(p.due(t + 5_210 * MS));
+        assertFalse(p.due(t + 5_260 * MS));
+        assertTrue(p.due(t + 5_270 * MS));
     }
 }

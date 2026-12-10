@@ -125,7 +125,9 @@ class TransportClockTest {
         }
         long lastErr = (long) idealSamples(clk.now, start) - prev;
         assertTrue(firstErr > 28_000, "expected a ~600 ms gap to chase, got " + firstErr);
-        assertTrue(lastErr < firstErr - 5_000, "should be catching up: " + firstErr + " -> " + lastErr);
+        // 480 帧一块时整数步长最多 482：每块追 2 个样本，2899 块约 5798
+        long caught = firstErr - lastErr;
+        assertTrue(caught >= 5_700 && caught <= 2_899 * 2 + 10, "catch-up rate off: caught " + caught + " samples");
     }
 
     @Test
@@ -146,6 +148,25 @@ class TransportClockTest {
         for (int i = 0; i < 10; i++) { clk.now += 10 * MS; tc.nextAudioPosition(FRAMES); }
         clk.now += 1_500 * MS;
         assertEquals(idealSamples(clk.now, restart), tc.nextAudioPosition(FRAMES), 48);
+    }
+
+    @Test
+    void resendingSameSongDoesNotJump() {
+        FakeNanos clk = new FakeNanos();
+        TransportClock tc = new TransportClock(syncedClock(OFFSET), clk);
+        long start = serverMsAt(BASE) - 3_000;
+        long loop = 10L * 48_000 * 60;
+        tc.setSong(start, loop);
+        long prev = tc.nextAudioPosition(FRAMES);
+        for (int i = 1; i < 200; i++) {
+            clk.now += 10 * MS;
+            if (i == 50) clk.now += 300 * MS;              // 本机位置落后 300 ms，正在平滑追
+            if (i == 60) tc.setSong(start, loop);         // 服务器重发同一首歌（值相同）：不能因此跳
+            long p = tc.nextAudioPosition(FRAMES);
+            long inc = p - prev;
+            assertTrue(inc >= FRAMES * 0.995 && inc <= FRAMES * 1.005, "block " + i + " advanced " + inc);
+            prev = p;
+        }
     }
 
     @Test
