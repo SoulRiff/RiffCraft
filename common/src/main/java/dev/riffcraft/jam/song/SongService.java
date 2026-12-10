@@ -7,8 +7,6 @@ import dev.riffcraft.jam.net.SongPayloads;
 import dev.riffcraft.jam.net.SongPayloads.Op;
 import dev.riffcraft.jam.net.SongPayloads.SongCommand;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
-import dev.riffcraft.jam.net.SongPayloads.TrackDataBegin;
-import dev.riffcraft.jam.net.SongPayloads.TrackDataChunk;
 import dev.riffcraft.jam.net.SongPayloads.TrackRequest;
 import dev.riffcraft.jam.net.SongPayloads.TrackUploadBegin;
 import dev.riffcraft.jam.net.SongPayloads.TrackUploadChunk;
@@ -64,6 +62,8 @@ public final class SongService implements SongServerSink {
     /** 广播状态 / 下发音轨 / 接受命令的范围（格）。 */
     public static final double NEAR_RANGE = 64;
     public static final long UPLOAD_TIMEOUT_MS = 30_000;
+    /** 录音者的 TrackUploadBegin 可以比录音结束早这么多毫秒到（时钟误差）；到了就提前进入上传阶段。 */
+    public static final long EARLY_UPLOAD_MS = 250;
     /** 皮肤 PNG 上限：只收 64×64 或 64×32、≤ 16 KB。 */
     public static final int MAX_SKIN_BYTES = 16384;
     /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格。 */
@@ -119,6 +119,9 @@ public final class SongService implements SongServerSink {
         UUID recorder;
         String recorderName = "";
         long phaseStart = -1, recordStart, recordEnd;
+        /** 开录时为对齐而改了歌的开始时刻：作废时若开始时刻还是 takeStartedAt，就恢复成 restoreStartedAt。 */
+        boolean restore;
+        long restoreStartedAt, takeStartedAt;
         Set<UUID> seen = Set.of();   // 上次发过状态的附近玩家
 
         Desk(DeskKey key, Song song) {
@@ -143,13 +146,17 @@ public final class SongService implements SongServerSink {
     private final Map<UUID, Desk> bySong = new HashMap<>();
     private final Map<UUID, Rates> rates = new HashMap<>();
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
+    private final TrackServer tracks;
     private long nextSync;
 
     public SongService(SongStore store, Supplier<SongLimits> limits, Broadcaster out) {
         this.store = store;
         this.limits = limits;
         this.out = out;
+        this.tracks = new TrackServer(store, TrackServer.DEFAULT_CACHE_BYTES);
     }
+
+    TrackServer trackServer() { return tracks; }
 
     // ───────────── 方块实体用（Task 6） ─────────────
 
@@ -183,12 +190,16 @@ public final class SongService implements SongServerSink {
         return true;
     }
 
-    /** 拆掉录音台：放弃进行中的录音，歌移到 orphaned/。 */
+    /** 拆掉录音台：放弃进行中的录音，告诉附近玩家录音台没了，歌移到 orphaned/。 */
     public void orphan(DeskKey key) {
-        Desk d = desks.remove(key);
+        Desk d = desks.get(key);
         if (d == null) return;
-        reset(d);
+        abandon(d);
+        SongPayloads.SongRemoved gone = new SongPayloads.SongRemoved(key.pos());
+        for (UUID p : out.nearby(key)) out.send(p, gone);
+        desks.remove(key);
         bySong.remove(d.songId);
+        tracks.evictSong(d.songId);
         try {
             store.orphan(d.songId);
         } catch (RuntimeException e) {
@@ -241,18 +252,18 @@ public final class SongService implements SongServerSink {
                 if (!a.id().equals(d.recorder) && SongPermissions.role(s, a.id(), a.op()) != SongPermissions.Role.LEADER) {
                     yield "not your take";
                 }
-                reset(d);
+                abandon(d);
                 yield null;
             }
             case PLAY -> s.startedAtServerMs() >= 0 ? null : commit(d, s.withStartedAt(now));
+            // 作废进行中的录音可能恢复歌的开始时刻，所以之后读 d.song，不用上面的 s
             case STOP -> {
-                resetIfTiming(d);
-                yield s.startedAtServerMs() < 0 ? null : commit(d, s.withStartedAt(-1));
+                abandonIfTiming(d);
+                yield d.song.startedAtServerMs() < 0 ? null : commit(d, d.song.withStartedAt(-1));
             }
             case REWIND -> {
-                if (s.startedAtServerMs() < 0) yield null;   // 停着就已经在开头
-                resetIfTiming(d);
-                yield commit(d, s.withStartedAt(now));
+                abandonIfTiming(d);
+                yield d.song.startedAtServerMs() < 0 ? null : commit(d, d.song.withStartedAt(now));   // 停着就已经在开头
             }
             case MUTE -> editTrack(d, c.target(), t -> t.withMuted(c.flag()));
             case SOLO -> editTrack(d, c.target(), t -> t.withSolo(c.flag()));
@@ -306,6 +317,9 @@ public final class SongService implements SongServerSink {
             start = now + bar;
             String err = commit(d, s.withStartedAt(start));
             if (err != null) return err;
+            d.restore = true;
+            d.restoreStartedAt = s.startedAtServerMs();
+            d.takeStartedAt = start;
         }
         d.phase = RecordingPhase.COUNT_IN;
         d.recorder = a.id();
@@ -326,15 +340,21 @@ public final class SongService implements SongServerSink {
     private String deleteTrack(Desk d, UUID track) {
         if (track == null || find(d.song, track) == null) return "no such track";
         String err = commit(d, d.song.withoutTrack(track));
-        if (err == null) deleteFiles(d.songId, track);
+        if (err == null) {
+            tracks.evict(d.songId, track);
+            deleteFiles(d.songId, track);
+        }
         return err;
     }
 
     private String clear(Desk d) {
-        reset(d);
+        abandon(d);
         List<TrackMeta> old = d.song.tracks();
         String err = commit(d, d.song.withTracks(List.of()));
-        if (err == null) for (TrackMeta t : old) deleteFiles(d.songId, t.id());
+        if (err == null) {
+            tracks.evictSong(d.songId);
+            for (TrackMeta t : old) deleteFiles(d.songId, t.id());
+        }
         return err;
     }
 
@@ -346,8 +366,8 @@ public final class SongService implements SongServerSink {
         if (timing && s.settingsLocked()) return "settings locked";
         Song next = s.withBpm(bpm).withBars(bars).withMetronome(metronome);
         if (next.loopSamples() > (long) limits.get().maxTrackSeconds() * Song.SAMPLE_RATE) return "loop longer than maxTrackSeconds";
-        if (timing) reset(d);   // 换了速度 / 长度，进行中的录音对不上了
-        return commit(d, next);
+        if (timing) abandon(d);   // 换了速度 / 长度，进行中的录音对不上了（可能恢复开始时刻，所以重新取 d.song）
+        return commit(d, d.song.withBpm(bpm).withBars(bars).withMetronome(metronome));
     }
 
     // ───────────── 上传 ─────────────
@@ -356,7 +376,14 @@ public final class SongService implements SongServerSink {
         if (!rates(a.id()).chunks.allow(now)) return RATE_LIMITED;
         if (uploads.containsKey(a.id())) return "upload already in flight";
         Desk d = v == null ? null : desks.get(new DeskKey(v.dim(), m.pos()));
-        if (d == null || d.phase != RecordingPhase.UPLOADING || !a.id().equals(d.recorder)) return "not the recorder";
+        if (d == null || !a.id().equals(d.recorder)) return "not the recorder";
+        // 状态机只在 tick 末尾推进：录音刚结束（或因时钟误差还差一点）就到的开始包，先把这台推进到上传阶段
+        if (d.phase == RecordingPhase.RECORDING && now >= d.recordEnd - EARLY_UPLOAD_MS) {
+            d.phase = RecordingPhase.UPLOADING;
+            d.phaseStart = d.recordEnd;
+            broadcast(d);
+        }
+        if (d.phase != RecordingPhase.UPLOADING) return "not uploading";
         String bad = checkBegin(d.song, m);
         if (bad != null) {
             fail(d, bad);
@@ -443,7 +470,7 @@ public final class SongService implements SongServerSink {
             return "io error";
         }
         d.song = next;
-        reset(d);
+        endTake(d);   // 成功：开录时定下的开始时刻保留
         broadcast(d);
         return null;
     }
@@ -464,7 +491,7 @@ public final class SongService implements SongServerSink {
 
     // ───────────── 下发音轨 ─────────────
 
-    /** 回复 TrackDataBegin + 全部分块。只服务录音台 64 格内的玩家。 */
+    /** 回复 TrackDataBegin + 全部分块（见 {@link TrackServer}：缓存已校验的数据，10 秒内重复请求拒绝）。只服务录音台 64 格内的玩家。 */
     public String trackRequest(Actor a, PlayerView v, TrackRequest r, long now) {
         if (!rates(a.id()).requests.allow(now)) return RATE_LIMITED;
         Desk d = bySong.get(r.songId());
@@ -472,27 +499,7 @@ public final class SongService implements SongServerSink {
         if (!within(d, v, NEAR_RANGE)) return "too far";
         TrackMeta t = find(d.song, r.trackId());
         if (t == null) return "no such track";
-        try {
-            byte[] opus = store.readTrack(d.songId, t.id());
-            byte[] timeline = store.readTimeline(d.songId, t.id());
-            byte[] all = new byte[opus.length + timeline.length];
-            System.arraycopy(opus, 0, all, 0, opus.length);
-            System.arraycopy(timeline, 0, all, opus.length, timeline.length);
-            String sha = ChunkAssembler.sha256Hex(all);
-            if (!sha.equalsIgnoreCase(t.sha256())) {
-                RiffCraft.LOG.warn("Track {} of song {} is corrupt on disk (hash mismatch)", t.id(), d.songId);
-                return "corrupt track";
-            }
-            List<byte[]> chunks = SongPayloads.split(all, SongPayloads.CHUNK_BYTES);
-            TrackDataBegin begin = new TrackDataBegin(d.songId, t.id(), all.length, chunks.size(), sha, timeline.length,
-                    t.skinPng(), t.skinTextures());
-            out.send(a.id(), begin);
-            for (int i = 0; i < chunks.size(); i++) out.send(a.id(), new TrackDataChunk(t.id(), i, chunks.get(i)));
-            return null;
-        } catch (RuntimeException e) {   // 读不到文件，或磁盘上的数据不满足包的约束
-            RiffCraft.LOG.warn("Cannot serve track {} of song {}: {}", t.id(), d.songId, e.toString());
-            return "cannot read track";
-        }
+        return tracks.serve(a.id(), d.songId, t, now, out::send);
     }
 
     // ───────────── tick / 下线 ─────────────
@@ -503,6 +510,7 @@ public final class SongService implements SongServerSink {
         if (now >= nextSync) {
             nextSync = now + SYNC_INTERVAL_MS;
             for (Desk d : desks.values()) syncNewcomers(d);
+            tracks.prune(now);
         }
     }
 
@@ -545,6 +553,7 @@ public final class SongService implements SongServerSink {
     public void logout(UUID player) {
         rates.remove(player);
         uploads.remove(player);
+        tracks.forget(player);
         for (Desk d : desks.values()) if (player.equals(d.recorder)) fail(d, "recorder disconnected");
     }
 
@@ -587,8 +596,15 @@ public final class SongService implements SongServerSink {
         }
     }
 
+    /** 放弃进行中的这条（不广播）：若开录时为对齐改了开始时刻、且之后没人动过，恢复原来的（例如原本停着）。 */
+    private void abandon(Desk d) {
+        if (d.restore && d.song.startedAtServerMs() == d.takeStartedAt) commit(d, d.song.withStartedAt(d.restoreStartedAt));
+        endTake(d);
+    }
+
     /** 回到空闲（不广播），丢掉这台录音台上进行中的上传。 */
-    private void reset(Desk d) {
+    private void endTake(Desk d) {
+        d.restore = false;
         d.phase = RecordingPhase.IDLE;
         d.recorder = null;
         d.recorderName = "";
@@ -597,13 +613,13 @@ public final class SongService implements SongServerSink {
     }
 
     /** 预备拍 / 录音中依赖当前走带时刻；停止或回到开头会打乱它，进行中的这条作废。上传中的已经录完，不受影响。 */
-    private void resetIfTiming(Desk d) {
-        if (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING) reset(d);
+    private void abandonIfTiming(Desk d) {
+        if (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING) abandon(d);
     }
 
     private void fail(Desk d, String why) {
         RiffCraft.LOG.debug("Recording at {} abandoned: {}", d.key, why);
-        reset(d);
+        abandon(d);
         broadcast(d);
     }
 

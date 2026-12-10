@@ -52,6 +52,8 @@ public final class ModNetwork {
                 (m, p) -> SongServerSink.current().onTrackRequest(m, p));
         n.toClientOptional(SongPayloads.SongState.TYPE, SongPayloads.SongState.CODEC,
                 m -> SongClientSink.current().onState(m));
+        n.toClientOptional(SongPayloads.SongRemoved.TYPE, SongPayloads.SongRemoved.CODEC,
+                m -> SongClientSink.current().onRemoved(m));
         n.toClientOptional(SongPayloads.TrackDataBegin.TYPE, SongPayloads.TrackDataBegin.CODEC,
                 m -> SongClientSink.current().onDataBegin(m));
         n.toClientOptional(SongPayloads.TrackDataChunk.TYPE, SongPayloads.TrackDataChunk.CODEC,

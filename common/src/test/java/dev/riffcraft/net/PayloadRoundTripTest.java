@@ -159,11 +159,11 @@ class PayloadRoundTripTest {
                 m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request"), Set.copyOf(n.toServer));
         assertEquals(12, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
-                m + "song_state", m + "track_data_begin", m + "track_data_chunk"), n.toClient);
+                m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
-                m + "track_request", m + "song_state", m + "track_data_begin", m + "track_data_chunk"), n.optional);
+                m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk"), n.optional);
     }
 
     @Test
@@ -188,6 +188,8 @@ class PayloadRoundTripTest {
                 List.of(meta(1, false), meta(2, false)), 123_456_789L);
         roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, song, leader, SongPayloads.RecPhase.RECORDING, 99L));
         roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, Song.create(new UUID(1, 1), leader), null, SongPayloads.RecPhase.IDLE, -1L));
+        roundTrip(SongPayloads.SongRemoved.CODEC, new SongPayloads.SongRemoved(DESK));
+        roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, song, leader, SongPayloads.RecPhase.UPLOADING, 7L));
         // 带皮肤的音轨编码后皮肤被丢掉：状态包只带公开元数据
         Song withSkin = song.withTracks(List.of(meta(3, true)));
         ByteBuf buf = Unpooled.buffer();

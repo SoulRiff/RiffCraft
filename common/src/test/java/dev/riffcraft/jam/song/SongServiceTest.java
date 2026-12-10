@@ -590,4 +590,155 @@ class SongServiceTest {
         assertFalse(svc.register(new DeskKey(OW, new BlockPos(5, 64, 5)), id, 0));
         assertFalse(svc.register(new DeskKey("minecraft:the_nether", DESK.pos()), id, 0), "dimension is part of the key");
     }
+
+    // ---------- 复审第 1 轮 ----------
+
+    @Test
+    void uploadBeginRightAfterRecordEndWithoutTick() {
+        newSong();
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));
+        tick(1000 + BAR);
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
+        long end = 1000 + BAR + LOOP;
+        nearby.add(OUTSIDER.id());
+        sent.clear();
+        Payload p = payload(100);
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 1), "no tick between record end and begin");
+        assertEquals(1, song().tracks().size());
+        var phases = sent.stream().filter(x -> x.msg() instanceof SongPayloads.SongState)
+                .map(x -> ((SongPayloads.SongState) x.msg()).phase()).toList();
+        assertEquals(List.of(SongPayloads.RecPhase.UPLOADING, SongPayloads.RecPhase.IDLE), phases);
+    }
+
+    @Test
+    void uploadBeginSlightlyEarlyAccepted() {
+        newSong();
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));
+        tick(1000 + BAR);
+        long end = 1000 + BAR + LOOP;
+        Payload p = payload(100);
+        assertNotNull(svc.uploadBegin(MEMBER, views.get(MEMBER.id()), begin(UUID.randomUUID(), p, 48000, new byte[0]), end - 300));
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK), "too early: still recording");
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end - 100), "clock skew allowance");
+        assertEquals(1, song().tracks().size());
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+    }
+
+    @Test
+    void abandonedTakeRestoresPreviousPlayback() {
+        newSong();
+        // 停着的歌：开录时开始放，作废后回到停止
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));
+        assertEquals(1000 + BAR, song().startedAtServerMs());
+        assertNull(cmd(MEMBER, Op.STOP_RECORD, 1100));
+        assertEquals(-1, song().startedAtServerMs());
+        assertNull(cmd(MEMBER, Op.RECORD, 2000));
+        views.remove(MEMBER.id());
+        tick(2100);
+        assertEquals(-1, song().startedAtServerMs(), "abandoned by tick too");
+        assertEquals(-1, new SongStore(dir).load(song().id()).orElseThrow().startedAtServerMs(), "saved");
+        // 在放（还没有音轨）：作废后回到原来的开始时刻
+        views.put(MEMBER.id(), view(NEAR, true));
+        assertNull(cmd(MEMBER, Op.PLAY, 3000));
+        assertNull(cmd(MEMBER, Op.RECORD, 4000));
+        assertEquals(4000 + BAR, song().startedAtServerMs());
+        assertNull(cmd(MEMBER, Op.STOP_RECORD, 4100));
+        assertEquals(3000, song().startedAtServerMs());
+        // 有人在预备拍里按了回到开头：不再回滚
+        assertNull(cmd(MEMBER, Op.STOP, 5000));
+        assertNull(cmd(MEMBER, Op.RECORD, 6000));
+        assertNull(cmd(LEADER, Op.REWIND, 6100));
+        assertEquals(-1, song().startedAtServerMs(), "rewind abandons the take, which restores the stopped song");
+    }
+
+    @Test
+    void uploadTimeTrackLimit() throws IOException {
+        UUID id = newSong();
+        long end = recordToUploading(MEMBER, 1000);
+        Payload p = payload(100);
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 10));
+        end = recordToUploadingWhilePlaying(MEMBER, end + 1000);
+        limits = new SongLimits(1, 60, 4194304, 7);   // 上传期间上限被调低：第 2 轨在开始上传时被拒
+        assertEquals("track limit", upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 10));
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+        assertEquals(1, song().tracks().size());
+        assertEquals(2, filesIn(id).size());
+    }
+
+    @Test
+    void limitsRecheckedAfterAssembly() throws IOException {
+        UUID id = newSong();
+        long end = recordToUploading(MEMBER, 1000);
+        Payload p = payload(40_000);   // 两块
+        TrackUploadBegin b = begin(UUID.randomUUID(), p, 48000, new byte[0]);
+        List<byte[]> chunks = SongPayloads.split(p.all(), SongPayloads.CHUNK_BYTES);
+        assertNull(svc.uploadBegin(MEMBER, views.get(MEMBER.id()), b, end + 1));
+        assertNull(svc.uploadChunk(MEMBER, new TrackUploadChunk(b.uploadId(), 0, chunks.get(0)), end + 2));
+        limits = new SongLimits(0, 60, 4194304, 7);   // 上传期间上限被调低：拼完后再卡一次
+        assertEquals("track limit", svc.uploadChunk(MEMBER, new TrackUploadChunk(b.uploadId(), 1, chunks.get(1)), end + 3));
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+        assertTrue(song().tracks().isEmpty());
+        assertTrue(filesIn(id).isEmpty());
+    }
+
+    @Test
+    void orphanBroadcastsRemoval() {
+        newSong();
+        nearby.add(OUTSIDER.id());
+        sent.clear();
+        svc.orphan(DESK);
+        assertEquals(List.of(new Sent(OUTSIDER.id(), new SongPayloads.SongRemoved(DESK.pos()))), sent);
+    }
+
+    UUID recordOneTrack(Payload p, long now) {
+        long end = recordToUploading(MEMBER, now);
+        UUID t = UUID.randomUUID();
+        assertNull(upload(MEMBER, begin(t, p, 48000, new byte[0]), p, end + 10));
+        return t;
+    }
+
+    @Test
+    void duplicateTrackRequestRefusedFor10s() {
+        UUID id = newSong();
+        UUID t = recordOneTrack(payload(70_000), 1000);
+        var req = new SongPayloads.TrackRequest(id, t);
+        sent.clear();
+        assertNull(svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), req, 100_000));
+        int perServe = sent.size();
+        assertEquals(4, perServe, "begin + 3 chunks");
+        assertEquals("duplicate request", svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), req, 109_999));
+        assertEquals(perServe, sent.size());
+        assertNull(svc.trackRequest(LEADER, views.get(LEADER.id()), req, 100_001), "other players are not affected");
+        assertNull(svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), req, 110_000));
+        assertEquals(3 * perServe, sent.size());
+    }
+
+    @Test
+    void verifiedTrackServedFromCacheAndEvictedOnDelete() throws IOException {
+        UUID id = newSong();
+        UUID t = recordOneTrack(payload(5000), 1000);
+        var req = new SongPayloads.TrackRequest(id, t);
+        assertNull(svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), req, 100_000));
+        assertEquals(1, svc.trackServer().cachedTracks());
+        for (Path f : filesIn(id)) Files.delete(f);   // 第二次不再读盘
+        assertNull(svc.trackRequest(LEADER, views.get(LEADER.id()), req, 100_001));
+        assertNull(cmd(MEMBER, new SongCommand(DESK.pos(), Op.DELETE_TRACK, t, 0, 0, 0f, false, ""), 100_002));
+        assertEquals(0, svc.trackServer().cachedTracks());
+    }
+
+    @Test
+    void cacheEvictedOnClearAndOrphan() {
+        UUID id = newSong();
+        UUID t = recordOneTrack(payload(5000), 1000);
+        assertNull(svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), new SongPayloads.TrackRequest(id, t), 100_000));
+        assertEquals(1, svc.trackServer().cachedTracks());
+        assertNull(cmd(LEADER, Op.CLEAR, 100_001));
+        assertEquals(0, svc.trackServer().cachedTracks());
+
+        UUID t2 = recordOneTrack(payload(5000), 150_000);
+        assertNull(svc.trackRequest(OUTSIDER, views.get(OUTSIDER.id()), new SongPayloads.TrackRequest(id, t2), 200_000));
+        assertEquals(1, svc.trackServer().cachedTracks());
+        svc.orphan(DESK);
+        assertEquals(0, svc.trackServer().cachedTracks());
+    }
 }

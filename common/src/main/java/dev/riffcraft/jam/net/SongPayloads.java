@@ -248,6 +248,20 @@ public final class SongPayloads {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    /** 服务端 → 客户端：这台录音台没了（被拆，歌已转为孤立）。客户端丢掉它的状态、停止播放。 */
+    public record SongRemoved(BlockPos pos) implements CustomPacketPayload {
+        public static final Type<SongRemoved> TYPE = new Type<>(RiffCraft.id("song_removed"));
+        public static final StreamCodec<ByteBuf, SongRemoved> CODEC = StreamCodec.of(
+                (b, m) -> BlockPos.STREAM_CODEC.encode(b, m.pos),
+                b -> new SongRemoved(BlockPos.STREAM_CODEC.decode(b)));
+
+        public SongRemoved {
+            Objects.requireNonNull(pos);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     // ───────────── C2S：命令 ─────────────
 
     /**

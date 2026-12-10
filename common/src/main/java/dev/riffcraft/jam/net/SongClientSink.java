@@ -5,6 +5,7 @@ public interface SongClientSink {
     SongClientSink NOOP = new SongClientSink() {};
 
     default void onState(SongPayloads.SongState msg) {}
+    default void onRemoved(SongPayloads.SongRemoved msg) {}
     default void onDataBegin(SongPayloads.TrackDataBegin msg) {}
     default void onDataChunk(SongPayloads.TrackDataChunk msg) {}
 
