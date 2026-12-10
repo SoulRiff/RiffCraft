@@ -201,6 +201,53 @@ class PayloadRoundTripTest {
     }
 
     @Test
+    void songStateCarriesServerLimits() {
+        UUID leader = new UUID(9, 9);
+        Song song = Song.create(new UUID(1, 1), leader);
+        var limits = new dev.riffcraft.jam.song.SongLimits(12, 120, 8_388_608, 7);
+        var st = new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, -1L, limits);
+        roundTrip(SongPayloads.SongState.CODEC, st);
+        ByteBuf buf = Unpooled.buffer();
+        SongPayloads.SongState.CODEC.encode(buf, st);
+        var back = SongPayloads.SongState.CODEC.decode(buf);
+        assertEquals(12, back.limits().maxTracks());
+        assertEquals(120, back.limits().maxTrackSeconds());
+        assertEquals(8_388_608, back.limits().maxBytesPerSong());
+        assertEquals(dev.riffcraft.jam.song.SongLimits.DEFAULTS.maxTracks(),
+                new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, -1L).maxTracks(), "short form uses defaults");
+    }
+
+    @Test
+    void songStateRejectsOutOfRangeLimits() {
+        UUID leader = new UUID(9, 9);
+        Song song = Song.create(new UUID(1, 1), leader);
+        var ok = new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, -1L);
+        ByteBuf good = Unpooled.buffer();
+        SongPayloads.SongState.CODEC.encode(good, ok);
+        int n = good.readableBytes();
+        // 末尾三个 VarInt 是上限：把它们换成越界值
+        for (int[] bad : new int[][]{{0, 60, 4194304}, {33, 60, 4194304}, {8, 4, 4194304}, {8, 601, 4194304},
+                {8, 60, 65535}, {8, 60, 67108865}}) {
+            ByteBuf b = Unpooled.buffer();
+            SongPayloads.SongState.CODEC.encode(b, ok);
+            b.writerIndex(n - tailLength(ok));
+            for (int v : bad) net.minecraft.network.VarInt.write(b, v);
+            assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.SongState.CODEC.decode(b),
+                    java.util.Arrays.toString(bad));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.SongState(DESK, song, null,
+                SongPayloads.RecPhase.IDLE, -1L, new dev.riffcraft.jam.song.SongLimits(0, 60, 4194304, 7)));
+    }
+
+    private static int tailLength(SongPayloads.SongState st) {
+        ByteBuf b = Unpooled.buffer();
+        net.minecraft.network.VarInt.write(b, st.maxTracks());
+        net.minecraft.network.VarInt.write(b, st.maxTrackSeconds());
+        net.minecraft.network.VarInt.write(b, st.maxBytesPerSong());
+        return b.readableBytes();
+    }
+
+    @Test
     void songCommandRoundTrips() {
         for (SongPayloads.Op op : SongPayloads.Op.values()) {
             roundTrip(SongPayloads.SongCommand.CODEC, SongPayloads.SongCommand.of(DESK, op));

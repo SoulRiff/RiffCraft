@@ -139,6 +139,23 @@ class DeskControlsTest {
     }
 
     @Test
+    void recordUsesTheServersLimits() {
+        List<TrackMeta> nine = new java.util.ArrayList<>();
+        for (int i = 0; i < 9; i++) nine.add(sized(MEMBER, 10));
+        Song s = song(false).withTracks(nine);
+        SongLimits raised = new SongLimits(12, 60, 4194304, 7);
+        assertTrue(new DeskControls(new SongState(POS, s, null, RecPhase.IDLE, -1, raised), MEMBER).recordKey(),
+                "server allows 12 tracks: REC stays lit at 9");
+        assertFalse(new DeskControls(new SongState(POS, s, null, RecPhase.IDLE, -1, new SongLimits(9, 60, 4194304, 7)), MEMBER)
+                .recordKey(), "server limit of 9 reached");
+        // 40 BPM × 8 小节 = 48 秒：默认 60 秒内；服务器调低到 30 秒时就录不了
+        Song slow = song(false).withBpm(40).withBars(8);
+        assertTrue(new DeskControls(idle(slow), MEMBER).recordKey());
+        assertFalse(new DeskControls(new SongState(POS, slow, null, RecPhase.IDLE, -1, new SongLimits(8, 30, 4194304, 7)), MEMBER)
+                .recordKey());
+    }
+
+    @Test
     void addMemberGreyedWhenBandFull() {
         java.util.Set<UUID> band = new java.util.HashSet<>();
         band.add(LEADER);

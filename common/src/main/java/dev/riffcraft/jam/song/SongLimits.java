@@ -6,7 +6,11 @@ import dev.riffcraft.ServerConfig;
 public record SongLimits(int maxTracks, int maxTrackSeconds, int maxBytesPerSong, int orphanDays) {
     public static final int MIN_BPM = 40, MAX_BPM = 240, MIN_BARS = 1, MAX_BARS = 32;
 
-    /** 服务器设置的默认值（ServerConfig 用它们做缺省）。客户端看不到服务器的实际设置，面板按它们判断。 */
+    /** 服务器设置各项的允许范围（ServerConfig 和 SongState 的解码共用）。 */
+    public static final int TRACKS_MIN = 1, TRACKS_MAX = 32, SECONDS_MIN = 5, SECONDS_MAX = 600,
+            BYTES_MIN = 65536, BYTES_MAX = 67108864;
+
+    /** 服务器设置的默认值（ServerConfig 用它们做缺省；SongState 没带上限时也用它们）。 */
     public static final SongLimits DEFAULTS = new SongLimits(8, 60, 4194304, 7);
 
     /**

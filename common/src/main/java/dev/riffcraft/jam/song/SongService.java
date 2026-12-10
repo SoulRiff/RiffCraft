@@ -670,7 +670,8 @@ public final class SongService implements SongServerSink {
     }
 
     private SongState state(Desk d) {
-        return new SongState(d.key.pos(), d.song, d.recorder, d.phase.wire(), d.phase == RecordingPhase.IDLE ? -1 : d.phaseStart);
+        return new SongState(d.key.pos(), d.song, d.recorder, d.phase.wire(), d.phase == RecordingPhase.IDLE ? -1 : d.phaseStart,
+                limits.get());
     }
 
     private void broadcast(Desk d) {

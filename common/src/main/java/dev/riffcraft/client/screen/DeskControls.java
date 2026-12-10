@@ -16,7 +16,7 @@ import java.util.UUID;
  * 录音台面板上哪些控件可用（纯逻辑，不依赖客户端）。权限判断全部转给服务器用的同一套
  * {@link SongPermissions}，这里不重复规则，只加上界面自己的几条：录音键在别人录音时变灰；
  * BPM / 小节数在有音轨后锁定（{@link Song#settingsLocked()}）；录满上限时录音键变灰（{@link SongLimits#recordProblem}，
- * 客户端看不到服务器的实际设置，按默认上限判断，服务器调高了上限时这里可能多灰一些）；乐队满员时"添加成员"变灰。
+ * 上限是 SongState 里带来的服务器当前设置）；乐队满员时"添加成员"变灰。
  * <p><b>OP</b>：客户端不知道自己的 OP 等级，一律按 opLevel2 = false 判断，所以 OP（服务器视同队长）在这里只看到
  * 自己真实角色（多半是成员或外人）的控件；但他发的命令服务器照样接受。
  */
@@ -25,12 +25,14 @@ public final class DeskControls {
     private final UUID viewer;
     private final UUID recorder;
     private final RecPhase phase;
+    private final SongLimits limits;
 
     public DeskControls(SongState state, UUID viewer) {
         this.song = state.song();
         this.viewer = viewer;
         this.recorder = state.recorder();
         this.phase = state.phase();
+        this.limits = state.limits();
     }
 
     private boolean may(Op op, UUID target) { return SongPermissions.allowed(song, viewer, false, op, target); }
@@ -42,7 +44,7 @@ public final class DeskControls {
 
     /** 录音键可按：空闲时有录音权限；有人在录时只有录音者自己能按（停止）。队长要打断别人用停止键。 */
     public boolean recordKey() {
-        if (phase == RecPhase.IDLE) return may(Op.RECORD, null) && SongLimits.DEFAULTS.recordProblem(song) == null;
+        if (phase == RecPhase.IDLE) return may(Op.RECORD, null) && limits.recordProblem(song) == null;
         return viewer.equals(recorder) && may(Op.STOP_RECORD, null);
     }
 
