@@ -1,0 +1,489 @@
+package dev.riffcraft.jam.net;
+
+import dev.riffcraft.RiffCraft;
+import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongLimits;
+import dev.riffcraft.jam.song.TrackMeta;
+import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.DecoderException;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.Utf8String;
+import net.minecraft.network.VarInt;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/**
+ * J2 录音台的网络包。全部是可选频道（旧客户端/服务器照样能连，只是没有录音台）。
+ * <p><b>解码不信任对方</b>：所有字符串、列表、字节数组、声明的长度都先和上限比对，再分配；
+ * 违规抛 {@link DecoderException}（构造时的非法参数 IllegalArgumentException 也会被转成它）。
+ * <p><b>传输约定</b>：上传/下载的字节流都是 {@code opus 文件字节 ++ 时间线字节}，时间线长度由
+ * timelineLength 给出，接收方按它切开。字节流按 {@link #CHUNK_BYTES} 分块，由 {@link ChunkAssembler} 重组。
+ * <p><b>皮肤放哪里</b>：{@link SongState} 只带公开元数据（TrackMeta 的 skinPng 恒为空、skinTextures 恒为 ""），
+ * 皮肤 PNG 和 skinTextures 放在 {@link TrackDataBegin} 里（随音轨数据一起下发，音轨本来就要按需拉取，
+ * 状态包因此保持很小，状态变化广播也不会重复发皮肤）。客户端拉到 TrackDataBegin 后把它们合并进本地 TrackMeta。
+ */
+public final class SongPayloads {
+    private SongPayloads() {}
+
+    public static final int CHUNK_BYTES = ChunkAssembler.DEFAULT_MAX_CHUNK;
+    public static final int MAX_NAME = 48;
+    public static final int MAX_PLAYER_NAME = 16;
+    public static final int MAX_TRACKS = 32;
+    public static final int MAX_MEMBERS = 64;
+    /** 时间线字节上限（Task 4 裁定）。 */
+    public static final int MAX_TIMELINE_BYTES = 65536;
+    /** 皮肤 PNG 字节上限。 */
+    public static final int MAX_SKIN_PNG = 32768;
+    public static final int MAX_SKIN_TEXTURES = 2048;
+    public static final int MAX_ID_STRING = 64;
+    /** 编解码器层面的总字节硬上限 = songs.maxBytesPerSong 配置的最大值；真正的上限用 {@link TrackUploadBegin#problem} 再卡一次。 */
+    public static final int MAX_TOTAL_HARD = 67108864;
+    public static final int MAX_SAMPLES = 48000 * 600;
+
+    // ───────────── 工具 ─────────────
+
+    /** 把数据按 chunk 字节切块（最后一块可能更短）。空数据得空列表。 */
+    public static List<byte[]> split(byte[] data, int chunk) {
+        if (chunk < 1) throw new IllegalArgumentException("chunk " + chunk);
+        List<byte[]> out = new ArrayList<>(data.length / chunk + 1);
+        for (int off = 0; off < data.length; off += chunk) {
+            out.add(Arrays.copyOfRange(data, off, Math.min(data.length, off + chunk)));
+        }
+        return out;
+    }
+
+    /** 声明的块数是否合理：能装下 total（块 ≤ CHUNK_BYTES），且每块至少 1 字节。 */
+    static boolean chunkCountOk(int total, int count) {
+        return count >= 1 && count <= total && (long) count * CHUNK_BYTES >= total && count <= ChunkAssembler.MAX_CHUNKS;
+    }
+
+    private static <T> T guard(Supplier<T> s) {
+        try {
+            return s.get();
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new DecoderException(e.getMessage(), e);
+        }
+    }
+
+    private static void writeUuid(ByteBuf b, UUID u) { b.writeLong(u.getMostSignificantBits()); b.writeLong(u.getLeastSignificantBits()); }
+    private static UUID readUuid(ByteBuf b) { return new UUID(b.readLong(), b.readLong()); }
+
+    private static void writeStr(ByteBuf b, String s, int max) { Utf8String.write(b, s, max); }
+    private static String readStr(ByteBuf b, int max) { return Utf8String.read(b, max); }
+
+    private static void writeBytes(ByteBuf b, byte[] a, int max) {
+        if (a.length > max) throw new IllegalArgumentException("bytes " + a.length + " > " + max);
+        VarInt.write(b, a.length);
+        b.writeBytes(a);
+    }
+
+    private static byte[] readBytes(ByteBuf b, int min, int max) {
+        int n = VarInt.read(b);
+        if (n < min || n > max) throw new DecoderException("byte array size " + n + " not in " + min + ".." + max);
+        if (n > b.readableBytes()) throw new DecoderException("byte array truncated");
+        byte[] a = new byte[n];
+        b.readBytes(a);
+        return a;
+    }
+
+    private static int readBounded(ByteBuf b, int min, int max, String what) {
+        int n = VarInt.read(b);
+        if (n < min || n > max) throw new DecoderException(what + " " + n + " not in " + min + ".." + max);
+        return n;
+    }
+
+    private static void writeVec3(ByteBuf b, Vec3 v) { b.writeDouble(v.x); b.writeDouble(v.y); b.writeDouble(v.z); }
+    private static Vec3 readVec3(ByteBuf b) {
+        double x = b.readDouble(), y = b.readDouble(), z = b.readDouble();
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) throw new DecoderException("non-finite offset");
+        return new Vec3(x, y, z);
+    }
+
+    private static float readFiniteFloat(ByteBuf b, String what) {
+        float f = b.readFloat();
+        if (!Float.isFinite(f)) throw new DecoderException("non-finite " + what);
+        return f;
+    }
+
+    private static void checkSha(String sha) {
+        if (sha.length() != 64) throw new IllegalArgumentException("sha256 must be 64 hex chars");
+        for (int i = 0; i < 64; i++) {
+            if (Character.digit(sha.charAt(i), 16) < 0) throw new IllegalArgumentException("sha256 not hex");
+        }
+    }
+
+    private static void checkTransfer(int total, int count, int timelineLength) {
+        if (total < 1 || total > MAX_TOTAL_HARD) throw new IllegalArgumentException("totalBytes " + total);
+        if (!chunkCountOk(total, count)) throw new IllegalArgumentException("chunkCount " + count + " for total " + total);
+        if (timelineLength < 0 || timelineLength > MAX_TIMELINE_BYTES || timelineLength >= total) {
+            throw new IllegalArgumentException("timelineLength " + timelineLength);
+        }
+    }
+
+    /** 公开元数据：不含 skinPng / skinTextures。 */
+    private static void writeMeta(ByteBuf b, TrackMeta t) {
+        writeUuid(b, t.id());
+        writeUuid(b, t.recorder());
+        writeStr(b, t.recorderName(), MAX_PLAYER_NAME);
+        writeStr(b, t.sha256(), MAX_ID_STRING);
+        VarInt.write(b, t.bytes());
+        VarInt.write(b, t.samples());
+        b.writeFloat(t.volume());
+        b.writeBoolean(t.muted());
+        b.writeBoolean(t.solo());
+        writeVec3(b, t.offset());
+        b.writeFloat(t.yaw());
+        writeStr(b, t.guitarId(), MAX_ID_STRING);
+        b.writeInt(t.color());
+        b.writeInt(t.strapColor());
+        b.writeBoolean(t.strung());
+        b.writeBoolean(t.slimArms());
+    }
+
+    private static TrackMeta readMeta(ByteBuf b) {
+        UUID id = readUuid(b), recorder = readUuid(b);
+        String name = readStr(b, MAX_PLAYER_NAME);
+        String sha = readStr(b, MAX_ID_STRING);
+        int bytes = readBounded(b, 0, MAX_TOTAL_HARD, "track bytes");
+        int samples = readBounded(b, 0, MAX_SAMPLES, "track samples");
+        float volume = readFiniteFloat(b, "volume");
+        boolean muted = b.readBoolean(), solo = b.readBoolean();
+        Vec3 offset = readVec3(b);
+        float yaw = readFiniteFloat(b, "yaw");
+        String guitar = readStr(b, MAX_ID_STRING);
+        int color = b.readInt(), strap = b.readInt();
+        boolean strung = b.readBoolean(), slim = b.readBoolean();
+        return new TrackMeta(id, recorder, name, sha, bytes, samples, volume, muted, solo, offset, yaw,
+                guitar, color, strap, strung, new byte[0], "", slim);
+    }
+
+    /** 歌的公开部分（音轨只带公开元数据）。 */
+    private static void writeSong(ByteBuf b, Song s) {
+        if (s.tracks().size() > MAX_TRACKS) throw new IllegalArgumentException("tracks " + s.tracks().size());
+        if (s.members().size() > MAX_MEMBERS) throw new IllegalArgumentException("members " + s.members().size());
+        writeUuid(b, s.id());
+        writeStr(b, s.name(), MAX_NAME);
+        VarInt.write(b, s.bpm());
+        VarInt.write(b, s.bars());
+        b.writeBoolean(s.metronome());
+        writeUuid(b, s.leader());
+        VarInt.write(b, s.members().size());
+        for (UUID m : s.members()) writeUuid(b, m);
+        VarInt.write(b, s.tracks().size());
+        for (TrackMeta t : s.tracks()) writeMeta(b, t);
+        b.writeLong(s.startedAtServerMs());
+    }
+
+    private static Song readSong(ByteBuf b) {
+        UUID id = readUuid(b);
+        String name = readStr(b, MAX_NAME);
+        int bpm = readBounded(b, SongLimits.MIN_BPM, SongLimits.MAX_BPM, "bpm");
+        int bars = readBounded(b, SongLimits.MIN_BARS, SongLimits.MAX_BARS, "bars");
+        boolean metronome = b.readBoolean();
+        UUID leader = readUuid(b);
+        int nm = readBounded(b, 0, MAX_MEMBERS, "members");
+        Set<UUID> members = new HashSet<>();
+        for (int i = 0; i < nm; i++) members.add(readUuid(b));
+        int nt = readBounded(b, 0, MAX_TRACKS, "tracks");
+        List<TrackMeta> tracks = new ArrayList<>();
+        for (int i = 0; i < nt; i++) tracks.add(readMeta(b));
+        long started = b.readLong();
+        return new Song(id, name, bpm, bars, metronome, leader, members, tracks, started);
+    }
+
+    private static <E extends Enum<E>> E readEnum(ByteBuf b, E[] values, String what) {
+        int o = VarInt.read(b);
+        if (o < 0 || o >= values.length) throw new DecoderException("unknown " + what + " " + o);
+        return values[o];
+    }
+
+    // ───────────── S2C：录音台状态 ─────────────
+
+    /** 录音阶段：空闲 / 预备拍（count-in）/ 录音中。 */
+    public enum RecPhase { IDLE, COUNT_IN, RECORDING }
+
+    /** 服务端 → 客户端：某个录音台的状态。recorder 为 null 表示没人在录。 */
+    public record SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs)
+            implements CustomPacketPayload {
+        public static final Type<SongState> TYPE = new Type<>(RiffCraft.id("song_state"));
+        public static final StreamCodec<ByteBuf, SongState> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    writeSong(b, m.song);
+                    b.writeBoolean(m.recorder != null);
+                    if (m.recorder != null) writeUuid(b, m.recorder);
+                    VarInt.write(b, m.phase.ordinal());
+                    b.writeLong(m.phaseStartedAtServerMs);
+                },
+                b -> guard(() -> {
+                    BlockPos pos = BlockPos.STREAM_CODEC.decode(b);
+                    Song song = readSong(b);
+                    UUID rec = b.readBoolean() ? readUuid(b) : null;
+                    RecPhase phase = readEnum(b, RecPhase.values(), "phase");
+                    return new SongState(pos, song, rec, phase, b.readLong());
+                }));
+
+        public SongState {
+            Objects.requireNonNull(pos);
+            Objects.requireNonNull(song);
+            Objects.requireNonNull(phase);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    // ───────────── C2S：命令 ─────────────
+
+    /**
+     * 录音台操作。参数含义（没列的参数忽略，发送方填默认值）：
+     * <ul>
+     * <li>MUTE / SOLO：target = 音轨，flag = 新状态</li>
+     * <li>VOLUME：target = 音轨，value = 音量</li>
+     * <li>DELETE_TRACK：target = 音轨</li>
+     * <li>SET_SETTINGS：a = bpm，b = 小节数，flag = 节拍器</li>
+     * <li>RENAME：text = 歌名（≤ 48）</li>
+     * <li>ADD_MEMBER / REMOVE_MEMBER：target = 玩家</li>
+     * <li>RECORD / STOP_RECORD / PLAY / STOP / REWIND / CLEAR：无参数</li>
+     * </ul>
+     */
+    public enum Op {
+        RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO, VOLUME, DELETE_TRACK, CLEAR, SET_SETTINGS, RENAME,
+        ADD_MEMBER, REMOVE_MEMBER
+    }
+
+    /** 客户端 → 服务端。target 可为 null。 */
+    public record SongCommand(BlockPos pos, Op op, UUID target, int a, int b, float value, boolean flag, String text)
+            implements CustomPacketPayload {
+        public static final Type<SongCommand> TYPE = new Type<>(RiffCraft.id("song_command"));
+        public static final StreamCodec<ByteBuf, SongCommand> CODEC = StreamCodec.of(
+                (buf, m) -> {
+                    BlockPos.STREAM_CODEC.encode(buf, m.pos);
+                    VarInt.write(buf, m.op.ordinal());
+                    buf.writeBoolean(m.target != null);
+                    if (m.target != null) writeUuid(buf, m.target);
+                    buf.writeInt(m.a);
+                    buf.writeInt(m.b);
+                    buf.writeFloat(m.value);
+                    buf.writeBoolean(m.flag);
+                    writeStr(buf, m.text, MAX_NAME);
+                },
+                buf -> guard(() -> {
+                    BlockPos pos = BlockPos.STREAM_CODEC.decode(buf);
+                    Op op = readEnum(buf, Op.values(), "op");
+                    UUID target = buf.readBoolean() ? readUuid(buf) : null;
+                    int a = buf.readInt(), b = buf.readInt();
+                    float value = readFiniteFloat(buf, "value");
+                    boolean flag = buf.readBoolean();
+                    return new SongCommand(pos, op, target, a, b, value, flag, readStr(buf, MAX_NAME));
+                }));
+
+        public SongCommand {
+            Objects.requireNonNull(pos);
+            Objects.requireNonNull(op);
+            text = text == null ? "" : text;
+        }
+
+        public static SongCommand of(BlockPos pos, Op op) { return new SongCommand(pos, op, null, 0, 0, 0f, false, ""); }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    // ───────────── C2S：上传 ─────────────
+
+    /**
+     * 客户端 → 服务端：开始上传一条新录的音轨。uploadId 之后即为音轨 id。字节流 = opus ++ 时间线，
+     * 长度 totalBytes，分 chunkCount 块；timelineLength 是尾部时间线的字节数。
+     * 元数据里没有录音者（服务器按发送者填）；skinPng 可为空数组。
+     */
+    public record TrackUploadBegin(BlockPos pos, UUID uploadId, int totalBytes, int chunkCount, String sha256,
+                                   int samples, int timelineLength, Vec3 offset, float yaw, String guitarId,
+                                   int color, int strapColor, boolean strung, byte[] skinPng, String skinTextures,
+                                   boolean slimArms) implements CustomPacketPayload {
+        public static final Type<TrackUploadBegin> TYPE = new Type<>(RiffCraft.id("track_upload_begin"));
+        public static final StreamCodec<ByteBuf, TrackUploadBegin> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    writeUuid(b, m.uploadId);
+                    VarInt.write(b, m.totalBytes);
+                    VarInt.write(b, m.chunkCount);
+                    writeStr(b, m.sha256, 64);
+                    VarInt.write(b, m.samples);
+                    VarInt.write(b, m.timelineLength);
+                    writeVec3(b, m.offset);
+                    b.writeFloat(m.yaw);
+                    writeStr(b, m.guitarId, MAX_ID_STRING);
+                    b.writeInt(m.color);
+                    b.writeInt(m.strapColor);
+                    b.writeBoolean(m.strung);
+                    writeBytes(b, m.skinPng, MAX_SKIN_PNG);
+                    writeStr(b, m.skinTextures, MAX_SKIN_TEXTURES);
+                    b.writeBoolean(m.slimArms);
+                },
+                b -> guard(() -> {
+                    BlockPos pos = BlockPos.STREAM_CODEC.decode(b);
+                    UUID id = readUuid(b);
+                    int total = readBounded(b, 1, MAX_TOTAL_HARD, "totalBytes");
+                    int count = readBounded(b, 1, ChunkAssembler.MAX_CHUNKS, "chunkCount");
+                    String sha = readStr(b, 64);
+                    int samples = readBounded(b, 1, MAX_SAMPLES, "samples");
+                    int tl = readBounded(b, 0, MAX_TIMELINE_BYTES, "timelineLength");
+                    Vec3 offset = readVec3(b);
+                    float yaw = readFiniteFloat(b, "yaw");
+                    String guitar = readStr(b, MAX_ID_STRING);
+                    int color = b.readInt(), strap = b.readInt();
+                    boolean strung = b.readBoolean();
+                    byte[] skin = readBytes(b, 0, MAX_SKIN_PNG);
+                    String tex = readStr(b, MAX_SKIN_TEXTURES);
+                    return new TrackUploadBegin(pos, id, total, count, sha, samples, tl, offset, yaw, guitar,
+                            color, strap, strung, skin, tex, b.readBoolean());
+                }));
+
+        public TrackUploadBegin {
+            Objects.requireNonNull(pos);
+            Objects.requireNonNull(uploadId);
+            Objects.requireNonNull(offset);
+            sha256 = sha256 == null ? "" : sha256;
+            guitarId = guitarId == null ? "" : guitarId;
+            skinTextures = skinTextures == null ? "" : skinTextures;
+            skinPng = skinPng == null ? new byte[0] : skinPng.clone();
+            checkTransfer(totalBytes, chunkCount, timelineLength);
+            checkSha(sha256);
+            if (samples < 1 || samples > MAX_SAMPLES) throw new IllegalArgumentException("samples " + samples);
+            if (skinPng.length > MAX_SKIN_PNG) throw new IllegalArgumentException("skinPng");
+        }
+
+        @Override public byte[] skinPng() { return skinPng.clone(); }
+
+        /** 服务端再按配置的上限卡一次（总字节 ≤ maxBytesPerSong）。返回 null 表示通过，否则是拒绝原因。 */
+        public String problem(SongLimits limits) {
+            if (totalBytes > limits.maxBytesPerSong()) return "upload " + totalBytes + " > maxBytesPerSong " + limits.maxBytesPerSong();
+            return null;
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        @Override public boolean equals(Object o) {
+            return o instanceof TrackUploadBegin t && pos.equals(t.pos) && uploadId.equals(t.uploadId)
+                    && totalBytes == t.totalBytes && chunkCount == t.chunkCount && sha256.equals(t.sha256)
+                    && samples == t.samples && timelineLength == t.timelineLength && offset.equals(t.offset)
+                    && Float.compare(yaw, t.yaw) == 0 && guitarId.equals(t.guitarId) && color == t.color
+                    && strapColor == t.strapColor && strung == t.strung && Arrays.equals(skinPng, t.skinPng)
+                    && skinTextures.equals(t.skinTextures) && slimArms == t.slimArms;
+        }
+        @Override public int hashCode() { return Objects.hash(pos, uploadId, totalBytes, sha256) * 31 + Arrays.hashCode(skinPng); }
+    }
+
+    /** 客户端 → 服务端：一块上传数据（≤ {@link #CHUNK_BYTES}）。 */
+    public record TrackUploadChunk(UUID uploadId, int index, byte[] data) implements CustomPacketPayload {
+        public static final Type<TrackUploadChunk> TYPE = new Type<>(RiffCraft.id("track_upload_chunk"));
+        public static final StreamCodec<ByteBuf, TrackUploadChunk> CODEC = StreamCodec.of(
+                (b, m) -> { writeUuid(b, m.uploadId); VarInt.write(b, m.index); writeBytes(b, m.data, CHUNK_BYTES); },
+                b -> guard(() -> new TrackUploadChunk(readUuid(b), readBounded(b, 0, ChunkAssembler.MAX_CHUNKS - 1, "index"),
+                        readBytes(b, 1, CHUNK_BYTES))));
+
+        public TrackUploadChunk {
+            Objects.requireNonNull(uploadId);
+            if (index < 0 || index >= ChunkAssembler.MAX_CHUNKS) throw new IllegalArgumentException("index " + index);
+            if (data.length < 1 || data.length > CHUNK_BYTES) throw new IllegalArgumentException("chunk size " + data.length);
+            data = data.clone();
+        }
+
+        @Override public byte[] data() { return data.clone(); }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        @Override public boolean equals(Object o) {
+            return o instanceof TrackUploadChunk c && uploadId.equals(c.uploadId) && index == c.index && Arrays.equals(data, c.data);
+        }
+        @Override public int hashCode() { return Objects.hash(uploadId, index) * 31 + Arrays.hashCode(data); }
+    }
+
+    // ───────────── 下载 ─────────────
+
+    /** 客户端 → 服务端：请求某条音轨的数据。 */
+    public record TrackRequest(UUID songId, UUID trackId) implements CustomPacketPayload {
+        public static final Type<TrackRequest> TYPE = new Type<>(RiffCraft.id("track_request"));
+        public static final StreamCodec<ByteBuf, TrackRequest> CODEC = StreamCodec.of(
+                (b, m) -> { writeUuid(b, m.songId); writeUuid(b, m.trackId); },
+                b -> new TrackRequest(readUuid(b), readUuid(b)));
+
+        public TrackRequest {
+            Objects.requireNonNull(songId);
+            Objects.requireNonNull(trackId);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** 服务端 → 客户端：开始下发一条音轨。字节流 = opus ++ 时间线；皮肤 PNG / skinTextures 在这里（见类注释）。 */
+    public record TrackDataBegin(UUID songId, UUID trackId, int totalBytes, int chunkCount, String sha256,
+                                 int timelineLength, byte[] skinPng, String skinTextures) implements CustomPacketPayload {
+        public static final Type<TrackDataBegin> TYPE = new Type<>(RiffCraft.id("track_data_begin"));
+        public static final StreamCodec<ByteBuf, TrackDataBegin> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    writeUuid(b, m.songId);
+                    writeUuid(b, m.trackId);
+                    VarInt.write(b, m.totalBytes);
+                    VarInt.write(b, m.chunkCount);
+                    writeStr(b, m.sha256, 64);
+                    VarInt.write(b, m.timelineLength);
+                    writeBytes(b, m.skinPng, MAX_SKIN_PNG);
+                    writeStr(b, m.skinTextures, MAX_SKIN_TEXTURES);
+                },
+                b -> guard(() -> new TrackDataBegin(readUuid(b), readUuid(b),
+                        readBounded(b, 1, MAX_TOTAL_HARD, "totalBytes"),
+                        readBounded(b, 1, ChunkAssembler.MAX_CHUNKS, "chunkCount"),
+                        readStr(b, 64), readBounded(b, 0, MAX_TIMELINE_BYTES, "timelineLength"),
+                        readBytes(b, 0, MAX_SKIN_PNG), readStr(b, MAX_SKIN_TEXTURES))));
+
+        public TrackDataBegin {
+            Objects.requireNonNull(songId);
+            Objects.requireNonNull(trackId);
+            sha256 = sha256 == null ? "" : sha256;
+            skinTextures = skinTextures == null ? "" : skinTextures;
+            skinPng = skinPng == null ? new byte[0] : skinPng.clone();
+            checkTransfer(totalBytes, chunkCount, timelineLength);
+            checkSha(sha256);
+            if (skinPng.length > MAX_SKIN_PNG) throw new IllegalArgumentException("skinPng");
+        }
+
+        @Override public byte[] skinPng() { return skinPng.clone(); }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        @Override public boolean equals(Object o) {
+            return o instanceof TrackDataBegin t && songId.equals(t.songId) && trackId.equals(t.trackId)
+                    && totalBytes == t.totalBytes && chunkCount == t.chunkCount && sha256.equals(t.sha256)
+                    && timelineLength == t.timelineLength && Arrays.equals(skinPng, t.skinPng) && skinTextures.equals(t.skinTextures);
+        }
+        @Override public int hashCode() { return Objects.hash(songId, trackId, totalBytes, sha256) * 31 + Arrays.hashCode(skinPng); }
+    }
+
+    /** 服务端 → 客户端：一块下发数据。 */
+    public record TrackDataChunk(UUID trackId, int index, byte[] data) implements CustomPacketPayload {
+        public static final Type<TrackDataChunk> TYPE = new Type<>(RiffCraft.id("track_data_chunk"));
+        public static final StreamCodec<ByteBuf, TrackDataChunk> CODEC = StreamCodec.of(
+                (b, m) -> { writeUuid(b, m.trackId); VarInt.write(b, m.index); writeBytes(b, m.data, CHUNK_BYTES); },
+                b -> guard(() -> new TrackDataChunk(readUuid(b), readBounded(b, 0, ChunkAssembler.MAX_CHUNKS - 1, "index"),
+                        readBytes(b, 1, CHUNK_BYTES))));
+
+        public TrackDataChunk {
+            Objects.requireNonNull(trackId);
+            if (index < 0 || index >= ChunkAssembler.MAX_CHUNKS) throw new IllegalArgumentException("index " + index);
+            if (data.length < 1 || data.length > CHUNK_BYTES) throw new IllegalArgumentException("chunk size " + data.length);
+            data = data.clone();
+        }
+
+        @Override public byte[] data() { return data.clone(); }
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        @Override public boolean equals(Object o) {
+            return o instanceof TrackDataChunk c && trackId.equals(c.trackId) && index == c.index && Arrays.equals(data, c.data);
+        }
+        @Override public int hashCode() { return Objects.hash(trackId, index) * 31 + Arrays.hashCode(data); }
+    }
+}

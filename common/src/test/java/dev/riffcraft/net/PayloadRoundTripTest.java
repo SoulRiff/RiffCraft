@@ -1,7 +1,13 @@
 package dev.riffcraft.net;
 
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.LiveAudioPayload;
+import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.TrackMeta;
+import net.minecraft.world.phys.Vec3;
+import java.util.UUID;
 import dev.riffcraft.platform.Network;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -148,17 +154,132 @@ class PayloadRoundTripTest {
         ModNetwork.register(n);
         String m = RiffCraft.MODID + ":";
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
-                m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping"), Set.copyOf(n.toServer));
-        assertEquals(8, n.toServer.size());
-        assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong"), n.toClient);
+                m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
+                m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request"), Set.copyOf(n.toServer));
+        assertEquals(12, n.toServer.size(), "ids must be unique");
+        assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
+                m + "song_state", m + "track_data_begin", m + "track_data_chunk"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
-                m + "clock_ping", m + "clock_pong"), n.optional);
+                m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
+                m + "track_request", m + "song_state", m + "track_data_begin", m + "track_data_chunk"), n.optional);
     }
 
     @Test
     void liveAudioConfigRoundTrips() {
         roundTrip(LiveAudioPayload.LiveAudioConfig.CODEC, new LiveAudioPayload.LiveAudioConfig(true, 48));
         roundTrip(LiveAudioPayload.LiveAudioConfig.CODEC, new LiveAudioPayload.LiveAudioConfig(false, 8));
+    }
+
+    private static final String SHA = "ab".repeat(32);
+    private static final BlockPos DESK = new BlockPos(3, 64, -9);
+
+    private static TrackMeta meta(int seed, boolean withSkin) {
+        return new TrackMeta(new UUID(seed, 1), new UUID(seed, 2), "Kai" + seed, SHA, 12345, 48000 * 8, 0.8f, seed % 2 == 0,
+                false, new Vec3(1.5, -0.25, 2.0), 33.5f, "riffcraft:strat", 0xFF3366, 0x112233, true,
+                withSkin ? bytes(500, 7) : new byte[0], withSkin ? "textures-base64" : "", seed % 2 == 1);
+    }
+
+    @Test
+    void songStateRoundTripsWithoutSkins() {
+        UUID leader = new UUID(9, 9);
+        Song song = new Song(new UUID(5, 5), "Midnight loop", 96, 8, false, leader, Set.of(leader, new UUID(8, 8)),
+                List.of(meta(1, false), meta(2, false)), 123_456_789L);
+        roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, song, leader, SongPayloads.RecPhase.RECORDING, 99L));
+        roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, Song.create(new UUID(1, 1), leader), null, SongPayloads.RecPhase.IDLE, -1L));
+        // 带皮肤的音轨编码后皮肤被丢掉：状态包只带公开元数据
+        Song withSkin = song.withTracks(List.of(meta(3, true)));
+        ByteBuf buf = Unpooled.buffer();
+        SongPayloads.SongState.CODEC.encode(buf, new SongPayloads.SongState(DESK, withSkin, null, SongPayloads.RecPhase.IDLE, 0));
+        var back = SongPayloads.SongState.CODEC.decode(buf);
+        assertEquals(0, back.song().tracks().get(0).skinPng().length);
+        assertEquals("", back.song().tracks().get(0).skinTextures());
+        assertEquals(meta(3, false), back.song().tracks().get(0));
+    }
+
+    @Test
+    void songCommandRoundTrips() {
+        for (SongPayloads.Op op : SongPayloads.Op.values()) {
+            roundTrip(SongPayloads.SongCommand.CODEC, SongPayloads.SongCommand.of(DESK, op));
+        }
+        roundTrip(SongPayloads.SongCommand.CODEC, new SongPayloads.SongCommand(DESK, SongPayloads.Op.SET_SETTINGS,
+                new UUID(4, 4), 140, 16, 0.5f, true, "Name"));
+    }
+
+    @Test
+    void songCommandRejectsUnknownOp() {
+        ByteBuf b = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(b, DESK);
+        net.minecraft.network.VarInt.write(b, SongPayloads.Op.values().length);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.SongCommand.CODEC.decode(b));
+        ByteBuf neg = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(neg, DESK);
+        net.minecraft.network.VarInt.write(neg, -1);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.SongCommand.CODEC.decode(neg));
+    }
+
+    @Test
+    void transferPacketsRoundTrip() {
+        var begin = new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 100_000, 4, SHA, 192000, 4000,
+                new Vec3(0, 1, 2), 90f, "riffcraft:strat", 1, 2, false, bytes(300, 4), "tex", true);
+        roundTrip(SongPayloads.TrackUploadBegin.CODEC, begin);
+        roundTrip(SongPayloads.TrackUploadChunk.CODEC, new SongPayloads.TrackUploadChunk(new UUID(7, 7), 3, bytes(30720, 1)));
+        roundTrip(SongPayloads.TrackRequest.CODEC, new SongPayloads.TrackRequest(new UUID(1, 2), new UUID(3, 4)));
+        roundTrip(SongPayloads.TrackDataBegin.CODEC, new SongPayloads.TrackDataBegin(new UUID(1, 2), new UUID(3, 4), 5000, 1, SHA, 0, bytes(200, 9), "t"));
+        roundTrip(SongPayloads.TrackDataChunk.CODEC, new SongPayloads.TrackDataChunk(new UUID(3, 4), 0, bytes(1, 1)));
+    }
+
+    @Test
+    void uploadBeginEnforcesLimits() {
+        var ok = new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 100_000, 4, SHA, 1, 65536,
+                Vec3.ZERO, 0, "", 0, 0, false, null, "", false);
+        assertNull(ok.problem(new dev.riffcraft.jam.song.SongLimits(8, 60, 100_000, 7)));
+        assertNotNull(ok.problem(new dev.riffcraft.jam.song.SongLimits(8, 60, 65536, 7)));
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 100_000, 4, SHA, 1, 65537,
+                Vec3.ZERO, 0, "", 0, 0, false, null, "", false));
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 100_000, 3, SHA, 1, 0,
+                Vec3.ZERO, 0, "", 0, 0, false, null, "", false), "3 chunks of 30720 cannot hold 100000");
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), SongPayloads.MAX_TOTAL_HARD + 1, 4000, SHA, 1, 0,
+                Vec3.ZERO, 0, "", 0, 0, false, null, "", false));
+    }
+
+    @Test
+    void decodersBoundHostileSizesBeforeAllocating() {
+        var dce = io.netty.handler.codec.DecoderException.class;
+        // 上传块：声明 1 亿字节，后面几乎没有数据
+        ByteBuf c = Unpooled.buffer();
+        c.writeLong(1); c.writeLong(2);
+        net.minecraft.network.VarInt.write(c, 0);
+        net.minecraft.network.VarInt.write(c, 100_000_000);
+        assertThrows(dce, () -> SongPayloads.TrackUploadChunk.CODEC.decode(c));
+        // 状态包：1 亿个成员
+        ByteBuf s = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(s, DESK);
+        s.writeLong(1); s.writeLong(1);
+        net.minecraft.network.VarInt.write(s, 0);                // name ""
+        net.minecraft.network.VarInt.write(s, 120);
+        net.minecraft.network.VarInt.write(s, 4);
+        s.writeBoolean(true);
+        s.writeLong(1); s.writeLong(1);
+        net.minecraft.network.VarInt.write(s, 100_000_000);      // members
+        assertThrows(dce, () -> SongPayloads.SongState.CODEC.decode(s));
+        // 命令：超长文本
+        ByteBuf t = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(t, DESK);
+        net.minecraft.network.VarInt.write(t, 0);
+        t.writeBoolean(false); t.writeInt(0); t.writeInt(0); t.writeFloat(0); t.writeBoolean(false);
+        net.minecraft.network.VarInt.write(t, 5000);
+        assertThrows(dce, () -> SongPayloads.SongCommand.CODEC.decode(t));
+        // 编码侧：歌名 49 个字符
+        assertThrows(RuntimeException.class, () -> SongPayloads.SongCommand.CODEC.encode(Unpooled.buffer(),
+                new SongPayloads.SongCommand(DESK, SongPayloads.Op.RENAME, null, 0, 0, 0, false, "x".repeat(49))));
+        // 开始包：声明的总字节为 2^30
+        ByteBuf u = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(u, DESK);
+        u.writeLong(1); u.writeLong(1);
+        net.minecraft.network.VarInt.write(u, 1 << 30);
+        net.minecraft.network.VarInt.write(u, 1);
+        assertThrows(dce, () -> SongPayloads.TrackUploadBegin.CODEC.decode(u));
+        assertNotNull(ChunkAssembler.DEFAULT_MAX_CHUNK);
     }
 }

@@ -4,6 +4,9 @@ import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.item.PedalItem;
+import dev.riffcraft.jam.net.SongClientSink;
+import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.net.SongServerSink;
 import dev.riffcraft.item.PedalSettings;
 import dev.riffcraft.platform.Network;
 import dev.riffcraft.platform.Platform;
@@ -38,6 +41,21 @@ public final class ModNetwork {
         // J2 时钟同步：同样是可选频道，没有它的旧客户端/服务器照样能连
         n.toServerOptional(ClockPing.TYPE, ClockPing.CODEC, ModNetwork::handleClockPing);
         n.toClientOptional(ClockPong.TYPE, ClockPong.CODEC, ModNetwork::handleClockPong);
+        // J2 录音台：同样可选；处理交给 SongServerSink / SongClientSink（Task 5 装上真正的实现）
+        n.toServerOptional(SongPayloads.SongCommand.TYPE, SongPayloads.SongCommand.CODEC,
+                (m, p) -> SongServerSink.current().onCommand(m, p));
+        n.toServerOptional(SongPayloads.TrackUploadBegin.TYPE, SongPayloads.TrackUploadBegin.CODEC,
+                (m, p) -> SongServerSink.current().onUploadBegin(m, p));
+        n.toServerOptional(SongPayloads.TrackUploadChunk.TYPE, SongPayloads.TrackUploadChunk.CODEC,
+                (m, p) -> SongServerSink.current().onUploadChunk(m, p));
+        n.toServerOptional(SongPayloads.TrackRequest.TYPE, SongPayloads.TrackRequest.CODEC,
+                (m, p) -> SongServerSink.current().onTrackRequest(m, p));
+        n.toClientOptional(SongPayloads.SongState.TYPE, SongPayloads.SongState.CODEC,
+                m -> SongClientSink.current().onState(m));
+        n.toClientOptional(SongPayloads.TrackDataBegin.TYPE, SongPayloads.TrackDataBegin.CODEC,
+                m -> SongClientSink.current().onDataBegin(m));
+        n.toClientOptional(SongPayloads.TrackDataChunk.TYPE, SongPayloads.TrackDataChunk.CODEC,
+                m -> SongClientSink.current().onDataChunk(m));
     }
 
     /** 客户端 → 服务端：时钟同步 ping，带发出时的本机 nanoTime（服务器原样带回）。 */
