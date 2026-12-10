@@ -88,7 +88,7 @@ public final class LiveAudioRelay {
                 == dev.riffcraft.client.play.PlayRules.Verdict.OK;
     }
 
-    private static boolean heldOk(ServerPlayer p) {
+    public static boolean heldOk(ServerPlayer p) {
         return heldOk(p.getMainHandItem().getItem() instanceof dev.riffcraft.item.PickItem,
                 p.getMainHandItem().getItem() instanceof dev.riffcraft.item.GuitarItem,
                 p.getOffhandItem().getItem() instanceof dev.riffcraft.item.GuitarItem,

@@ -215,8 +215,8 @@ public final class SongPayloads {
 
     // ───────────── S2C：录音台状态 ─────────────
 
-    /** 录音阶段：空闲 / 预备拍（count-in）/ 录音中。 */
-    public enum RecPhase { IDLE, COUNT_IN, RECORDING }
+    /** 录音阶段：空闲 / 预备拍（count-in）/ 录音中 / 上传中（录完、等录音者传完，30 秒超时）。 */
+    public enum RecPhase { IDLE, COUNT_IN, RECORDING, UPLOADING }
 
     /** 服务端 → 客户端：某个录音台的状态。recorder 为 null 表示没人在录。 */
     public record SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs)

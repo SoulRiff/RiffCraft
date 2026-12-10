@@ -1,0 +1,743 @@
+package dev.riffcraft.jam.song;
+
+import dev.riffcraft.RiffCraft;
+import dev.riffcraft.jam.net.ChunkAssembler;
+import dev.riffcraft.jam.net.LiveAudioRelay;
+import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.net.SongPayloads.Op;
+import dev.riffcraft.jam.net.SongPayloads.SongCommand;
+import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.net.SongPayloads.TrackDataBegin;
+import dev.riffcraft.jam.net.SongPayloads.TrackDataChunk;
+import dev.riffcraft.jam.net.SongPayloads.TrackRequest;
+import dev.riffcraft.jam.net.SongPayloads.TrackUploadBegin;
+import dev.riffcraft.jam.net.SongPayloads.TrackUploadChunk;
+import dev.riffcraft.jam.net.SongServerSink;
+import dev.riffcraft.net.RateLimiter;
+import dev.riffcraft.net.StringWear;
+import dev.riffcraft.platform.Platform;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+
+/**
+ * 服务器上的录音台服务：每台录音台一首歌，跑录音状态机（空闲 → 预备拍 → 录音 → 上传 → 空闲）、
+ * 校验权限与上限、收上传、下发音轨、向 64 格内的玩家广播 {@link SongState}。
+ * <p><b>可测</b>：核心方法（{@link #command}、{@link #uploadBegin}、{@link #uploadChunk}、{@link #trackRequest}、
+ * {@link #tick}）只吃普通参数（{@link Actor}、{@link PlayerView}、时刻），发包走 {@link Broadcaster}；
+ * 和 ServerPlayer 打交道的只有文件末尾的薄适配层。
+ * <p><b>线程</b>：全部在服务器主线程调用（包处理、tick、方块实体回调都在主线程），SongStore 也只在这里碰。
+ * <p><b>时钟</b>：服务器单调时钟毫秒（System.nanoTime()/1e6），歌的 startedAtServerMs 和各阶段起点都用它。
+ * <p><b>重启</b>：单调时钟在进程重启后从别的值开始，存下来的 startedAtServerMs 失去意义。本服务选择
+ * "载入时刻即开始时刻"：本次运行里第一次载入一首在放的歌（{@link #register}）时，把 startedAtServerMs
+ * 重定为载入时刻，歌从 loop 开头继续放（不保留重启前的 loop 相位）；同一次运行里区块重载再注册不会重定。
+ * 录到一半的那一条只在内存里，重启后自然丢弃（上传完成前不写任何文件）。
+ * <p><b>阶段起点（SongState.phaseStartedAtServerMs）</b>：COUNT_IN = 预备拍开始（可能在未来，录音起点 = 它 + 1 小节）；
+ * RECORDING = 录音起点；UPLOADING = 录音结束；IDLE = -1。录音长度恒为一轮（歌的 loopSamples）。
+ */
+public final class SongService implements SongServerSink {
+    /** 录音者必须在录音台中心这么多格内（含边界）。 */
+    public static final double RECORD_RANGE = 16;
+    /** 广播状态 / 下发音轨 / 接受命令的范围（格）。 */
+    public static final double NEAR_RANGE = 64;
+    public static final long UPLOAD_TIMEOUT_MS = 30_000;
+    /** 皮肤 PNG 上限：只收 64×64 或 64×32、≤ 16 KB。 */
+    public static final int MAX_SKIN_BYTES = 16384;
+    /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格。 */
+    public static final double MAX_OFFSET = RECORD_RANGE + 2;
+    /** 每隔多久检查一次"新走进 64 格的玩家"并补发状态。 */
+    static final long SYNC_INTERVAL_MS = 500;
+    /** 被限速时各处理函数返回的原因（同一个对象，测试可以用 == 比）。 */
+    public static final String RATE_LIMITED = "rate limited";
+
+    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+
+    // ───────────── 对外的小类型 ─────────────
+
+    /** 录音阶段。比网络包的 RecPhase 多一层语义名，按名字一一对应。 */
+    public enum RecordingPhase {
+        IDLE, COUNT_IN, RECORDING, UPLOADING;
+
+        SongPayloads.RecPhase wire() { return SongPayloads.RecPhase.valueOf(name()); }
+    }
+
+    /** 录音台的键：维度（如 "minecraft:overworld"）+ 方块坐标。 */
+    public record DeskKey(String dim, BlockPos pos) {
+        public DeskKey {
+            Objects.requireNonNull(dim);
+            pos = pos.immutable();
+        }
+
+        public static DeskKey of(Level level, BlockPos pos) { return new DeskKey(dimOf(level), pos); }
+
+        Vec3 center() { return Vec3.atCenterOf(pos); }
+    }
+
+    /** 某个玩家此刻的样子（测试直接构造；服务器里由 ServerPlayer 转换）。playing = 手持吉他且在弹奏状态。 */
+    public record PlayerView(String dim, Vec3 pos, boolean playing, boolean online) {}
+
+    /** 发出操作的人。op = 有 OP 2 级权限（视同队长）。 */
+    public record Actor(UUID id, String name, boolean op) {}
+
+    /** 发包出口：nearby = 录音台 64 格内（且能收录音台包）的玩家；send = 发给某个玩家。 */
+    public interface Broadcaster {
+        Collection<UUID> nearby(DeskKey desk);
+
+        void send(UUID player, CustomPacketPayload msg);
+    }
+
+    // ───────────── 内部状态 ─────────────
+
+    private static final class Desk {
+        final DeskKey key;
+        final UUID songId;
+        Song song;
+        RecordingPhase phase = RecordingPhase.IDLE;
+        UUID recorder;
+        String recorderName = "";
+        long phaseStart = -1, recordStart, recordEnd;
+        Set<UUID> seen = Set.of();   // 上次发过状态的附近玩家
+
+        Desk(DeskKey key, Song song) {
+            this.key = key;
+            this.songId = song.id();
+            this.song = song;
+        }
+    }
+
+    private record Upload(Desk desk, TrackUploadBegin begin, ChunkAssembler assembler) {}
+
+    private static final class Rates {
+        final RateLimiter commands = new RateLimiter(10, 1000);
+        final RateLimiter chunks = new RateLimiter(40, 1000);
+        final RateLimiter requests = new RateLimiter(20, 1000);
+    }
+
+    private final SongStore store;
+    private final Supplier<SongLimits> limits;
+    private final Broadcaster out;
+    private final Map<DeskKey, Desk> desks = new HashMap<>();
+    private final Map<UUID, Desk> bySong = new HashMap<>();
+    private final Map<UUID, Rates> rates = new HashMap<>();
+    private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
+    private long nextSync;
+
+    public SongService(SongStore store, Supplier<SongLimits> limits, Broadcaster out) {
+        this.store = store;
+        this.limits = limits;
+        this.out = out;
+    }
+
+    // ───────────── 方块实体用（Task 6） ─────────────
+
+    /** 放置录音台：新建一首歌（队长 = 放置者）并登记。该位置若还挂着旧歌（方块被非正常替换），旧歌先转为孤立。 */
+    public UUID create(DeskKey key, UUID leader) {
+        if (desks.containsKey(key)) orphan(key);
+        Song song = Song.create(UUID.randomUUID(), leader);
+        store.save(song);
+        Desk d = new Desk(key, song);
+        desks.put(key, d);
+        bySong.put(song.id(), d);
+        broadcast(d);
+        return song.id();
+    }
+
+    /**
+     * 方块实体载入时登记它的歌。本次运行里第一次载入时按类注释重定开始时刻；已登记过（区块重载）则什么也不做。
+     * @return false = 歌不存在 / 读不出，或这首歌已挂在另一台录音台上（例如被 /clone 复制了方块实体）。
+     */
+    public boolean register(DeskKey key, UUID songId, long nowMs) {
+        Desk existing = desks.get(key);
+        if (existing != null) return existing.songId.equals(songId);
+        if (bySong.containsKey(songId)) return false;
+        Optional<Song> loaded = store.load(songId);
+        if (loaded.isEmpty()) return false;
+        Song song = loaded.get();
+        if (song.startedAtServerMs() >= 0) song = song.withStartedAt(nowMs);   // 不落盘：下次改动时一起保存
+        Desk d = new Desk(key, song);
+        desks.put(key, d);
+        bySong.put(songId, d);
+        return true;
+    }
+
+    /** 拆掉录音台：放弃进行中的录音，歌移到 orphaned/。 */
+    public void orphan(DeskKey key) {
+        Desk d = desks.remove(key);
+        if (d == null) return;
+        reset(d);
+        bySong.remove(d.songId);
+        try {
+            store.orphan(d.songId);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot orphan song {}: {}", d.songId, e.toString());
+        }
+    }
+
+    public Optional<Song> songAt(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null ? Optional.empty() : Optional.of(d.song);
+    }
+
+    public RecordingPhase phase(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null ? RecordingPhase.IDLE : d.phase;
+    }
+
+    /** 当前录音者，没人在录为 null。 */
+    public UUID recorder(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null ? null : d.recorder;
+    }
+
+    /** 本条的录音起点（服务器毫秒）；空闲时无意义。 */
+    public long recordStartMs(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null ? -1 : d.recordStart;
+    }
+
+    public long phaseStartedAtMs(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null || d.phase == RecordingPhase.IDLE ? -1 : d.phaseStart;
+    }
+
+    // ───────────── 命令 ─────────────
+
+    /** @return null = 执行了；否则是拒绝原因。 */
+    public String command(Actor a, PlayerView v, SongCommand c, long now) {
+        if (!rates(a.id()).commands.allow(now)) return RATE_LIMITED;
+        if (v == null || !v.online()) return "offline";
+        Desk d = desks.get(new DeskKey(v.dim(), c.pos()));
+        if (d == null) return "no desk";
+        if (!within(d, v, NEAR_RANGE)) return "too far";
+        Song s = d.song;
+        if (!SongPermissions.allowed(s, a.id(), a.op(), c.op(), c.target())) return "denied";
+        String r = switch (c.op()) {
+            case RECORD -> record(d, a, v, now);
+            case STOP_RECORD -> {
+                if (d.phase == RecordingPhase.IDLE) yield "not recording";
+                if (!a.id().equals(d.recorder) && SongPermissions.role(s, a.id(), a.op()) != SongPermissions.Role.LEADER) {
+                    yield "not your take";
+                }
+                reset(d);
+                yield null;
+            }
+            case PLAY -> s.startedAtServerMs() >= 0 ? null : commit(d, s.withStartedAt(now));
+            case STOP -> {
+                resetIfTiming(d);
+                yield s.startedAtServerMs() < 0 ? null : commit(d, s.withStartedAt(-1));
+            }
+            case REWIND -> {
+                if (s.startedAtServerMs() < 0) yield null;   // 停着就已经在开头
+                resetIfTiming(d);
+                yield commit(d, s.withStartedAt(now));
+            }
+            case MUTE -> editTrack(d, c.target(), t -> t.withMuted(c.flag()));
+            case SOLO -> editTrack(d, c.target(), t -> t.withSolo(c.flag()));
+            case VOLUME -> editTrack(d, c.target(), t -> t.withVolume(Math.max(0f, Math.min(1f, c.value()))));
+            case DELETE_TRACK -> deleteTrack(d, c.target());
+            case CLEAR -> clear(d);
+            case SET_SETTINGS -> settings(d, c.a(), c.b(), c.flag());
+            case RENAME -> commit(d, s.withName(sanitize(c.text(), SongPayloads.MAX_NAME)));
+            case ADD_MEMBER -> {
+                if (c.target() == null) yield "no target";
+                if (s.members().contains(c.target())) yield null;
+                if (s.members().size() >= SongPayloads.MAX_MEMBERS) yield "band full";
+                Set<UUID> m = new HashSet<>(s.members());
+                m.add(c.target());
+                yield commit(d, s.withMembers(m));
+            }
+            case REMOVE_MEMBER -> {
+                if (c.target() == null) yield "no target";
+                if (c.target().equals(s.leader())) yield "cannot remove leader";
+                Set<UUID> m = new HashSet<>(s.members());
+                m.remove(c.target());
+                yield commit(d, s.withMembers(m));
+            }
+        };
+        if (r == null) broadcast(d);
+        return r;
+    }
+
+    private String record(Desk d, Actor a, PlayerView v, long now) {
+        if (d.phase != RecordingPhase.IDLE) return "busy";
+        for (Desk o : desks.values()) if (a.id().equals(o.recorder)) return "already recording elsewhere";
+        if (!within(d, v, RECORD_RANGE)) return "too far to record";
+        if (!v.playing()) return "not playing";
+        Song s = d.song;
+        SongLimits lim = limits.get();
+        if (s.tracks().size() >= lim.maxTracks()) return "track limit";
+        if (s.loopSamples() > (long) lim.maxTrackSeconds() * Song.SAMPLE_RATE) return "loop longer than maxTrackSeconds";
+        if (totalBytes(s) >= lim.maxBytesPerSong()) return "song size limit";
+
+        long bar = Math.round(240_000.0 / s.bpm());
+        double loopMs = s.loopSamples() * 1000.0 / Song.SAMPLE_RATE;
+        long start;
+        if (s.startedAtServerMs() >= 0 && !s.tracks().isEmpty()) {
+            // 在放：下一轮开头，且留得出完整 1 小节预备拍
+            long s0 = s.startedAtServerMs();
+            long k = (long) Math.ceil((now + bar - s0) / loopMs);
+            start = s0 + Math.round(k * loopMs);
+            if (start < now + bar) start = s0 + Math.round((k + 1) * loopMs);   // 浮点舍入兜底
+        } else {
+            // 没有音轨（或歌停着）：1 小节预备拍后开录，并让 loop 0 对齐录音起点（已有音轨随之一起放）
+            start = now + bar;
+            String err = commit(d, s.withStartedAt(start));
+            if (err != null) return err;
+        }
+        d.phase = RecordingPhase.COUNT_IN;
+        d.recorder = a.id();
+        d.recorderName = sanitize(a.name(), SongPayloads.MAX_PLAYER_NAME);
+        d.recordStart = start;
+        d.recordEnd = start + Math.round(loopMs);
+        d.phaseStart = start - bar;
+        return null;
+    }
+
+    private String editTrack(Desk d, UUID track, UnaryOperator<TrackMeta> edit) {
+        if (track == null || find(d.song, track) == null) return "no such track";
+        List<TrackMeta> l = new ArrayList<>(d.song.tracks());
+        l.replaceAll(t -> t.id().equals(track) ? edit.apply(t) : t);
+        return commit(d, d.song.withTracks(l));
+    }
+
+    private String deleteTrack(Desk d, UUID track) {
+        if (track == null || find(d.song, track) == null) return "no such track";
+        String err = commit(d, d.song.withoutTrack(track));
+        if (err == null) deleteFiles(d.songId, track);
+        return err;
+    }
+
+    private String clear(Desk d) {
+        reset(d);
+        List<TrackMeta> old = d.song.tracks();
+        String err = commit(d, d.song.withTracks(List.of()));
+        if (err == null) for (TrackMeta t : old) deleteFiles(d.songId, t.id());
+        return err;
+    }
+
+    private String settings(Desk d, int bpm, int bars, boolean metronome) {
+        Song s = d.song;
+        if (bpm < SongLimits.MIN_BPM || bpm > SongLimits.MAX_BPM) return "bpm out of range";
+        if (bars < SongLimits.MIN_BARS || bars > SongLimits.MAX_BARS) return "bars out of range";
+        boolean timing = bpm != s.bpm() || bars != s.bars();
+        if (timing && s.settingsLocked()) return "settings locked";
+        Song next = s.withBpm(bpm).withBars(bars).withMetronome(metronome);
+        if (next.loopSamples() > (long) limits.get().maxTrackSeconds() * Song.SAMPLE_RATE) return "loop longer than maxTrackSeconds";
+        if (timing) reset(d);   // 换了速度 / 长度，进行中的录音对不上了
+        return commit(d, next);
+    }
+
+    // ───────────── 上传 ─────────────
+
+    public String uploadBegin(Actor a, PlayerView v, TrackUploadBegin m, long now) {
+        if (!rates(a.id()).chunks.allow(now)) return RATE_LIMITED;
+        if (uploads.containsKey(a.id())) return "upload already in flight";
+        Desk d = v == null ? null : desks.get(new DeskKey(v.dim(), m.pos()));
+        if (d == null || d.phase != RecordingPhase.UPLOADING || !a.id().equals(d.recorder)) return "not the recorder";
+        String bad = checkBegin(d.song, m);
+        if (bad != null) {
+            fail(d, bad);
+            return bad;
+        }
+        uploads.put(a.id(), new Upload(d, m,
+                new ChunkAssembler(m.totalBytes(), SongPayloads.CHUNK_BYTES, m.sha256(), m.chunkCount(), m.totalBytes())));
+        return null;
+    }
+
+    public String uploadChunk(Actor a, TrackUploadChunk m, long now) {
+        if (!rates(a.id()).chunks.allow(now)) return RATE_LIMITED;
+        Upload u = uploads.get(a.id());
+        if (u == null || !u.begin().uploadId().equals(m.uploadId())) return "no such upload";
+        Desk d = u.desk();
+        if (desks.get(d.key) != d || d.phase != RecordingPhase.UPLOADING || !a.id().equals(d.recorder)) {
+            uploads.remove(a.id());
+            return "stale upload";
+        }
+        ChunkAssembler.Result r = u.assembler().accept(m.index(), m.data());
+        return switch (r.kind()) {
+            case OK -> null;
+            case REJECTED -> {
+                fail(d, r.reason());
+                yield r.reason();
+            }
+            case DONE -> finish(a.id(), u);
+        };
+    }
+
+    /** 开始上传时的全部校验（不含哈希，哈希在拼完后由 ChunkAssembler 校验）。null = 通过。 */
+    private String checkBegin(Song s, TrackUploadBegin m) {
+        String bad = checkLimits(s, m);
+        if (bad != null) return bad;
+        if (find(s, m.uploadId()) != null) return "track id already used";
+        if (!skinOk(m.skinPng())) return "bad skin png";
+        if (m.offset().length() > MAX_OFFSET) return "offset too far";
+        return null;
+    }
+
+    /** 上限：单条（problem）+ 累计轨数 + 累计字节。 */
+    private String checkLimits(Song s, TrackUploadBegin m) {
+        SongLimits lim = limits.get();
+        String p = m.problem(lim);
+        if (p != null) return p;
+        if (s.tracks().size() + 1 > lim.maxTracks()) return "track limit";
+        if (totalBytes(s) + m.totalBytes() > lim.maxBytesPerSong()) return "song size limit";
+        return null;
+    }
+
+    private String finish(UUID player, Upload u) {
+        uploads.remove(player);
+        Desk d = u.desk();
+        TrackUploadBegin m = u.begin();
+        byte[] all = u.assembler().result();
+        int split = all.length - m.timelineLength();
+        byte[] opus = Arrays.copyOfRange(all, 0, split);
+        byte[] timeline = Arrays.copyOfRange(all, split, all.length);
+        try {
+            OpusTrackFile.decode(opus);
+            Timeline.decode(timeline);
+        } catch (IOException | RuntimeException e) {
+            String why = "undecodable upload: " + e.getMessage();
+            fail(d, why);
+            return why;
+        }
+        String bad = checkLimits(d.song, m);   // 上传期间歌可能变了，再卡一次
+        if (bad != null) {
+            fail(d, bad);
+            return bad;
+        }
+        TrackMeta meta = new TrackMeta(m.uploadId(), d.recorder, d.recorderName, m.sha256().toLowerCase(java.util.Locale.ROOT),
+                all.length, m.samples(), 1f, false, false, m.offset(), m.yaw(), m.guitarId(), m.color(), m.strapColor(),
+                m.strung(), m.skinPng(), m.skinTextures(), m.slimArms());
+        Song next = d.song.withTrack(meta);
+        try {
+            store.writeTrack(d.songId, meta.id(), opus);
+            store.writeTimeline(d.songId, meta.id(), timeline);
+            store.save(next);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot save track {} of song {}: {}", meta.id(), d.songId, e.toString());
+            deleteFiles(d.songId, meta.id());   // 不留半条
+            fail(d, "io error");
+            return "io error";
+        }
+        d.song = next;
+        reset(d);
+        broadcast(d);
+        return null;
+    }
+
+    /** 皮肤：空，或 PNG 签名 + IHDR 宽 64、高 64 / 32，且 ≤ 16 KB。只看文件头，不解码图像。 */
+    static boolean skinOk(byte[] png) {
+        if (png.length == 0) return true;
+        if (png.length > MAX_SKIN_BYTES || png.length < 33) return false;   // 签名 8 + IHDR 块 25
+        for (int i = 0; i < PNG_SIGNATURE.length; i++) if (png[i] != PNG_SIGNATURE[i]) return false;
+        if (readInt(png, 8) != 13 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') return false;
+        int w = readInt(png, 16), h = readInt(png, 20);
+        return w == 64 && (h == 64 || h == 32);
+    }
+
+    private static int readInt(byte[] b, int p) {
+        return ((b[p] & 0xFF) << 24) | ((b[p + 1] & 0xFF) << 16) | ((b[p + 2] & 0xFF) << 8) | (b[p + 3] & 0xFF);
+    }
+
+    // ───────────── 下发音轨 ─────────────
+
+    /** 回复 TrackDataBegin + 全部分块。只服务录音台 64 格内的玩家。 */
+    public String trackRequest(Actor a, PlayerView v, TrackRequest r, long now) {
+        if (!rates(a.id()).requests.allow(now)) return RATE_LIMITED;
+        Desk d = bySong.get(r.songId());
+        if (d == null) return "no such song";
+        if (!within(d, v, NEAR_RANGE)) return "too far";
+        TrackMeta t = find(d.song, r.trackId());
+        if (t == null) return "no such track";
+        try {
+            byte[] opus = store.readTrack(d.songId, t.id());
+            byte[] timeline = store.readTimeline(d.songId, t.id());
+            byte[] all = new byte[opus.length + timeline.length];
+            System.arraycopy(opus, 0, all, 0, opus.length);
+            System.arraycopy(timeline, 0, all, opus.length, timeline.length);
+            String sha = ChunkAssembler.sha256Hex(all);
+            if (!sha.equalsIgnoreCase(t.sha256())) {
+                RiffCraft.LOG.warn("Track {} of song {} is corrupt on disk (hash mismatch)", t.id(), d.songId);
+                return "corrupt track";
+            }
+            List<byte[]> chunks = SongPayloads.split(all, SongPayloads.CHUNK_BYTES);
+            TrackDataBegin begin = new TrackDataBegin(d.songId, t.id(), all.length, chunks.size(), sha, timeline.length,
+                    t.skinPng(), t.skinTextures());
+            out.send(a.id(), begin);
+            for (int i = 0; i < chunks.size(); i++) out.send(a.id(), new TrackDataChunk(t.id(), i, chunks.get(i)));
+            return null;
+        } catch (RuntimeException e) {   // 读不到文件，或磁盘上的数据不满足包的约束
+            RiffCraft.LOG.warn("Cannot serve track {} of song {}: {}", t.id(), d.songId, e.toString());
+            return "cannot read track";
+        }
+    }
+
+    // ───────────── tick / 下线 ─────────────
+
+    /** 推进录音状态机，检查作废条件，给新走近的玩家补发状态。players 返回 null 表示不在线。 */
+    public void tick(long now, Function<UUID, PlayerView> players) {
+        for (Desk d : new ArrayList<>(desks.values())) advance(d, now, players);
+        if (now >= nextSync) {
+            nextSync = now + SYNC_INTERVAL_MS;
+            for (Desk d : desks.values()) syncNewcomers(d);
+        }
+    }
+
+    private void advance(Desk d, long now, Function<UUID, PlayerView> players) {
+        if (d.phase == RecordingPhase.IDLE) return;
+        PlayerView v = players.apply(d.recorder);
+        if (v == null || !v.online()) {
+            fail(d, "recorder disconnected");
+            return;
+        }
+        if (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING) {
+            if (!within(d, v, RECORD_RANGE)) {
+                fail(d, "recorder left the desk");
+                return;
+            }
+            if (!v.playing()) {
+                fail(d, "recorder stopped playing");
+                return;
+            }
+        }
+        boolean changed = false;
+        if (d.phase == RecordingPhase.COUNT_IN && now >= d.recordStart) {
+            d.phase = RecordingPhase.RECORDING;
+            d.phaseStart = d.recordStart;
+            changed = true;
+        }
+        if (d.phase == RecordingPhase.RECORDING && now >= d.recordEnd) {
+            d.phase = RecordingPhase.UPLOADING;
+            d.phaseStart = d.recordEnd;
+            changed = true;
+        }
+        if (d.phase == RecordingPhase.UPLOADING && now >= d.recordEnd + UPLOAD_TIMEOUT_MS) {
+            fail(d, "upload timed out");
+            return;
+        }
+        if (changed) broadcast(d);
+    }
+
+    /** 玩家下线：清限速状态；他在录的那条立即作废。 */
+    public void logout(UUID player) {
+        rates.remove(player);
+        uploads.remove(player);
+        for (Desk d : desks.values()) if (player.equals(d.recorder)) fail(d, "recorder disconnected");
+    }
+
+    // ───────────── 内部工具 ─────────────
+
+    private Rates rates(UUID player) { return rates.computeIfAbsent(player, k -> new Rates()); }
+
+    private static boolean within(Desk d, PlayerView v, double range) {
+        return v != null && v.online() && v.dim().equals(d.key.dim()) && v.pos().distanceToSqr(d.key.center()) <= range * range;
+    }
+
+    private static TrackMeta find(Song s, UUID track) {
+        for (TrackMeta t : s.tracks()) if (t.id().equals(track)) return t;
+        return null;
+    }
+
+    private static long totalBytes(Song s) {
+        long n = 0;
+        for (TrackMeta t : s.tracks()) n += t.bytes();
+        return n;
+    }
+
+    /** 保存并换上新歌；保存失败时保持旧歌，返回原因。 */
+    private String commit(Desk d, Song next) {
+        try {
+            store.save(next);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot save song {}: {}", d.songId, e.toString());
+            return "io error";
+        }
+        d.song = next;
+        return null;
+    }
+
+    private void deleteFiles(UUID song, UUID track) {
+        try {
+            store.deleteTrack(song, track);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot delete track {} of song {}: {}", track, song, e.toString());
+        }
+    }
+
+    /** 回到空闲（不广播），丢掉这台录音台上进行中的上传。 */
+    private void reset(Desk d) {
+        d.phase = RecordingPhase.IDLE;
+        d.recorder = null;
+        d.recorderName = "";
+        d.phaseStart = -1;
+        uploads.values().removeIf(u -> u.desk() == d);
+    }
+
+    /** 预备拍 / 录音中依赖当前走带时刻；停止或回到开头会打乱它，进行中的这条作废。上传中的已经录完，不受影响。 */
+    private void resetIfTiming(Desk d) {
+        if (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING) reset(d);
+    }
+
+    private void fail(Desk d, String why) {
+        RiffCraft.LOG.debug("Recording at {} abandoned: {}", d.key, why);
+        reset(d);
+        broadcast(d);
+    }
+
+    private SongState state(Desk d) {
+        return new SongState(d.key.pos(), d.song, d.recorder, d.phase.wire(), d.phase == RecordingPhase.IDLE ? -1 : d.phaseStart);
+    }
+
+    private void broadcast(Desk d) {
+        Collection<UUID> near = out.nearby(d.key);
+        if (!near.isEmpty()) {
+            SongState st = state(d);
+            for (UUID p : near) out.send(p, st);
+        }
+        d.seen = new HashSet<>(near);
+    }
+
+    private void syncNewcomers(Desk d) {
+        Collection<UUID> near = out.nearby(d.key);
+        SongState st = null;
+        for (UUID p : near) {
+            if (d.seen.contains(p)) continue;
+            if (st == null) st = state(d);
+            out.send(p, st);
+        }
+        d.seen = new HashSet<>(near);
+    }
+
+    /** 去掉原版格式码（§ 加后面一个字符）和控制字符，截到 max 个 char（不拆代理对）。 */
+    public static String sanitize(String s, int max) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(Math.min(s.length(), max));
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '§') {
+                i++;
+                continue;
+            }
+            if (Character.isISOControl(c)) continue;
+            b.append(c);
+        }
+        if (b.length() > max) {
+            int cut = max;
+            if (Character.isHighSurrogate(b.charAt(cut - 1))) cut--;
+            b.setLength(cut);
+        }
+        return b.toString();
+    }
+
+    // ───────────── 服务器接线（薄适配层） ─────────────
+
+    private static volatile SongService instance;
+
+    /** 当前服务器的服务；服务器没在运行时为 null。 */
+    public static SongService get() { return instance; }
+
+    /** 服务器启动（世界载入、方块实体登记之前）时调用。 */
+    public static void start(MinecraftServer server) {
+        Path root = server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/songs");
+        SongStore store = new SongStore(root);
+        try {
+            store.purgeOrphans(Instant.now());
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
+        }
+        SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server));
+        instance = s;
+        SongServerSink.install(s);
+    }
+
+    public static void stop() {
+        instance = null;
+        SongServerSink.install(null);
+    }
+
+    public static void serverTick(MinecraftServer server) {
+        SongService s = instance;
+        if (s != null) s.tick(nowMs(), id -> viewOf(server.getPlayerList().getPlayer(id)));
+    }
+
+    /** 服务器单调时钟（毫秒）。 */
+    public static long nowMs() { return System.nanoTime() / 1_000_000L; }
+
+    static String dimOf(Level level) { return level.dimension().location().toString(); }
+
+    private static PlayerView viewOf(ServerPlayer p) {
+        if (p == null) return null;
+        int[] st = StringWear.state(p.getUUID());
+        boolean playing = st != null && st[0] == 1 && LiveAudioRelay.heldOk(p) && !p.isSpectator() && p.isAlive();
+        return new PlayerView(dimOf(p.level()), p.position(), playing, !p.hasDisconnected());
+    }
+
+    private static Actor actorOf(ServerPlayer p) {
+        return new Actor(p.getUUID(), p.getGameProfile().getName(), p.hasPermissions(2));
+    }
+
+    private static void logRejected(String what, ServerPlayer p, String why) {
+        if (why != null) RiffCraft.LOG.debug("Rejected {} from {}: {}", what, p.getGameProfile().getName(), why);
+    }
+
+    @Override public void onCommand(SongCommand msg, ServerPlayer p) {
+        logRejected("song command " + msg.op(), p, command(actorOf(p), viewOf(p), msg, nowMs()));
+    }
+
+    @Override public void onUploadBegin(TrackUploadBegin msg, ServerPlayer p) {
+        logRejected("track upload", p, uploadBegin(actorOf(p), viewOf(p), msg, nowMs()));
+    }
+
+    @Override public void onUploadChunk(TrackUploadChunk msg, ServerPlayer p) {
+        logRejected("upload chunk", p, uploadChunk(actorOf(p), msg, nowMs()));
+    }
+
+    @Override public void onTrackRequest(TrackRequest msg, ServerPlayer p) {
+        logRejected("track request", p, trackRequest(actorOf(p), viewOf(p), msg, nowMs()));
+    }
+
+    /** 真服务器的发包出口：同维度、64 格内、客户端有录音台频道的玩家。 */
+    private record ServerBroadcaster(MinecraftServer server) implements Broadcaster {
+        @Override public Collection<UUID> nearby(DeskKey desk) {
+            ServerLevel level = null;
+            for (ServerLevel l : server.getAllLevels()) if (dimOf(l).equals(desk.dim())) { level = l; break; }
+            if (level == null) return List.of();
+            Vec3 c = desk.center();
+            var net = Platform.get().network();
+            List<UUID> out = new ArrayList<>();
+            for (ServerPlayer p : level.players()) {
+                if (p.position().distanceToSqr(c) <= NEAR_RANGE * NEAR_RANGE && net.canSend(p, SongState.TYPE)) out.add(p.getUUID());
+            }
+            return out;
+        }
+
+        @Override public void send(UUID player, CustomPacketPayload msg) {
+            ServerPlayer p = server.getPlayerList().getPlayer(player);
+            var net = Platform.get().network();
+            if (p != null && net.canSend(p, msg.type())) net.sendToPlayer(p, msg);
+        }
+    }
+}
