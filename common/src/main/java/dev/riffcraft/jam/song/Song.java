@@ -1,0 +1,56 @@
+package dev.riffcraft.jam.song;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 一首歌（一台录音台一首）。不可变，改动用 withX 得到新对象。
+ * startedAtServerMs：服务器单调时钟（毫秒）下的开始时刻，-1 表示停止。
+ */
+public record Song(UUID id, String name, int bpm, int bars, boolean metronome, UUID leader,
+                   Set<UUID> members, List<TrackMeta> tracks, long startedAtServerMs) {
+    public static final int SAMPLE_RATE = 48000;
+
+    public Song {
+        Objects.requireNonNull(id);
+        Objects.requireNonNull(leader);
+        name = name == null ? "" : name;
+        if (bpm < SongLimits.MIN_BPM || bpm > SongLimits.MAX_BPM) throw new IllegalArgumentException("bpm " + bpm);
+        if (bars < SongLimits.MIN_BARS || bars > SongLimits.MAX_BARS) throw new IllegalArgumentException("bars " + bars);
+        members = Set.copyOf(members);
+        tracks = List.copyOf(tracks);
+    }
+
+    /** 新歌：默认 120 BPM、4 小节、开节拍器，队长即放置者。 */
+    public static Song create(UUID id, UUID leader) {
+        return new Song(id, "", 120, 4, true, leader, Set.of(leader), List.of(), -1L);
+    }
+
+    /** 有音轨后 BPM / 拍号 / 长度锁定，想改只能清空全部。 */
+    public boolean settingsLocked() { return !tracks.isEmpty(); }
+
+    /** 一个 loop 的采样数（48 kHz，4/4）。 */
+    public long loopSamples() { return (long) bars * 4 * 60 * SAMPLE_RATE / bpm; }
+
+    public Song withName(String v) { return new Song(id, v, bpm, bars, metronome, leader, members, tracks, startedAtServerMs); }
+    public Song withBpm(int v) { return new Song(id, name, v, bars, metronome, leader, members, tracks, startedAtServerMs); }
+    public Song withBars(int v) { return new Song(id, name, bpm, v, metronome, leader, members, tracks, startedAtServerMs); }
+    public Song withMetronome(boolean v) { return new Song(id, name, bpm, bars, v, leader, members, tracks, startedAtServerMs); }
+    public Song withLeader(UUID v) { return new Song(id, name, bpm, bars, metronome, v, members, tracks, startedAtServerMs); }
+    public Song withMembers(Set<UUID> v) { return new Song(id, name, bpm, bars, metronome, leader, v, tracks, startedAtServerMs); }
+    public Song withTracks(List<TrackMeta> v) { return new Song(id, name, bpm, bars, metronome, leader, members, v, startedAtServerMs); }
+    public Song withStartedAt(long v) { return new Song(id, name, bpm, bars, metronome, leader, members, tracks, v); }
+
+    public Song withTrack(TrackMeta t) {
+        List<TrackMeta> l = new ArrayList<>(tracks);
+        l.add(t);
+        return withTracks(l);
+    }
+
+    public Song withoutTrack(UUID trackId) {
+        return withTracks(tracks.stream().filter(t -> !t.id().equals(trackId)).toList());
+    }
+}
