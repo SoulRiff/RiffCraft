@@ -102,8 +102,31 @@ class TimelineTest {
         byte[] neg = good.clone();
         neg[1] = (byte) 0x80;
         assertThrows(IOException.class, () -> Timeline.decode(neg));
-        // samplePos 递减
-        byte[] back = Timeline.encode(List.of(f(10, true, 1, 0, 0, 0, 0, 0, 0, 0), f(5, true, 1, 0, 0, 0, 0, 0, 0, 0)));
+        // samplePos 递减：直接改字节（encode 本身会拒绝）
+        byte[] back = good.clone();
+        java.nio.ByteBuffer.wrap(back).putInt(5, 99);
         assertThrows(IOException.class, () -> Timeline.decode(back));
+        // 未定义的标志位
+        byte[] flag = good.clone();
+        flag[5 + 4] = 0x02;
+        assertThrows(IOException.class, () -> Timeline.decode(flag));
+        // strumPhase 非有限值
+        for (float bad : new float[]{Float.NaN, Float.POSITIVE_INFINITY}) {
+            byte[] nan = good.clone();
+            java.nio.ByteBuffer.wrap(nan).putFloat(5 + 6, bad);
+            assertThrows(IOException.class, () -> Timeline.decode(nan));
+        }
+        // 角度越界（200.00 度）
+        byte[] ang = good.clone();
+        java.nio.ByteBuffer.wrap(ang).putShort(5 + 10, (short) 20000);
+        assertThrows(IOException.class, () -> Timeline.decode(ang));
+    }
+
+    @Test
+    void encodeRejectsDecreasingSamplePosAndNullOffset() {
+        assertThrows(IllegalArgumentException.class, () -> Timeline.encode(List.of(
+                f(10, true, 1, 0, 0, 0, 0, 0, 0, 0), f(5, true, 1, 0, 0, 0, 0, 0, 0, 0))));
+        assertThrows(IllegalArgumentException.class, () -> Timeline.encode(List.of(
+                new TimelineFrame(0, true, (byte) 0, 0f, 0f, 0f, 0f, null))));
     }
 }

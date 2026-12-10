@@ -11,7 +11,8 @@ import java.util.List;
  * 状态时间线（.timeline）：版本 u8(=1) + 帧数 i32，之后每帧定长 {@link #FRAME_BYTES} 字节。全部大端。
  * 帧：samplePos i32、标志 u8（bit0=playing）、level i8、strumPhase f32、
  * yaw/pitch/bodyYaw 各 i16（1/100 度，编码时归一到 [-180,180)）、offset xyz 各 i16（1/256 格，超出范围会被钳制）。
- * 解码严格校验：版本、帧数与剩余字节数必须刚好吻合、samplePos 不得递减。
+ * 编码对递减 samplePos / null offset 抛 IllegalArgumentException。
+ * 解码严格校验：版本、帧数与剩余字节数必须刚好吻合、samplePos 不得递减、strumPhase 必须有限、角度在 [-180,180]。
  */
 public final class Timeline {
     public static final int VERSION = 1;
@@ -28,7 +29,11 @@ public final class Timeline {
         ByteBuffer buf = ByteBuffer.allocate(HEADER_BYTES + frames.size() * FRAME_BYTES);
         buf.put((byte) VERSION);
         buf.putInt(frames.size());
+        int prev = Integer.MIN_VALUE;
         for (TimelineFrame f : frames) {
+            if (f.offset() == null) throw new IllegalArgumentException("offset is null");
+            if (f.samplePos() < prev) throw new IllegalArgumentException("samplePos goes backwards: " + f.samplePos());
+            prev = f.samplePos();
             buf.putInt(f.samplePos());
             buf.put((byte) (f.playing() ? 1 : 0));
             buf.put(f.level());
@@ -63,9 +68,13 @@ public final class Timeline {
             if ((flags & ~1) != 0) throw new IOException("bad flags at frame " + i);
             byte level = buf.get();
             float strum = buf.getFloat();
+            if (!Float.isFinite(strum)) throw new IOException("non-finite strumPhase at frame " + i);
             float yaw = buf.getShort() / ANGLE_SCALE;
             float pitch = buf.getShort() / ANGLE_SCALE;
             float bodyYaw = buf.getShort() / ANGLE_SCALE;
+            if (Math.abs(yaw) > 180f || Math.abs(pitch) > 180f || Math.abs(bodyYaw) > 180f) {
+                throw new IOException("angle out of range at frame " + i);
+            }
             Vec3 off = new Vec3(buf.getShort() / POS_SCALE, buf.getShort() / POS_SCALE, buf.getShort() / POS_SCALE);
             out.add(new TimelineFrame(pos, (flags & 1) != 0, level, strum, yaw, pitch, bodyYaw, off));
         }
