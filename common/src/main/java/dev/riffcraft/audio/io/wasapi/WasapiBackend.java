@@ -103,6 +103,10 @@ public final class WasapiBackend implements AutoCloseable {
     private volatile WasapiDuplex duplex;
     private volatile RealtimeProcessor processor;
     private volatile Health health = Health.OK;
+    /** 渲染独占、Minecraft 跟随默认设备，而 eMultimedia 默认设备变成了这个渲染设备（音频线程约每秒查一次）。 */
+    private volatile boolean defaultConflict;
+    /** 默认设备检查的间隔。 */
+    static final long DEFAULT_CHECK_NS = 1_000_000_000L;
     private volatile int lastHr;
 
     /** 打开成功后的不可变描述。 */
@@ -127,6 +131,9 @@ public final class WasapiBackend implements AutoCloseable {
         PeriodPlan capPlan, renPlan;
         int capBuffer, renBuffer;
         long capLat, renLat;
+        /** 渲染端点 id；Minecraft 跟随系统默认设备（minecraftDevice 为空或找不到）。 */
+        String renDevId;
+        boolean mcFollowsDefault;
 
         boolean anyExclusive() { return capMode == WasapiMode.EXCLUSIVE || renMode == WasapiMode.EXCLUSIVE; }
     }
@@ -351,6 +358,8 @@ public final class WasapiBackend implements AutoCloseable {
         long capEv = st.capEvent, renEv = st.renEvent;
         int renStall = stallWakes(st.renPlan), capStall = stallWakes(st.capPlan);
         int capWakesSinceRender = 0;
+        boolean watchDefault = st.renMode == WasapiMode.EXCLUSIVE && st.mcFollowsDefault && st.renDevId != null;
+        long nextDefaultCheck = System.nanoTime() + DEFAULT_CHECK_NS;
         while (loopRun) {
             int w = api.waitForTwo(capEv, renEv, EVENT_TIMEOUT_MS);
             if (!loopRun) break;
@@ -378,6 +387,38 @@ public final class WasapiBackend implements AutoCloseable {
                 timeoutOrGone(d, WAIT_TIMEOUT);
                 break;
             }
+            if (watchDefault) {   // 每秒一次（会分配一点：COM 设备 id 字符串），不在每个周期的路径上
+                long now = System.nanoTime();
+                if (now - nextDefaultCheck >= 0) {
+                    nextDefaultCheck = now + DEFAULT_CHECK_NS;
+                    if (defaultIsRenderDevice(st)) {
+                        defaultConflict = true;   // 引擎看到后走重开（渲染改成共享）；流本身照常跑到那时
+                        watchDefault = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /** eMultimedia 默认渲染设备是不是现在独占着的渲染设备（Minecraft / OpenAL Soft 跟着它走）。出错按"不是"。 */
+    private boolean defaultIsRenderDevice(Stream st) {
+        try {
+            ComResult<WasapiApi.Enumerator> er = api.createEnumerator();
+            if (!er.ok()) return false;
+            WasapiApi.Enumerator en = er.value();
+            try {
+                ComResult<WasapiApi.Device> dr = en.defaultDevice(E_RENDER, E_MULTIMEDIA);
+                if (!dr.ok()) return false;
+                try {
+                    return st.renDevId.equals(dr.value().id());
+                } finally {
+                    dr.value().release();
+                }
+            } finally {
+                en.release();
+            }
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -500,7 +541,13 @@ public final class WasapiBackend implements AutoCloseable {
         if (!dr.ok()) return side + " device: " + name(dr.hr());
         WasapiApi.Device dev = dr.value();
         if (name == null) name = nameOf(list, dev.id());
-        if (capture) { st.capDev = dev; st.inName = name; } else { st.renDev = dev; st.outName = name; }
+        if (capture) { st.capDev = dev; st.inName = name; } else {
+            st.renDev = dev;
+            st.outName = name;
+            st.renDevId = dev.id();
+            String mc = o.minecraftDevice();
+            st.mcFollowsDefault = mc.isEmpty() || DeviceNames.resolve(mc, names) == null;
+        }
         // 设定的设备没找到：改用系统默认，并告诉玩家实际用的是哪个（与 CoreAudio 相同的提示格式）
         if (hit == null && st.warning.isEmpty())
             st.warning = "gui.riffcraft." + (capture ? "input" : "output") + "_fallback|" + want + "|" + name;
@@ -785,6 +832,7 @@ public final class WasapiBackend implements AutoCloseable {
         duplex = d;
         d.processor(processor);
         health = Health.OK;
+        defaultConflict = false;
         String bindFail = api.hotBindingFailure();
         LOG.info("WASAPI hot path: client direct={} capture direct={} render direct={}{}", st.renClient.isDirect(),
                 st.capture.isDirect(), st.render.isDirect(), bindFail == null ? "" : " (binding failure: " + bindFail + ")");
@@ -825,6 +873,12 @@ public final class WasapiBackend implements AutoCloseable {
     // ================================================================ 状态（任何线程）
 
     public Health health() { return health; }
+
+    /**
+     * 渲染独占在某设备上、Minecraft 跟随系统默认设备，而 Windows 的默认播放设备（eMultimedia）现在变成了这个设备：
+     * 违反"独占只用在不是 Minecraft 的设备上"。引擎看到后重开（重开时 {@code renderExclusiveBlocked} 会挡住独占）。
+     */
+    public boolean renderDefaultConflict() { return defaultConflict; }
 
     public String lastError() { return name(lastHr); }
 

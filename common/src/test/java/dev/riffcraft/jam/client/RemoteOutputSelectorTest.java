@@ -267,6 +267,45 @@ class RemoteOutputSelectorTest {
         assertNull(RemoteOutHook.spec(), "no -Driffcraft.test.* in the unit-test JVM");
     }
 
+    /** 吉他引擎独占着设备时远程混音打开得到 DEVICE_IN_USE：每秒重试，不退回 OpenAL、不长退避；设备一放开几秒内就跟上。 */
+    @Test void deviceInUseRetriesSoonAndFollowsOnceReleased() throws Exception {
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        RemoteOutputSelector sel = selector();
+        out = new RemoteMixOutput(new RemoteMix.Bus(RemoteMix.BLOCK_FRAMES), sel);
+        out.start("");
+        Thread.sleep(2500);
+        assertEquals(0, openalOpens(), "no OpenAL: it would fail on the same exclusively held device and back off");
+        assertFalse(sel.fallback());
+        assertTrue(fake.clients.size() >= 3, "retried about every second: " + fake.clients.size());
+        long t0 = System.nanoTime();
+        fake.clearFail("initialize:render:shared-low");
+        fake.clearFail("initialize:render:shared");
+        waitFor(() -> fake.renderedFrames.get() > 0);
+        assertTrue(System.nanoTime() - t0 < 2_500_000_000L, "followed within a couple of seconds");
+        assertEquals(0, openalOpens());
+    }
+
+    @Test void deviceInUseForeverEventuallyUsesTheNormalFallback() {
+        fake.fail("initialize:render:shared-low", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        fake.fail("initialize:render:shared", WasapiIds.AUDCLNT_E_DEVICE_IN_USE);
+        RemoteOutputSelector sel = selector();
+        int retries = 0;
+        for (int i = 0; i < RemoteOutputSelector.MAX_IN_USE_RETRIES + 1; i++) {
+            RemoteMixOutput.Device d = sel.get();
+            try {
+                d.open("");
+                break;
+            } catch (RemoteMixOutput.RetrySoonException e) {
+                retries++;
+            } finally {
+                d.close();
+            }
+        }
+        assertEquals(RemoteOutputSelector.MAX_IN_USE_RETRIES, retries);
+        assertEquals(1, openalOpens(), "after the cap: the normal path (OpenAL)");
+    }
+
     private static void waitFor(BooleanSupplier c) throws InterruptedException {
         long end = System.nanoTime() + 5_000_000_000L;
         while (!c.getAsBoolean()) {

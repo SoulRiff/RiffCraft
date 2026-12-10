@@ -114,7 +114,7 @@ public final class AudioEngine implements Runnable {
     private volatile java.util.function.Supplier<String> minecraftOutputDevice = () -> "";
     private CaptureStallPolicy wasapiStalls = new CaptureStallPolicy();
     /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
-    private enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG }
+    private enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG, DEFAULT_DEVICE }
     /** 看门狗刚锁定了哪个设备（界面提示一次后清掉）。 */
     private final java.util.concurrent.atomic.AtomicReference<UnstableNotice> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
 
@@ -831,6 +831,14 @@ public final class AudioEngine implements Runnable {
                     return WaResult.DONE;
                 }
                 wasapiStalls.onGoodBlock(now);
+                if (wb.renderDefaultConflict()) {
+                    // 独占着的输出设备变成了系统默认播放设备，而 Minecraft 跟随默认：游戏的声音会被挤掉。
+                    // 按原来的重开路径重开（这时渲染不会再独占）；不锁定，换回去之后下次打开 / 重试照样能独占
+                    LOG.warn("WASAPI: the Windows default playback device is now '{}', which the guitar output holds exclusively "
+                            + "while Minecraft follows the default device; reopening the guitar output in shared mode", wb.outputName());
+                    wasapiReopen = Reopen.DEFAULT_DEVICE;
+                    return WaResult.REOPEN;
+                }
                 if (wasapiWatchdog && wb.pollWatchdog(wasapiClock.getAsLong())) {
                     // 独占能开、却一直爆音（驱动合并事件 / 每包 DATA_DISCONTINUITY）：锁定这个设备的这一侧，走原来的重开路径
                     WasapiBackend.WatchdogTrip tr = wb.watchdogTrip();

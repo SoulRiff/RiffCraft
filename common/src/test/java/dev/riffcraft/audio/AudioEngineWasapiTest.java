@@ -533,4 +533,32 @@ class AudioEngineWasapiTest {
         assertFalse(e.wasapiNeedsRetry());
         assertNull(e.wasapiLockouts, "the lock-out store was created from wasapiNeedsRetry()");
     }
+
+    /** Windows 实测：独占 JAM BUDDY 时用户把系统默认播放设备换成它（Minecraft 跟随默认）→ 引擎重开成共享，不锁定。 */
+    @Test
+    void defaultPlaybackDeviceMovingOntoTheExclusiveRenderReopensShared() throws Exception {
+        FakeWasapi f = new FakeWasapi();
+        f.multimediaDefaultRender = "ren-0";
+        AudioEngine e = engine(f);
+        e.setMinecraftOutputDevice(() -> "");
+        start(e, IN, OUT, 128);
+        waitFor(() -> "OK".equals(e.status()) && e.wasapiState().active() != null);
+        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+        f.multimediaDefaultRender = "ren-1";
+        waitFor(() -> created.get() == 2 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null
+                && e.wasapiState().active().render() != WasapiMode.EXCLUSIVE);
+        assertTrue(e.wasapiLockouts.isEmpty(), "no lockout");
+        assertFalse(e.wasapiNeedsRetry());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+        // 换回去：下次打开又是独占
+        f.multimediaDefaultRender = "ren-0";
+        start(e, IN, OUT, 128);
+        waitFor(() -> created.get() == 3 && "OK".equals(e.status()) && e.isRunning() && e.wasapiState().active() != null);
+        assertEquals(WasapiMode.EXCLUSIVE, e.wasapiState().active().render());
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
 }

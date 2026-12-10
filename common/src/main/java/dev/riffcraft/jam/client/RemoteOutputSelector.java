@@ -56,6 +56,9 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
     static final int MAX_BAD_REOPENS = 3;
     /** 这么多次正常的渲染唤醒之后清零 {@link #badReopens}（10 ms 周期约 1 秒）。 */
     static final int HEALTHY_WAKES = 100;
+    /** 打开时设备被占用（DEVICE_IN_USE）：每秒重试这么多次（约 30 s），之后才走普通的回退。打开成功清零。 */
+    static final int MAX_IN_USE_RETRIES = 30;
+    private volatile int inUseRetries;
 
     /**
      * @param wasapiPath 这次要不要走 WASAPI（Windows + 后端 auto/wasapi）
@@ -196,6 +199,7 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 String opened = st.open(name, !plainShared, block);
                 active = WASAPI_LABEL;
                 everOpened = true;
+                inUseRetries = 0;
                 if (TestConfig.ACTIVE) {
                     WasapiRemoteStream.Stats ss = st.stats();
                     TestHooks.outputBackend(WASAPI_LABEL, ss == null ? "shared"
@@ -209,6 +213,13 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 stream = null;
                 if (s != null) s.disarm();
                 int hr = t instanceof WasapiRemoteStream.OpenFailed f ? f.hr() : 0;
+                if (hr == WasapiIds.AUDCLNT_E_DEVICE_IN_USE && inUseRetries < MAX_IN_USE_RETRIES) {
+                    // 多半是吉他引擎独占着这个设备（OpenAL 在同一个设备上也会失败、然后长退避）：每秒再试，它一放开就跟上
+                    if (inUseRetries++ == 0)
+                        LOG.info("Remote player audio: output device is in use (likely held exclusively by the guitar output); "
+                                + "retrying WASAPI every second");
+                    throw new RemoteMixOutput.RetrySoonException(String.valueOf(t.getMessage()));
+                }
                 if (reopen && WasapiRemoteStream.transientFailure(hr)) {
                     // 重开时设备暂时不在 / 被占用：这一次先用 OpenAL，下次重开再试 WASAPI（不粘住）
                     LOG.info("Remote player audio: WASAPI reopen failed ({}); using OpenAL until the next reopen", t.getMessage());
