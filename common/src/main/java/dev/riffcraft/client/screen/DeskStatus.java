@@ -29,6 +29,8 @@ public record DeskStatus(RecPhase phase, String recorderName, int secondsLeft, f
         long len = switch (st.phase()) {
             case COUNT_IN -> song.barMs();
             case RECORDING -> Math.round(song.loopMs());
+            // TODO(Task 8)：录音者本机知道真实的上传进度（已发块数 / 总块数），由 Task 8 接上后在录音者那边改用它；
+            // 其他人看到的仍是"已用时间 / 超时上限"
             case UPLOADING -> SongService.UPLOAD_TIMEOUT_MS;
             case IDLE -> 0;
         };

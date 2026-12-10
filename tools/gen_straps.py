@@ -80,6 +80,7 @@ def main():
             d.setdefault(k, v)               # 只补缺的键，不覆盖语言文件里已有的措辞
         with open(path, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=1, ensure_ascii=False)
+            f.write("\n")                   # 语言文件以换行结尾
     print(f"straps: {len(COLORS)}")
 
 

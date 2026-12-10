@@ -19,13 +19,13 @@ public final class ServerConfig {
 
 
     /** 每台录音台（每首歌）最多几条音轨。 */
-    public static final Value<Integer> SONGS_MAX_TRACKS = CONFIG.intRange("songs", "maxTracks", 8, 1, 32);
+    public static final Value<Integer> SONGS_MAX_TRACKS = CONFIG.intRange("songs", "maxTracks", dev.riffcraft.jam.song.SongLimits.DEFAULTS.maxTracks(), 1, 32);
     /** 每条音轨最长几秒。 */
-    public static final Value<Integer> SONGS_MAX_TRACK_SECONDS = CONFIG.intRange("songs", "maxTrackSeconds", 60, 5, 600);
+    public static final Value<Integer> SONGS_MAX_TRACK_SECONDS = CONFIG.intRange("songs", "maxTrackSeconds", dev.riffcraft.jam.song.SongLimits.DEFAULTS.maxTrackSeconds(), 5, 600);
     /** 每首歌音频总字节上限（默认 4 MB）。 */
-    public static final Value<Integer> SONGS_MAX_BYTES_PER_SONG = CONFIG.intRange("songs", "maxBytesPerSong", 4194304, 65536, 67108864);
+    public static final Value<Integer> SONGS_MAX_BYTES_PER_SONG = CONFIG.intRange("songs", "maxBytesPerSong", dev.riffcraft.jam.song.SongLimits.DEFAULTS.maxBytesPerSong(), 65536, 67108864);
     /** 录音台被拆后，孤立的歌保留几天。 */
-    public static final Value<Integer> SONGS_ORPHAN_DAYS = CONFIG.intRange("songs", "orphanDays", 7, 1, 365);
+    public static final Value<Integer> SONGS_ORPHAN_DAYS = CONFIG.intRange("songs", "orphanDays", dev.riffcraft.jam.song.SongLimits.DEFAULTS.orphanDays(), 1, 365);
 
     private ServerConfig() {}
 

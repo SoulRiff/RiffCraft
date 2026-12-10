@@ -9,6 +9,7 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 
 import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 
 /**
  * 整数档位的面板旋钮（录音台的速度 40–240、小节数 1–32）：外观同 {@link PanelKnob}，上下拖动转动、滚轮每格 ±1。
@@ -18,13 +19,20 @@ public class StepKnob extends AbstractWidget {
     private final PanelLayout.Knob knob;
     private final int px, py, s, min, max;
     private final IntConsumer onChange;
+    private final LongSupplier clock;
     private float turn;            // 0..1，拖动时的连续位置
     private int value;
-    private long touchedAt;
+    private long touchedAt = Long.MIN_VALUE / 2;   // 从没动过（nanoTime 换算的毫秒可能是负数，不能用 0）
 
     public StepKnob(PanelLayout.Knob knob, RecordingDeskLayout.Rect box, int panelX, int panelY, int scale, Component label,
                     int min, int max, IntConsumer onChange) {
+        this(knob, box, panelX, panelY, scale, label, min, max, onChange, dev.riffcraft.jam.client.DeskClient::nowMs);
+    }
+
+    StepKnob(PanelLayout.Knob knob, RecordingDeskLayout.Rect box, int panelX, int panelY, int scale, Component label,
+             int min, int max, IntConsumer onChange, LongSupplier clock) {
         super(box.x(), box.y(), box.w(), box.h(), label);
+        this.clock = clock;
         this.knob = knob;
         this.px = panelX;
         this.py = panelY;
@@ -37,14 +45,16 @@ public class StepKnob extends AbstractWidget {
 
     public int value() { return value; }
 
-    public void sync(int v, long nowMs) {
-        if (nowMs - touchedAt <= 1000) return;
+    /** 服务器的值：用户刚动过（1 秒内，与 set 同一个时钟）时不覆盖。 */
+    public void sync(int v) {
+        if (clock.getAsLong() - touchedAt <= 1000) return;
         value = Math.max(min, Math.min(max, v));
         turn = (float) (value - min) / (max - min);
     }
 
-    private void set(int v) {
-        touchedAt = System.currentTimeMillis();
+    /** 用户转了旋钮。 */
+    void set(int v) {
+        touchedAt = clock.getAsLong();
         v = Math.max(min, Math.min(max, v));
         if (v == value) return;
         value = v;

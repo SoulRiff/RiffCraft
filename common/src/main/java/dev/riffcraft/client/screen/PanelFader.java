@@ -8,32 +8,41 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * 面板上的竖推子：推子槽画在面板贴图里，这里画推子帽。点 / 拖到哪里就是哪里，滚轮每格 1%。
  * 值 0..1；用户刚动过的 1 秒内显示本地值，之后跟着服务器的状态走（{@link #sync}）。
+ * 动手时刻和 sync 用同一个时钟（默认 DeskClient.nowMs，本机单调毫秒）。
  */
 public class PanelFader extends AbstractWidget {
     private final int s;
     private final Consumer<Float> onChange;
+    private final LongSupplier clock;
     private float value;
-    private long touchedAt;
+    private long touchedAt = Long.MIN_VALUE / 2;   // 从没动过（nanoTime 换算的毫秒可能是负数，不能用 0）
 
     public PanelFader(RecordingDeskLayout.Rect r, int scale, Component label, Consumer<Float> onChange) {
+        this(r, scale, label, onChange, dev.riffcraft.jam.client.DeskClient::nowMs);
+    }
+
+    PanelFader(RecordingDeskLayout.Rect r, int scale, Component label, Consumer<Float> onChange, LongSupplier clock) {
         super(r.x(), r.y(), r.w(), r.h(), label);
         this.s = scale;
         this.onChange = onChange;
+        this.clock = clock;
     }
 
     public float value() { return value; }
 
     /** 服务器的值：用户刚动过（1 秒内）时不覆盖，免得推子被旧状态拽回去。 */
-    public void sync(float v, long nowMs) {
-        if (nowMs - touchedAt > 1000) value = KnobMath.sanitize(v);
+    public void sync(float v) {
+        if (clock.getAsLong() - touchedAt > 1000) value = KnobMath.sanitize(v);
     }
 
-    private void set(float v) {
-        touchedAt = System.currentTimeMillis();
+    /** 用户动了推子。 */
+    void set(float v) {
+        touchedAt = clock.getAsLong();
         v = KnobMath.sanitize(v);
         if (v == value) return;
         value = v;

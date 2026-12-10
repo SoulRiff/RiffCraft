@@ -187,6 +187,7 @@ public final class ClientHooks {
         sendPlayState();
         LiveJam.onTick();
         dev.riffcraft.jam.clock.ClockClient.onTick();
+        dev.riffcraft.jam.client.DeskClient.onTick();
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 

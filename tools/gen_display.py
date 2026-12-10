@@ -177,6 +177,7 @@ def main():
             d.setdefault(f"block.riffcraft.{k}", v[idx])     # 只补缺的键，不覆盖已有措辞
         with open(path, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=1, ensure_ascii=False)
+            f.write("\n")                   # 语言文件以换行结尾
     print("display blocks: 3")
 
 

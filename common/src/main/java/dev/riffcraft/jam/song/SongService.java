@@ -346,9 +346,8 @@ public final class SongService implements SongServerSink {
         if (!v.playing()) return "not playing";
         Song s = d.song;
         SongLimits lim = limits.get();
-        if (s.tracks().size() >= lim.maxTracks()) return "track limit";
-        if (s.loopSamples() > (long) lim.maxTrackSeconds() * Song.SAMPLE_RATE) return "loop longer than maxTrackSeconds";
-        if (totalBytes(s) >= lim.maxBytesPerSong()) return "song size limit";
+        String limit = lim.recordProblem(s);
+        if (limit != null) return limit;
 
         long bar = s.barMs();
         double loopMs = s.loopMs();
@@ -477,7 +476,7 @@ public final class SongService implements SongServerSink {
         String p = m.problem(lim);
         if (p != null) return p;
         if (s.tracks().size() + 1 > lim.maxTracks()) return "track limit";
-        if (totalBytes(s) + m.totalBytes() > lim.maxBytesPerSong()) return "song size limit";
+        if (s.totalBytes() + m.totalBytes() > lim.maxBytesPerSong()) return "song size limit";
         return null;
     }
 
@@ -621,12 +620,6 @@ public final class SongService implements SongServerSink {
     private static TrackMeta find(Song s, UUID track) {
         for (TrackMeta t : s.tracks()) if (t.id().equals(track)) return t;
         return null;
-    }
-
-    private static long totalBytes(Song s) {
-        long n = 0;
-        for (TrackMeta t : s.tracks()) n += t.bytes();
-        return n;
     }
 
     /** 保存并换上新歌；保存失败时保持旧歌，返回原因。 */

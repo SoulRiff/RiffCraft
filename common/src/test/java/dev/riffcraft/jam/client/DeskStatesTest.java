@@ -95,4 +95,48 @@ class DeskStatesTest {
         s.remove(A);
         assertTrue(s.shouldClose(A, true, 1000, 8001));
     }
+
+    @Test
+    void entryFromBeforeOpeningCountsAsNotYetReceived() {
+        DeskStates s = new DeskStates();
+        s.put(state(A, "old"), 1000);       // 上次打开时留下的，早已过期
+        long opened = 20_000;
+        assertFalse(s.shouldClose(A, false, opened, opened + 50), "grace period still applies");
+        assertFalse(s.shouldClose(A, false, opened, opened + DeskStates.STALE_MS));
+        assertTrue(s.shouldClose(A, false, opened, opened + DeskStates.STALE_MS + 1), "nothing new arrived in 5 s");
+        assertFalse(s.receivedSince(A, opened));
+        s.put(state(A, "new"), opened + 100);
+        assertTrue(s.receivedSince(A, opened));
+        assertFalse(s.shouldClose(A, true, opened, opened + 200));
+    }
+
+    @Test
+    void tickPrunesAtMostOncePerSecond() {
+        DeskStates s = new DeskStates();
+        Object level = new Object();
+        s.tick(0, level);
+        s.put(state(A, "a"), 0);
+        s.tick(DeskStates.STALE_MS + 1, level);       // 过期且距上次清理超过 1 秒：清掉
+        assertNull(s.get(A));
+        s.put(state(B, "b"), 0);
+        s.tick(DeskStates.STALE_MS + 500, level);     // 已过期，但距上次清理不到 1 秒：先不清
+        assertNotNull(s.get(B));
+        s.tick(DeskStates.STALE_MS + 1001, level);
+        assertNull(s.get(B));
+    }
+
+    @Test
+    void tickClearsWhenTheClientLevelChanges() {
+        DeskStates s = new DeskStates();
+        Object overworld = new Object(), nether = new Object();
+        s.tick(0, overworld);
+        s.put(state(A, "a"), 0);
+        s.tick(10, overworld);
+        assertNotNull(s.get(A), "same level: kept");
+        s.tick(20, nether);
+        assertNull(s.get(A), "another dimension: same block pos means another desk");
+        s.put(state(B, "b"), 20);
+        s.tick(30, null);                              // 退回标题画面
+        assertEquals(0, s.size());
+    }
 }

@@ -4,6 +4,7 @@ import dev.riffcraft.jam.net.SongPayloads.Op;
 import dev.riffcraft.jam.net.SongPayloads.RecPhase;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
 import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.SongPermissions.Role;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.BlockPos;
@@ -116,5 +117,35 @@ class DeskControlsTest {
             assertTrue(other.transport(Op.STOP));
         }
         assertTrue(new DeskControls(idle(s), MEMBER2).recordKey(), "free again when idle");
+    }
+
+    static TrackMeta sized(UUID recorder, int bytes) {
+        return new TrackMeta(UUID.randomUUID(), recorder, "x", "", bytes, 48000, 1f, false, false,
+                Vec3.ZERO, 0f, "", 0, 0, true, new byte[0], "", false);
+    }
+
+    @Test
+    void recordGreyedAtVisibleLimits() {
+        SongLimits lim = SongLimits.DEFAULTS;
+        Song base = song(false);
+        List<TrackMeta> full = new java.util.ArrayList<>();
+        for (int i = 0; i < lim.maxTracks(); i++) full.add(sized(MEMBER, 10));
+        assertFalse(new DeskControls(idle(base.withTracks(full)), MEMBER).recordKey(), "track limit");
+        assertTrue(new DeskControls(idle(base.withTracks(full.subList(1, full.size()))), MEMBER).recordKey());
+        assertFalse(new DeskControls(idle(base.withTracks(List.of(sized(MEMBER, lim.maxBytesPerSong())))), MEMBER).recordKey(),
+                "song size limit");
+        // 40 BPM × 32 小节 = 192 秒，超过默认每轨 60 秒
+        assertFalse(new DeskControls(idle(base.withBpm(40).withBars(32)), MEMBER).recordKey(), "loop too long");
+    }
+
+    @Test
+    void addMemberGreyedWhenBandFull() {
+        java.util.Set<UUID> band = new java.util.HashSet<>();
+        band.add(LEADER);
+        for (int i = 0; band.size() < dev.riffcraft.jam.net.SongPayloads.MAX_MEMBERS; i++) band.add(new UUID(5, i));
+        Song full = song(false).withMembers(band);
+        DeskControls lead = new DeskControls(idle(full), LEADER);
+        assertFalse(lead.addMember());
+        assertTrue(lead.removeMember());
     }
 }

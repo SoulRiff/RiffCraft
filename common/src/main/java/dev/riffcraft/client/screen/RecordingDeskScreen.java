@@ -87,7 +87,8 @@ public class RecordingDeskScreen extends Screen {
 
     private static Component tr(String key, Object... args) { return Component.translatable("gui.riffcraft.desk." + key, args); }
 
-    private SongState state() { return DeskStates.CLIENT.get(pos); }
+    /** 打开面板以后收到的状态；之前留下的旧条目当作还没有（显示"正在连接"）。 */
+    private SongState state() { return DeskStates.CLIENT.receivedSince(pos, openedMs) ? DeskStates.CLIENT.get(pos) : null; }
 
     private UUID me() { return minecraft.player == null ? new UUID(0, 0) : minecraft.player.getUUID(); }
 
@@ -95,8 +96,12 @@ public class RecordingDeskScreen extends Screen {
 
     @Override
     protected void init() {
+        nameWasFocused = false;
         panel = PanelView.load("recording_desk");
-        if (panel == null) { onClose(); return; }
+        if (panel == null) {               // 资源包坏了：第一个 tick 里关掉（不在 init 里切界面）
+            layout = null;
+            return;
+        }
         layout = RecordingDeskLayout.compute(panel, width, height);
         int s = layout.scale();
         rew = key("rew", tr("rewind"), () -> send(Op.REWIND));
@@ -155,9 +160,12 @@ public class RecordingDeskScreen extends Screen {
 
     @Override
     public void tick() {
-        if (layout == null) return;
+        if (layout == null) {
+            onClose();
+            return;
+        }
         long now = DeskClient.nowMs();
-        if (state() != null) seen = true;
+        if (DeskStates.CLIENT.receivedSince(pos, openedMs)) seen = true;   // 打开前留下的旧状态不算"见过"
         if (DeskStates.CLIENT.shouldClose(pos, seen, openedMs, now)) {
             onClose();
             return;
@@ -188,8 +196,8 @@ public class RecordingDeskScreen extends Screen {
         metro.active = c.metronome();
         tempo.active = c.tempo();
         bars.active = c.bars();
-        tempo.sync(song.bpm(), now);
-        bars.sync(song.bars(), now);
+        tempo.sync(song.bpm());
+        bars.sync(song.bars());
         clear.active = c.clear();
         add.active = c.addMember();
         remove.active = c.removeMember();
@@ -208,7 +216,7 @@ public class RecordingDeskScreen extends Screen {
             solo[i].setLit(t.solo() ? LIT_SOLO : 0);
             delete[i].active = c.delete(t);
             faders[i].active = c.volume(t);
-            faders[i].sync(t.volume(), now);
+            faders[i].sync(t.volume());
         }
 
         nameBox.setEditable(c.rename());

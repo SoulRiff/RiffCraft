@@ -1124,7 +1124,9 @@ def gen_lang():
                 merged = json.load(f)
         for k, v in entries.items():
             merged.setdefault(k, v)          # 只补缺的键：语言文件里改好的措辞（如英文润色）不被旧文本盖回去
-        write_json(f"lang/{code}", merged)
+        with open(path, "w", encoding="utf-8") as f:   # 语言文件以换行结尾（与仓库里一直以来的样子一致）
+            json.dump(merged, f, indent=1, ensure_ascii=False)
+            f.write("\n")
 
 
 def main():

@@ -38,6 +38,13 @@ public record Song(UUID id, String name, int bpm, int bars, boolean metronome, U
     /** 一小节（= 预备拍）的毫秒数，取整。服务器状态机和客户端倒计时共用。 */
     public long barMs() { return Math.round(240_000.0 / bpm); }
 
+    /** 所有音轨的音频总字节。 */
+    public long totalBytes() {
+        long n = 0;
+        for (TrackMeta t : tracks) n += t.bytes();
+        return n;
+    }
+
     /** 一个 loop 的毫秒数（不取整）。 */
     public double loopMs() { return loopSamples() * 1000.0 / SAMPLE_RATE; }
 
