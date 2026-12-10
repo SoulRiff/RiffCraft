@@ -19,6 +19,8 @@ public record TrackMeta(UUID id, UUID recorder, String recorderName, String sha2
         Objects.requireNonNull(id);
         Objects.requireNonNull(recorder);
         Objects.requireNonNull(offset);
+        if (!Float.isFinite(volume) || !Float.isFinite(yaw) || !Double.isFinite(offset.x) || !Double.isFinite(offset.y)
+                || !Double.isFinite(offset.z)) throw new IllegalArgumentException("non-finite track meta");
         recorderName = recorderName == null ? "" : recorderName;
         sha256 = sha256 == null ? "" : sha256;
         guitarId = guitarId == null ? "" : guitarId;

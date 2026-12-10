@@ -54,6 +54,7 @@ public final class ChunkAssembler {
         this.chunks = new byte[count][];
     }
 
+    /** data 的所有权转给本对象，调用方之后不要再改它。 */
     public Result accept(int index, byte[] data) {
         if (dead || result != null) return Result.rejected("finished");
         if (data == null || data.length < 1) return fail("empty chunk");
@@ -63,7 +64,7 @@ public final class ChunkAssembler {
         total += data.length;
         if (total > maxTotal) return fail("total over limit " + maxTotal);
         if (expectedTotal >= 0 && total > expectedTotal) return fail("total over declared " + expectedTotal);
-        chunks[index] = data.clone();
+        chunks[index] = data;   // 不再拷贝：调用方交出所有权（包的 data() 访问器本身已经是拷贝）
         if (++received < chunks.length) return Result.OK;
         if (expectedTotal >= 0 && total != expectedTotal) return fail("total " + total + " != declared " + expectedTotal);
         byte[] all = new byte[(int) total];

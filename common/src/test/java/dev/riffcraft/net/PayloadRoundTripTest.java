@@ -6,22 +6,23 @@ import dev.riffcraft.jam.net.LiveAudioPayload;
 import dev.riffcraft.jam.net.SongPayloads;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.TrackMeta;
-import net.minecraft.world.phys.Vec3;
-import java.util.UUID;
 import dev.riffcraft.platform.Network;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.Utf8String;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -280,6 +281,69 @@ class PayloadRoundTripTest {
         net.minecraft.network.VarInt.write(u, 1 << 30);
         net.minecraft.network.VarInt.write(u, 1);
         assertThrows(dce, () -> SongPayloads.TrackUploadBegin.CODEC.decode(u));
-        assertNotNull(ChunkAssembler.DEFAULT_MAX_CHUNK);
+    }
+
+    @Test
+    void maxSizeUploadPacketsFitVanillaServerboundLimit() {
+        String cjk = "\u4e2d";   // 最坏情况：每字符 3 字节
+        var begin = new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), SongPayloads.MAX_TOTAL_HARD, ChunkAssembler.MAX_CHUNKS, SHA,
+                SongPayloads.MAX_SAMPLES, SongPayloads.MAX_TIMELINE_BYTES, new Vec3(1e9, 1e9, 1e9), 1f,
+                cjk.repeat(SongPayloads.MAX_ID_STRING), -1, -1, true, bytes(SongPayloads.MAX_SKIN_PNG, 1),
+                cjk.repeat(SongPayloads.MAX_SKIN_TEXTURES), true);
+        ByteBuf buf = Unpooled.buffer();
+        SongPayloads.TrackUploadBegin.CODEC.encode(buf, begin);
+        assertTrue(buf.readableBytes() < 32767, "begin " + buf.readableBytes());
+        assertEquals(16384, SongPayloads.MAX_SKIN_PNG);
+        ByteBuf c = Unpooled.buffer();
+        SongPayloads.TrackUploadChunk.CODEC.encode(c, new SongPayloads.TrackUploadChunk(new UUID(1, 1), ChunkAssembler.MAX_CHUNKS - 1, bytes(SongPayloads.CHUNK_BYTES, 1)));
+        assertTrue(c.readableBytes() < 32767, "chunk " + c.readableBytes());
+    }
+
+    @Test
+    void uploadBeginProblemChecksSamplesAgainstMaxTrackSeconds() {
+        var t = new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 1000, 1, SHA, 48000 * 10 + 1, 0,
+                Vec3.ZERO, 0, "", 0, 0, false, null, "", false);
+        assertNotNull(t.problem(new dev.riffcraft.jam.song.SongLimits(8, 10, 1 << 20, 7)));
+        assertNull(t.problem(new dev.riffcraft.jam.song.SongLimits(8, 11, 1 << 20, 7)));
+    }
+
+    @Test
+    void nonFiniteValuesRejectedAtConstruction() {
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.SongCommand(DESK, SongPayloads.Op.VOLUME, null, 0, 0, Float.NaN, false, ""));
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 1000, 1, SHA, 1, 0,
+                Vec3.ZERO, Float.POSITIVE_INFINITY, "", 0, 0, false, null, "", false));
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.TrackUploadBegin(DESK, new UUID(7, 7), 1000, 1, SHA, 1, 0,
+                new Vec3(Double.NaN, 0, 0), 0, "", 0, 0, false, null, "", false));
+        Vec3 o = Vec3.ZERO;
+        assertThrows(IllegalArgumentException.class, () -> new TrackMeta(new UUID(1, 1), new UUID(1, 2), "a", SHA, 1, 1, Float.NaN, false, false, o, 0, "", 0, 0, false, null, "", false));
+        assertThrows(IllegalArgumentException.class, () -> new TrackMeta(new UUID(1, 1), new UUID(1, 2), "a", SHA, 1, 1, 1f, false, false, o, Float.NaN, "", 0, 0, false, null, "", false));
+        assertThrows(IllegalArgumentException.class, () -> new TrackMeta(new UUID(1, 1), new UUID(1, 2), "a", SHA, 1, 1, 1f, false, false, new Vec3(0, Double.POSITIVE_INFINITY, 0), 0, "", 0, 0, false, null, "", false));
+    }
+
+    @Test
+    void hostileTruncatedBytesAndChunkCountAboveTotal() {
+        var dce = io.netty.handler.codec.DecoderException.class;
+        ByteBuf t = Unpooled.buffer();
+        t.writeLong(1); t.writeLong(2);
+        net.minecraft.network.VarInt.write(t, 0);
+        net.minecraft.network.VarInt.write(t, 100);
+        t.writeBytes(new byte[10]);                            // 声明 100 字节只给 10
+        assertThrows(dce, () -> SongPayloads.TrackUploadChunk.CODEC.decode(t));
+        ByteBuf b = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(b, DESK);
+        b.writeLong(1); b.writeLong(1);
+        net.minecraft.network.VarInt.write(b, 10);             // total
+        net.minecraft.network.VarInt.write(b, 11);             // chunkCount > total
+        Utf8String.write(b, SHA, 64);
+        net.minecraft.network.VarInt.write(b, 1);              // samples
+        net.minecraft.network.VarInt.write(b, 0);              // timeline
+        b.writeDouble(0); b.writeDouble(0); b.writeDouble(0);
+        b.writeFloat(0);
+        Utf8String.write(b, "", 64);
+        b.writeInt(0); b.writeInt(0); b.writeBoolean(false);
+        net.minecraft.network.VarInt.write(b, 0);
+        Utf8String.write(b, "", 2048);
+        b.writeBoolean(false);
+        assertThrows(dce, () -> SongPayloads.TrackUploadBegin.CODEC.decode(b));
     }
 }

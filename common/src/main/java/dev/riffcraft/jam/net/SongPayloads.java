@@ -42,8 +42,8 @@ public final class SongPayloads {
     public static final int MAX_MEMBERS = 64;
     /** 时间线字节上限（Task 4 裁定）。 */
     public static final int MAX_TIMELINE_BYTES = 65536;
-    /** 皮肤 PNG 字节上限。 */
-    public static final int MAX_SKIN_PNG = 32768;
+    /** 皮肤 PNG 字节上限（64x64 / 64x32 皮肤至多 16 KB）；保证最大的 TrackUploadBegin 也不超过原版 C2S 的 32767 字节。 */
+    public static final int MAX_SKIN_PNG = 16384;
     public static final int MAX_SKIN_TEXTURES = 2048;
     public static final int MAX_ID_STRING = 64;
     /** 编解码器层面的总字节硬上限 = songs.maxBytesPerSong 配置的最大值；真正的上限用 {@link TrackUploadBegin#problem} 再卡一次。 */
@@ -56,8 +56,8 @@ public final class SongPayloads {
     public static List<byte[]> split(byte[] data, int chunk) {
         if (chunk < 1) throw new IllegalArgumentException("chunk " + chunk);
         List<byte[]> out = new ArrayList<>(data.length / chunk + 1);
-        for (int off = 0; off < data.length; off += chunk) {
-            out.add(Arrays.copyOfRange(data, off, Math.min(data.length, off + chunk)));
+        for (long off = 0; off < data.length; off += chunk) {   // long 偏移：chunk 接近 Integer.MAX_VALUE 时 int 会溢出
+            out.add(Arrays.copyOfRange(data, (int) off, (int) Math.min(data.length, off + chunk)));
         }
         return out;
     }
@@ -113,6 +113,12 @@ public final class SongPayloads {
         float f = b.readFloat();
         if (!Float.isFinite(f)) throw new DecoderException("non-finite " + what);
         return f;
+    }
+
+    private static void checkFinite(Vec3 v, float yaw) {
+        if (!Double.isFinite(v.x) || !Double.isFinite(v.y) || !Double.isFinite(v.z) || !Float.isFinite(yaw)) {
+            throw new IllegalArgumentException("non-finite offset/yaw");
+        }
     }
 
     private static void checkSha(String sha) {
@@ -291,6 +297,7 @@ public final class SongPayloads {
             Objects.requireNonNull(pos);
             Objects.requireNonNull(op);
             text = text == null ? "" : text;
+            if (!Float.isFinite(value)) throw new IllegalArgumentException("non-finite value");
         }
 
         public static SongCommand of(BlockPos pos, Op op) { return new SongCommand(pos, op, null, 0, 0, 0f, false, ""); }
@@ -358,15 +365,19 @@ public final class SongPayloads {
             skinPng = skinPng == null ? new byte[0] : skinPng.clone();
             checkTransfer(totalBytes, chunkCount, timelineLength);
             checkSha(sha256);
+            checkFinite(offset, yaw);
             if (samples < 1 || samples > MAX_SAMPLES) throw new IllegalArgumentException("samples " + samples);
             if (skinPng.length > MAX_SKIN_PNG) throw new IllegalArgumentException("skinPng");
         }
 
         @Override public byte[] skinPng() { return skinPng.clone(); }
 
-        /** 服务端再按配置的上限卡一次（总字节 ≤ maxBytesPerSong）。返回 null 表示通过，否则是拒绝原因。 */
+        /** 服务端再按配置的上限卡一次（总字节 ≤ maxBytesPerSong，采样数 ≤ maxTrackSeconds × 48000）。返回 null 表示通过，否则是拒绝原因。 */
         public String problem(SongLimits limits) {
             if (totalBytes > limits.maxBytesPerSong()) return "upload " + totalBytes + " > maxBytesPerSong " + limits.maxBytesPerSong();
+            if (samples > (long) limits.maxTrackSeconds() * Song.SAMPLE_RATE) {
+                return "samples " + samples + " > maxTrackSeconds " + limits.maxTrackSeconds();
+            }
             return null;
         }
 
