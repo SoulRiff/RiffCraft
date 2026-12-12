@@ -4,6 +4,7 @@ import com.sun.management.ThreadMXBean;
 import dev.riffcraft.jam.client.RemoteMix;
 import dev.riffcraft.jam.song.Song;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.lang.management.ManagementFactory;
@@ -215,6 +216,34 @@ class MetronomeTest {
                 assertNotEquals(steadyStateMs, m.clickToEarMs(), "the old steady-state estimate overcompensates");
             }
         }
+    }
+
+    /**
+     * WASAPI 一次要很多帧（这里 1440 = 3 块）：Bus.mix 按 480 帧切块，每块的提前量 = 本次调用的基准 + 块偏移。
+     * 节拍器在第 2 块（第 480 帧起）才开始（排在它前面的声源在自己的 read 里调 start），对齐的就是第 2 块，
+     * clickToEarMs 必须等于第 2 块真正出声的延迟（基准 + 10 ms），而不是第 1 块的。
+     */
+    @Test void anchorOnLaterChunkOfALargeWriteUsesThatChunksLead() {
+        long[] nowUs = {1_000_000};
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        Metronome m = new Metronome(() -> nowUs[0] * 1000L, bus::blockLeadMicros);
+        int[] chunk = {0};
+        bus.add(new RemoteMix.MixSource() {   // 排在节拍器前面：第 2 块时启动节拍器
+            @Override public boolean read(float[] block, int frames) {
+                if (chunk[0]++ == 1) m.start(Metronome.Schedule.of(SONG, nowUs[0] / 1000 + 2000));
+                return false;
+            }
+            @Override public Vec3 position() { return null; }
+        });
+        bus.add(m);
+        bus.setListener(new RemoteMix.Listener(0, 0, 0, 0f, 0f, 1f));
+        long padUs = 25_000, deviceUs = 12_000;   // 写之前已排 25 ms、设备 12 ms：这次写的第 0 帧在 37 ms 后出声
+        bus.setBlockLeadMicros(deviceUs + padUs);
+        float[] out = new float[2 * 1440];
+        bus.mix(out, 1440);
+        double heardChunk1Ms = (deviceUs + padUs + 480 * 1_000_000L / 48000) / 1000.0;
+        assertEquals(heardChunk1Ms, m.clickToEarMs(), 1e-9);
+        assertEquals(deviceUs + padUs, bus.blockLeadMicros(), "base restored after the call");
     }
 
     @Test void readAllocatesZero() {

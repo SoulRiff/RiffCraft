@@ -369,7 +369,10 @@ public final class RemoteMixOutput {
             int target = sizer.target();
             long aheadMicros = aheadMicros(queued);
             while (freeCount > 0 && queued < target) {
-                long lead = aheadMicros + (long) queued * FRAMES * 1_000_000L / SR;   // 这一块到出声：前面排着的块 + 设备延迟
+                // 这一块到出声：前面排着的块 + 设备延迟。已知的边界情况（不修）：欠载后声源停着、要攒够 target 才重新播，
+                // 这段补块的提前量是按"马上接着播"算的；若这几次 pump 跨了几毫秒才 alSourcePlay，实际出声会再晚这么多。
+                // 节拍器只在对齐 / 重新对齐（偏差 > 100 ms）时取这个值，正常播放中碰到的概率很小。
+                long lead = aheadMicros + (long) queued * FRAMES * 1_000_000L / SR;
                 bus.setBlockLeadMicros(lead);   // 节拍器对齐时记下它（录音补偿用）
                 if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, lead);
                 bus.mix(mix, FRAMES);

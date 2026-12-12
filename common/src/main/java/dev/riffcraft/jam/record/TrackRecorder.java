@@ -41,7 +41,7 @@ import java.util.function.Supplier;
  * </pre>
  * <b>对齐</b>：录音起点 = 本机时刻经 ClockSync 换算后等于服务器录音起点 ms 的那个样本，再往后挪 L 个样本，
  * 这样踩在第 1 拍上的声音落在 0。L 按 DAW 惯例 = 输入延迟 + 回放输出延迟：
- * 节拍器咔嗒从渲染到出声（远程混音输出的延迟，预备拍和录音中采样取中位数）+ 拨弦到进 tap（引擎的 inputMs + blockMs）。
+ * 节拍器咔嗒从渲染到出声（节拍器对齐那一块的真实提前量，冻结时读最新值）+ 拨弦到进 tap（引擎的 inputMs + blockMs）。
  * 引擎自己的输出排队和设备延迟不算（咔嗒不走那条路）。L 在起点冻结的那一刻读（引擎可能预备拍中途才开），
  * 时间线也往前挪同一个 L（时间线帧先按原始位置存，上传时再挪）。锚点取全部块的中位数，抗音频线程的调度抖动。
  * <p><b>线程</b>：arm / cancel / tick / sampleTimeline 只在主线程调；tap 在音频线程（零分配、无锁，只读 volatile 的当前会话）；
@@ -64,8 +64,7 @@ public final class TrackRecorder {
     static final int MAX_TIMELINE_FRAMES = (SongPayloads.MAX_TIMELINE_BYTES - 5) / Timeline.FRAME_BYTES;
     /** L 的合理上限（1 秒）：时间线原始帧多留这么多，挪完 L 还能盖住整轮。 */
     static final long MAX_LATENCY_SAMPLES = RATE;
-    /** 节拍器输出延迟最多保留这么多个样本求中位数（20 Hz，约 3 分钟）。 */
-    static final int CLICK_KEEP = 4096;
+
     /** 录音结束（含延迟）后这么久采集还没满（演奏停了、音频线程不来块），就用静音补齐收尾。 */
     static final long FLUSH_GRACE_MS = 1000;
     /** 录音结束后这么久还没走完（服务器没回到空闲），就放弃。 */
@@ -94,7 +93,7 @@ public final class TrackRecorder {
      * @param nanoClock     本机单调纳秒（System::nanoTime）
      * @param serverNanosAt 本机纳秒 → 服务器纳秒（ClockSync::serverNowNanos）
      * @param pluckToTapMs  拨弦到进 tap（引擎 inputMs + blockMs），起点冻结时在编码线程里读
-     * @param clickToEarMs  节拍器渲染到出声（远程混音输出延迟，毫秒；负数 = 未知），主线程每 tick 采样
+     * @param clickToEarMs  节拍器渲染到出声（Metronome.clickToEarMs，毫秒；负数 = 未知），起点冻结时在编码线程里读
      * @param encoders      编码器工厂（在编码线程里调用）
      * @param sender        发包（主线程调用）
      * @param background    true = 开后台编码线程；false = 在 tick 里同步编码（测试用）
@@ -314,7 +313,6 @@ public final class TrackRecorder {
             return;
         }
         long endMs = s.startServerMs + Math.round(s.length * 1000.0 / RATE);
-        if (s.latency < 0) s.sampleClick(clickToEarMs.getAsDouble());   // 起点冻结前（预备拍、录音开头）采节拍器输出延迟
         if (serverMs > endMs + MAX_LATENCY_SAMPLES * 1000L / RATE + FLUSH_GRACE_MS) s.flush = true;
         if (serverMs > endMs + GIVE_UP_MS) {
             RiffCraft.LOG.warn("Recording at {} never finished; dropped", s.desk);
@@ -376,8 +374,7 @@ public final class TrackRecorder {
         final long interval;
         /** 冻结的 L（样本），编码线程在起点冻结时写；之前为 −1。 */
         volatile int latency = -1;
-        /** 节拍器输出延迟样本的中位数（毫秒），主线程发布给编码线程；还没有样本为 −1。 */
-        volatile double clickMedianMs = -1;
+
         final UUID uploadId = UUID.randomUUID();
         final PcmRing ring = new PcmRing(RING);
         final LiveCapture capture = new LiveCapture(ring);   // 只用它的"重采样 + 写环"（不开它的编码线程）
@@ -390,8 +387,6 @@ public final class TrackRecorder {
         // 主线程
         volatile Look look = Look.NONE;
         final List<RawFrame> raw = new ArrayList<>();
-        final double[] clicks = new double[CLICK_KEEP];
-        int clickCount;
         // 编码线程
         LiveCapture.FrameEncoder encoder;
         final long[] keptIdx = new long[ANCHOR_KEEP], keptServer = new long[ANCHOR_KEEP];
@@ -412,21 +407,12 @@ public final class TrackRecorder {
             capture.setArmed(true);
         }
 
-        /** 主线程：记一个节拍器输出延迟样本（未知的不记），重新发布中位数。 */
-        void sampleClick(double ms) {
-            if (!(ms >= 0) || !Double.isFinite(ms) || clickCount >= CLICK_KEEP) return;
-            clicks[clickCount++] = ms;
-            double[] c = Arrays.copyOf(clicks, clickCount);
-            Arrays.sort(c);
-            int n = c.length;
-            clickMedianMs = (n & 1) == 1 ? c[n / 2] : (c[n / 2 - 1] + c[n / 2]) / 2;
-        }
-
-        /** 编码线程：此刻的 L（样本）= 拨弦到 tap（现读）+ 节拍器输出延迟（中位数；没样本就现读）。 */
+        /**
+         * 编码线程：此刻的 L（样本）= 拨弦到 tap（现读）+ 节拍器最新的对齐值（现读；精确，只在重新对齐时变，
+         * 所以不取各 tick 的中位数——那样预备拍里的重新对齐会被旧值盖住）。
+         */
         int currentLatency() {
-            double click = clickMedianMs;
-            if (click < 0) click = clickToEarMs.getAsDouble();
-            return latencySamples(roundTripMs(pluckToTapMs.getAsDouble(), click));
+            return latencySamples(roundTripMs(pluckToTapMs.getAsDouble(), clickToEarMs.getAsDouble()));
         }
 
         /** 音频线程：记一个锚点。 */

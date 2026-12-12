@@ -158,16 +158,14 @@ class RecorderAlignmentTest {
     }
 
     /**
-     * L 在起点冻结时才读（不是开录时）：引擎在预备拍中途才开（之前 tap 没有块、延迟未知），节拍器输出延迟的样本里有尖峰（取中位数）。
+     * L 在起点冻结时才读（不是开录时）：引擎在预备拍中途才开（之前 tap 没有块、延迟未知、节拍器也还没对齐）。
      * 第一个起音仍落在 0 ± 240，时间线用同一个 L。
      */
     @Test void latencyReadWhenStartFreezesEngineStartsDuringCountIn() {
         AtomicLong nanos = new AtomicLong(2_000_000_000L);
         long armNanos = nanos.get();
         boolean[] engineOn = {false};
-        int[] k = {0};
-        Harness h = new Harness(nanos, () -> engineOn[0] ? 12.0 : 0.0,
-                () -> engineOn[0] ? (++k[0] % 7 == 0 ? 400.0 : 60.0) : -1.0, null);
+        Harness h = new Harness(nanos, () -> engineOn[0] ? 12.0 : 0.0, () -> engineOn[0] ? 60.0 : -1.0, null);
         float[] take = recordClickTrain(h, nanos, 72, 48000, () -> {
             if (!engineOn[0] && nanos.get() - armNanos > 1_000_000_000L) engineOn[0] = true;   // 预备拍 2 秒，1 秒后才开引擎
             return engineOn[0];
@@ -175,7 +173,7 @@ class RecorderAlignmentTest {
         int onset = firstOnset(take);
         assertTrue(Math.abs(onset) <= 240, "first onset at " + onset);
         int lat = h.recorder.lastLatencySamples();
-        assertEquals(TrackRecorder.latencySamples(72), lat, "frozen L uses the median click latency and the live input latency");
+        assertEquals(TrackRecorder.latencySamples(72), lat, "frozen L uses the anchored click latency and the live input latency");
         List<TimelineFrame> tl = h.recorder.lastTimeline();
         assertFalse(tl.isEmpty());
         assertEquals(0, tl.get(0).samplePos());
@@ -185,6 +183,27 @@ class RecorderAlignmentTest {
         TimelineFrame f = tl.get(tl.size() / 2);
         long r = Math.floorMod(f.samplePos() + lat - raw0, 2400);
         assertTrue(r <= 2 || r >= 2398, "same L shift as the audio: pos " + f.samplePos() + " residue " + r);
+    }
+
+    /**
+     * 冻结时用节拍器最新的对齐值（精确，只在重新对齐时变），不是各 tick 的中位数：预备拍末尾重新对齐把 30 ms 改成 60 ms，
+     * L 用 60 + 12；冻结之后再变（之后的重新对齐）不影响这一条。
+     */
+    @Test void freezeUsesLatestAnchoredClickDelay() {
+        AtomicLong nanos = new AtomicLong(2_000_000_000L);
+        long armNanos = nanos.get();
+        Harness[] hh = new Harness[1];
+        DoubleSupplier click = () -> {
+            long t = nanos.get() - armNanos;
+            if (hh[0] != null && hh[0].recorder.lastLatencySamples() >= 0) return 300.0;   // 冻结之后的变化不算
+            return t < 1_800_000_000L ? 30.0 : 60.0;   // 预备拍 2 秒，1.8 秒时重新对齐
+        };
+        Harness h = new Harness(nanos, () -> 12.0, click, null);
+        hh[0] = h;
+        float[] take = recordClickTrain(h, nanos, 72, 48000, null);
+        assertEquals(TrackRecorder.latencySamples(72), h.recorder.lastLatencySamples());
+        int onset = firstOnset(take);
+        assertTrue(Math.abs(onset) <= 240, "first onset at " + onset);
     }
 
     /** 服务器在歌没放时留 400 ms 提前量：客户端 150 ms 后才收到状态、再过一个 tick 开录，预备拍第 1 拍还在将来。 */

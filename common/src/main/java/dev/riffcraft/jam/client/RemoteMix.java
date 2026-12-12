@@ -30,6 +30,9 @@ public final class RemoteMix {
         default boolean local() { return false; }
     }
 
+    /** 总线的采样率（输出设备都按 48 kHz 开）。 */
+    public static final int SAMPLE_RATE = 48_000;
+
     /** 输出线程每次混的块大小：10 ms @ 48 kHz。 */
     public static final int BLOCK_FRAMES = 480;
 
@@ -153,8 +156,10 @@ public final class RemoteMix {
             if (src.length == 0) return;
             Listener l = listener;
             SourceTap tp = tap;
+            long baseLead = blockLeadMicros;   // 本次调用第 0 帧的提前量；切块时每块往后加块偏移
             for (int off = 0; off < frames; off += scratch.length) {
                 int n = Math.min(scratch.length, frames - off);
+                blockLeadMicros = baseLead < 0 ? -1 : baseLead + (long) off * 1_000_000L / SAMPLE_RATE;
                 for (MixSource s : src) {
                     boolean has;
                     try {
@@ -195,6 +200,7 @@ public final class RemoteMix {
                     }
                 }
             }
+            blockLeadMicros = baseLead;
             for (int i = 0, m = 2 * frames; i < m; i++) {
                 float v = out[i];
                 if (v > 1f) out[i] = 1f;
