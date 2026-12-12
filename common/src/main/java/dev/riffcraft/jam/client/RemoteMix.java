@@ -49,8 +49,10 @@ public final class RemoteMix {
     public static final int BLOCK_FRAMES = 480;
 
     static final double NANOS_PER_FRAME = 1e9 / SAMPLE_RATE;
-    /** 共享时间线和测得的出声时刻差超过 1 秒（输出停过、换了服务器）才直接重新锚定；之内一律平滑追。 */
+    /** 连续运行中，共享时间线和测得的出声时刻差超过 1 秒（换了服务器之类）才直接重新锚定；之内一律平滑追。 */
     static final long CLOCK_JUMP_NANOS = 1_000_000_000L;
+    /** 两次 mix 之间的读数比混掉的帧数多出这么多（100 ms）：输出停过，直接重新锚定。 */
+    static final long CLOCK_GAP_NANOS = 100_000_000L;
     /** 求最小误差的窗口：两段各 1 秒。 */
     static final long CLOCK_WINDOW_FRAMES = SAMPLE_RATE;
     /** 最小误差在 1 ms 内不调速（抖动的最小值落不到这么大）。 */
@@ -146,6 +148,9 @@ public final class RemoteMix {
         private long winMin = Long.MAX_VALUE, prevWinMin = Long.MAX_VALUE;
         private long winFrames;
         private long callRawNanos = Long.MIN_VALUE;
+        private long prevCallRaw;                // 上一次调用的读数
+        private int prevCallFrames;              // 上一次调用混了多少帧
+        private volatile boolean clockResetRequested;
         private long callBaseNanos = Long.MIN_VALUE;
         private double callRate;
         private long chunkServerNanos = Long.MIN_VALUE;
@@ -206,6 +211,12 @@ public final class RemoteMix {
         public void setServerClock(LongSupplier c) { serverClock = c; }
 
         /**
+         * 输出线程（重新）打开设备时调：下一次 mix 直接重新锚定共享时间线。之前没有声音在放，没有连续性要保护；
+         * 慢慢追（调速）只用于设备一直在跑时的漂移。
+         */
+        public void resetClock() { clockResetRequested = true; }
+
+        /**
          * 声源在 read 里读（输出线程）：当前这一块第 0 帧对应的服务器纳秒（共享时间线上的值）；
          * 没装服务器时钟时为 {@link Long#MIN_VALUE}。
          */
@@ -225,7 +236,8 @@ public final class RemoteMix {
          * 每次 mix 开头：读一次服务器时钟，测这次调用第 0 帧的出声时刻 H = 读数 + 提前量（提前量未知时用锚定时的 K），
          * 更新共享时间线，返回这次调用第 0 帧的块时刻（= 时间线上的出声时刻 − K）。
          * <ul>
-         * <li>第一次、或 H 和时间线差超过 {@link #CLOCK_JUMP_NANOS}：直接锚定（K = 这一块的提前量）；</li>
+         * <li>第一次、输出重新打开（{@link #resetClock}）、两次调用之间停过（读数多走了 {@link #CLOCK_GAP_NANOS} 以上）、
+         *     或 H 和时间线差超过 {@link #CLOCK_JUMP_NANOS}：直接锚定（K = 这一块的提前量）；</li>
          * <li>之后时间线按混的样本数往前走。H 和"调用晚了多少""这一块排在一串里第几"都无关（晚了提前量就小，
          *     排在后面提前量就大），所以冷启动一口气排满、OpenAL 一串几块都不会把时间线往回拉，块时刻严格递增；</li>
          * <li>误差取一段窗口里的最小值（提前量未知时调用只会晚）；超过 {@link #CLOCK_DEADBAND_NANOS} 时按比例调速
@@ -240,8 +252,13 @@ public final class RemoteMix {
             long lead = leadUs >= 0 ? leadUs * 1000L : (clockAnchored ? earLeadNanos : 0L);
             long heard = raw + lead;
             long err = heard - heardTimeline;
+            // 输出停过（调用之间隔得比混掉的帧数长 100 ms 以上）或刚重新打开：停的时候没声音，直接重新锚定
+            boolean gap = clockAnchored && raw - prevCallRaw > (long) (prevCallFrames * NANOS_PER_FRAME) + CLOCK_GAP_NANOS;
+            boolean reset = clockResetRequested;
+            if (reset) clockResetRequested = false;
             callRawNanos = raw;
-            if (!clockAnchored || Math.abs(err) > CLOCK_JUMP_NANOS) {
+            prevCallRaw = raw;
+            if (!clockAnchored || reset || gap || Math.abs(err) > CLOCK_JUMP_NANOS) {
                 clockAnchored = true;
                 heardTimeline = heard;
                 heardFrac = 0;
@@ -269,6 +286,7 @@ public final class RemoteMix {
 
         /** 每次 mix 结尾：时间线按混掉的帧数（× 调速）往前走。 */
         private void advanceTimeline(int frames) {
+            prevCallFrames = frames;
             if (!clockAnchored) return;
             double adv = frames * NANOS_PER_FRAME * (1 + clockRate) + heardFrac;
             long whole = (long) Math.floor(adv);

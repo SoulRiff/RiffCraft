@@ -337,22 +337,53 @@ class RemoteMixTest {
         }
     }
 
-    /** 输出停过一阵（或换了服务器）：差 1 秒以内平滑追，超过 1 秒才直接重新锚定。 */
-    @Test void sharedClockReanchorsOnlyBeyondOneSecond() {
-        for (long gapMs : new long[]{500, 1500}) {
-            RemoteMix.Bus bus = new RemoteMix.Bus(480);
-            long[] clock = {1_000_000_000L};
-            bus.setServerClock(() -> clock[0]);
-            ChunkClockProbe p = new ChunkClockProbe(bus);
-            bus.add(p);
-            float[] out = new float[960];
-            for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
-            long before = p.seen.get(p.seen.size() - 1);
-            clock[0] += gapMs * 1_000_000L;
+    /**
+     * 输出停过一阵（调用之间隔了比混的帧数多 100 ms 以上）：停的时候没有声音，没有连续性要保护，直接重新锚定——
+     * 哪怕只隔 500 ms，也不能慢慢追几十秒、一直不在网格上。
+     */
+    @Test void sharedClockReanchorsAfterOutputGap() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long[] clock = {1_000_000_000L};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        float[] out = new float[960];
+        for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
+        clock[0] += 500_000_000L;   // 输出停了 500 ms
+        bus.mix(out, 480);
+        assertEquals(clock[0], p.seen.get(p.seen.size() - 1), "re-anchored after the gap");
+    }
+
+    /** 输出（重新）打开时 resetClock：下一次 mix 直接锚定到读数。 */
+    @Test void resetClockReanchorsOnNextMix() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long[] clock = {1_000_000_000L};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        float[] out = new float[960];
+        for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
+        clock[0] += 30_000_000L;   // 新设备：读数比时间线快 30 ms（不算间隔）
+        bus.resetClock();
+        bus.mix(out, 480);
+        assertEquals(clock[0], p.seen.get(p.seen.size() - 1));
+    }
+
+    /** 连续运行中慢慢累积的偏差（服务器比声卡快 0.4%，累积到 500 ms 以上）：一直平滑追，从不跳。 */
+    @Test void continuousDriftSlewsEvenWhenLarge() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long[] clock = {1_000_000_000L};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        float[] out = new float[960];
+        for (int i = 0; i < 15_000; i++) {   // 150 秒：累积 600 ms
             bus.mix(out, 480);
-            long step = p.seen.get(p.seen.size() - 1) - before;
-            if (gapMs < 1000) assertEquals(10_000_000L, step, 60_000, "slews, no jump");
-            else assertEquals(clock[0], p.seen.get(p.seen.size() - 1), "jumps");
+            clock[0] += 10_040_000L;
+        }
+        for (int i = 1; i < p.seen.size(); i++) {
+            long step = p.seen.get(i) - p.seen.get(i - 1);
+            assertEquals(10_000_000L, step, 50_000 + 2, "slews, never jumps (chunk " + i + ")");
         }
     }
 

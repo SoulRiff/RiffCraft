@@ -93,6 +93,8 @@ public final class SongPlayback {
         for (Track gone : old.values()) bus.remove(gone);
         // 先给各路时钟定好歌，再发布 play，音频线程看到 play 时时钟已经是新的
         if (next != null) for (Track tr : tracks.values()) tr.clock.setSong(next.startedAtServerMs(), next.loopSamples());
+        // STOP：这一次先把声源留在总线上渲染淡出，下一次 update 才拿掉——依赖 update 每 tick 都被调用（SongPlaybacks.tick 保证），
+        // 否则停着的音轨会一直占着总线（虽然不出声）
         fadingOut = next == null && play != null;
         play = next;
         syncBus();

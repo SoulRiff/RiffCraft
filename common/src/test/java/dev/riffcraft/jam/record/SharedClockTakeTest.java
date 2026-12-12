@@ -24,15 +24,27 @@ class SharedClockTakeTest {
     static final double PERIOD = 1e9 / 48000;
     static final Song SONG = Song.create(new UUID(1, 1), new UUID(0, 1));   // 120 BPM
 
+    /** 预备拍开头 0.5 s 处 ClockSync 跳 +5 ms：起音落在网格上 ±1 ms（48 样本）。 */
     @Test void takeLandsOnGridThroughSharedBus() {
         for (long seed = 1; seed <= 4; seed++) {
-            int onset = recordTake(seed, true);
-            assertTrue(Math.abs(onset) <= 240, "seed " + seed + ": first onset at " + onset + " samples");
+            int onset = recordTake(seed, 5_000_000L, 500_000_000L);
+            assertTrue(Math.abs(onset) <= 48, "seed " + seed + ": first onset at " + onset + " samples");
         }
     }
 
-    /** 返回录下的第一个起音（样本，相对录音起点）。 */
-    static int recordTake(long seed, boolean clockStep) {
+    /**
+     * 录音开始前约 1 s ClockSync 跳 +20 ms：总线时间线要几秒才平滑追上，这段时间里"块时刻 → 出声"跟着变；
+     * 录音冻结时读到的咔嗒到耳朵延迟必须是当下的，起音仍在 ±48 样本内。
+     */
+    @Test void takeLandsOnGridAfterLateClockStep() {
+        for (long seed = 1; seed <= 4; seed++) {
+            int onset = recordTake(seed, 20_000_000L, 1_000_000_000L);
+            assertTrue(Math.abs(onset) <= 48, "seed " + seed + ": first onset at " + onset + " samples");
+        }
+    }
+
+    /** 返回录下的第一个起音（样本，相对录音起点）。stepNanos：armAt + stepAfterArm 时 ClockSync 的估计跳多少。 */
+    static int recordTake(long seed, long stepNanos, long stepAfterArm) {
         Random rnd = new Random(seed);
         long[] now = {1_000_000_000L};
         long[] offset = {123_456_000_000L};
@@ -73,8 +85,8 @@ class SharedClockTakeTest {
                 bus.add(m);
                 armed = true;
             }
-            if (clockStep && !stepped && t >= armAt + 500_000_000L) {   // 预备拍中途 ClockSync 估计跳 5 ms
-                offset[0] += 5_000_000L;
+            if (!stepped && t >= armAt + stepAfterArm) {   // 预备拍中途 ClockSync 的估计跳一下
+                offset[0] += stepNanos;
                 stepped = true;
             }
             if (t >= nextPump) {

@@ -241,6 +241,7 @@ public final class RemoteMixOutput {
             LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
             if (TestConfig.ACTIVE) TestHooks.outputOpened(opened);
             synchronized (this) { if (thread == me) status.opened(); }
+            bus.resetClock();   // 新打开的设备：共享时间线重新锚定，不从停之前的位置慢慢追
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 if (!dev.pump(bus)) {
                     LOG.debug("Remote player audio output closed by the device; reopening");   // 原因由设备自己记
