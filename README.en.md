@@ -53,6 +53,7 @@
 
 **Multiplayer and addons**
 - **Live multiplayer audio**: hear nearby players' processed guitars in real time (see below).
+- **Four-track recording desk**: record a loop song together, one track each; every track leaves a projected player who plays along (see below).
 - **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
 
 ## Live multiplayer audio
@@ -63,6 +64,21 @@
 - **Server owners**: switch it off or tune it in `config/riffcraft-server.json` under `liveAudio` (`enabled`, `range` 8–48 blocks, `maxBytesPerSecond`). Each player hears at most the 8 nearest players at once.
 - **Versions**: 0.1.0 and 0.1.1 can join each other; live audio needs 0.1.1 on both sides.
 - **Bluetooth headsets**: don't use the headset's own microphone as the input. That switches it to hands-free "call mode", with poor sound and high latency. The K menu warns you when it spots this.
+
+## Four-track recording desk
+
+Gather around one desk and record a loop song together, one track each. Every track leaves behind a "projected player" who replays that take in sync with its sound.
+
+- **Place a desk**: the recipe is black concrete, redstone, a note block and iron ingots. Right-click to open it; the screen is the recorder's front panel.
+- **Form a band**: whoever places the desk is the leader and can add players within 16 blocks as band members (op level 2 counts as leader). Everyone else can listen and watch.
+- **Set the groove**: BPM (40–240), bars (1–32, 4/4 only) and a metronome switch. Once the first track is down, tempo and length are locked; "Clear all" is the only way to change them.
+- **Record**: hold your guitar, stay within 16 blocks of the desk, be playing, and press Record: you get a one-bar count-in, then one full loop is recorded. One person records at a time, one track each. The metronome and the other tracks play only in your headphones, so they never end up in your take. Walk away, stop playing or disconnect, and the take is discarded.
+- **Projected players**: each track leaves a translucent projection where the recorder stood, wearing their skin and holding the guitar they played, replaying their moves; its sound comes from where it stands. Your latency is compensated using the K menu's latency estimate, so a note you played on the beat plays back on the beat.
+- **Mixing**: mute, solo and volume per track. Members can change the volume of, and delete, only their own tracks; the leader can delete any track, clear the song, manage members and rename the song.
+- **Export WAV**: mixes one loop to a stereo WAV in `<game folder>/riffcraft/exports/`; click the file name in chat to open it.
+- **Redstone**: a redstone signal plays the song, and it stops when the signal goes away (no permission needed).
+- **Saved with the world**: songs live in the world folder (`data/riffcraft/songs/`), so songs, tracks, projections and members survive a rejoin or a server restart. Breaking the desk keeps the song for 7 days by default.
+- **Server owners**: set the limits in `config/riffcraft-server.json` under `songs` (`maxTracks` per song, default 8; `maxTrackSeconds` per track, default 60; `maxBytesPerSong`, default 4 MB; `orphanDays` to keep a broken desk's song, default 7).
 
 ## Low-latency audio on Windows (WASAPI)
 
@@ -82,6 +98,7 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
 | You hear yourself twice / echo | Turn off Direct Monitor on the interface; don't also run an external amp sim |
 | High latency | On Windows, use a wired interface picked as Output for exclusive mode; avoid Bluetooth; the K menu shows a latency estimate |
 | Constant crackle | Raise the buffer in the K menu; on Windows it falls back to shared low-latency automatically, or press "Retry WASAPI" |
+| A projected player sounds early or late | Takes are compensated automatically using the K menu's latency estimate; check that the estimate looks right, and re-record the track after changing device or buffer |
 | Can't hear other players | Both sides need 0.1.1; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
 
 ## Shaders and Fabric notes
@@ -91,10 +108,6 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
   - The footswitch key defaults to **G**, because Fabric has no key-conflict context. Rebinding it to Space breaks either jumping or the footswitch.
   - LEDs and gem lights glow through the Fabric Rendering API, which needs vanilla's Indigo or Sodium 0.6+.
   - Guitar displays skip frustum culling on Fabric (the distance limit still applies).
-
-## In development
-
-The next version adds a **recording desk**: gather around one desk and record a loop song together, one track each. Every track leaves behind a "projected player" that replays the take in sync with its sound. The design is in `docs/superpowers/specs/`.
 
 ## Building from source
 

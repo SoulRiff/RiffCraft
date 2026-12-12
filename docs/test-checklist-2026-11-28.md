@@ -152,6 +152,42 @@ Needs two clients (two computers, or two clients on one machine against a LAN/lo
 
 ---
 
+## J2. 四轨录音台 / Recording desk
+
+每项都先在单人世界做一遍（S），再用两个客户端做一遍（2C：两台电脑，或同一台电脑开两个客户端连局域网 / 本机专用服务器）。A 是队长（放录音台的人），B 是乐队成员，C 是不在乐队里的第三人（没有第三个客户端时，B 被移出乐队后充当 C）。服务器设置在 `config/riffcraft-server.json` 的 `songs`。NF = NeoForge，FB = Fabric。
+Do each item once in singleplayer (S) and once with two clients (2C). A is the leader (placed the desk), B a band member, C an outsider (if there is no third client, remove B from the band and use B as C).
+
+**录音与对齐 / Recording and timing**
+- [ ] **J2-1 两机导出 WAV 起点一致（§10）**：A、B 各录一轨（都对着节拍器在每小节第 1 拍上扫一下弦）。两台机器都等音轨下载完，各自按"导出 WAV"；把两份 WAV 放进同一个音频编辑器（如 Audacity）对齐文件开头，比较同一个起音的位置：误差 < 20 ms。S 下只做"导出 → 起音在第 1 拍上"。 Two machines export the same song; the same onset lands < 20 ms apart. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-2 录音落在网格上（OpenAL）**：OpenAL 后端，对着节拍器在每拍上弹短促的闷音，录一轨后导出 WAV：起音落在拍点上（120 BPM 时每拍 0.5 s），误差 ±10 ms 以内，不是整体晚了一个往返延迟。 OpenAL: record against the metronome, export, onsets sit on the beat. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-3 录音落在网格上（WASAPI，仅 Windows）**：同 J2-2，换 WASAPI 独占 / 共享低延迟各录一次。 Same on WASAPI exclusive and shared. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-4 预备拍第一下听得到**：节拍器打开，按"录音"：预备拍的第一下（重拍）清楚听得到，不会被吞掉；一共 4 下后才开始录。 The first count-in click is audible. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-5 一次只一个人录**：A 在录（预备拍或录音中）时，B 的"录音"键压暗；A 录完上传后 B 能接着录。 One recorder at a time. 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-6 录音作废**：分别在录音中 ① 走出录音台 16 格；② 停止弹奏（收起吉他）；③ 直接退出游戏 / 断网。三种情况这一条都作废、不留音轨，状态行回到空闲，另一个人马上能录。 A take is discarded on leaving range, stopping playing, or disconnecting. S [ ]（①②） 2C [ ] NF [ ] FB [ ]
+
+**投影乐手 / Projected players**
+- [ ] **J2-7 皮肤与手臂**：投影穿着录音者的皮肤（纤细手臂的皮肤也是细手臂），没有自定义皮肤时是默认皮肤。 Projection wears the recorder's skin, slim arms included. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-8 吉他外观**：投影抱的是录音时那把琴（型号、配色、背带颜色、有没有上弦都对），姿势和扫弦动作跟真人一样。 The projection holds the same guitar, colour and strap. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-9 半透明**：投影约 70% 不透明，身体和**吉他**都是半透明（NeoForge 上特别看吉他有没有变成不透明），从前后左右看都没有奇怪的穿插或缺面。 Body and guitar are translucent (check the guitar on NeoForge). S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-10 脚下光圈、走路、名字**：脚下有一圈淡光圈（颜色跟着吉他走，不刺眼）；录音时走动过的，投影重放时腿在迈步；头顶显示录音者名字。投影没有碰撞，打不到。 Foot ring, walking legs, name tag; no collision, can't be hit. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-11 声画同步**：站在投影旁边，扫弦动作和声音对得上；声音从投影的位置传出（转身时左右声像跟着变，走远变小）。 Strums and sound line up; sound comes from the projection. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-12 Sodium + Iris**：装 Sodium + Iris（NeoForge 用 NeoForge 版）并开一个光影包，录音台、投影、光圈都正常显示，不崩溃、日志没有 mixin 报错。 Sodium + Iris smoke test. S [ ] NF [ ] FB [ ]
+
+**面板与权限 / Panel and permissions**
+- [ ] **J2-13 权限压暗**：A（队长）面板上所有控件都能用；B（成员）的设置（BPM、小节、节拍器）、清空、成员管理、改歌名压暗，只能调 / 删自己的音轨，别人音轨的音量推子和删除键压暗，静音 / 独奏都能按；C（外人）除导出外全部压暗。服务器端也拒绝（B、C 绕不过去）。 Leader / member / outsider greying. 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-14 成员管理**：A 用"添加成员"只看到 16 格内的玩家，加 B 后 B 的面板马上变成成员权限；移除后变回外人。 Adding and removing members. 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-15 锁定与清空**：有第一条音轨后 BPM / 小节压暗；队长"清空全部"（有确认框）后又能改。 Tempo and length lock after the first track; Clear All unlocks. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-16 导出链接**：导出完成后聊天栏出现文件名，点一下能打开这个 WAV（Mac 用默认播放器，Windows 同理）；文件在 `<游戏目录>/riffcraft/exports/`。 The export chat link opens the file. S [ ] 2C [ ] NF [ ] FB [ ]
+
+**播放与保存 / Playback and saving**
+- [ ] **J2-17 红石播放**：给录音台接拉杆：拉下开始播放，拉回停止；C（外人）拉也行。 Redstone plays and stops the song, for anyone. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-18 两人听到的一致**：歌在放时 B 后进入 64 格范围，下载完后跟 A 听到的在同一个位置（一起数拍子对得上）；放 10 分钟后仍然对得上，没有跳变。 Late joiners land in sync; still aligned after 10 minutes. 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-19 重进世界 / 重启服务器**：录 1–2 轨后退出世界再进（2C：重启专用服务器）：歌、音轨、投影、成员都还在；退出前在放的歌重进后接着放；退出时正在录的那一条丢掉。 World reload keeps songs, projections and members. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-20 拆掉录音台**：拆掉后投影消失、声音停止；世界目录 `data/riffcraft/songs/orphaned/` 里能看到这首歌。 Breaking the desk moves the song to orphaned/. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-21 上限**：把 `songs.maxTracks` 改成 2 并重启，录满 2 轨后"录音"键压暗，悬停说明原因。 Server limits apply. S [ ] 2C [ ] NF [ ] FB [ ]
+
+---
+
 ## W. Windows WASAPI（仅 Windows）
 
 在 Windows 10/11 上测。准备：一块 USB 声卡（输入输出同一块）、耳机、吉他；K 菜单里把这块声卡**明确选为输入和输出**（输出选"默认"不会独占）；游戏声音（选项 → 音乐和声音 → 输出设备）设成另一个设备（电脑扬声器或另一块声卡）；声卡直接监听关掉。日志在 `logs/latest.log`，搜 `WASAPI`。NF = NeoForge，FB = Fabric。
