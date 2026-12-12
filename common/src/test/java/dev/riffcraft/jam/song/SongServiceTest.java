@@ -684,6 +684,32 @@ class SongServiceTest {
         assertTrue(claimed.dropsSong());
     }
 
+    // ---------- 终审修复：服务器在录音中途停止 ----------
+
+    @Test
+    void shutdownMidTakeRestoresStoppedSong() {
+        UUID id = newSong();
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));   // 歌停着：开录时为对齐把开始时刻设成录音起点
+        assertTrue(song().startedAtServerMs() >= 0);
+        tick(1000 + LEAD + BAR);
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
+        svc.shutdown();
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+        svc = newService();   // 重启
+        assertTrue(svc.register(DESK, id, 50).ok());
+        assertEquals(-1, song().startedAtServerMs(), "stopped song stays stopped after a restart");
+    }
+
+    @Test
+    void shutdownWhileUploadingAlsoRestores() {
+        UUID id = newSong();
+        recordToUploading(MEMBER, 1000);
+        svc.shutdown();
+        svc = newService();
+        assertTrue(svc.register(DESK, id, 50).ok());
+        assertEquals(-1, song().startedAtServerMs());
+    }
+
     // ---------- 复审第 1 轮 ----------
 
     @Test

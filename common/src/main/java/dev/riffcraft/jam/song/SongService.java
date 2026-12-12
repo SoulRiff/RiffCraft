@@ -824,7 +824,18 @@ public final class SongService implements SongServerSink {
         SongServerSink.install(s);
     }
 
+    /**
+     * 服务器停止：每台录音台进行中的那一条作废。开录时为对齐改过开始时刻的（原本停着的歌），恢复原样并落盘——
+     * 否则停着的歌会以"在放"存下来，重启后自己放起来。
+     */
+    public void shutdown() {
+        for (Desk d : desks.values()) if (d.phase != RecordingPhase.IDLE) abandon(d);
+        uploads.clear();
+    }
+
     public static void stop() {
+        SongService s = instance;
+        if (s != null) s.shutdown();   // 先落盘再丢掉实例
         instance = null;
         SongServerSink.install(null);
     }
