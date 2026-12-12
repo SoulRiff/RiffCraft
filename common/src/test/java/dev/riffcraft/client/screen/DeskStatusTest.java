@@ -69,4 +69,17 @@ class DeskStatusTest {
         assertEquals("Bob", DeskStatus.nameOf(s, REC, id -> null), "offline: name from one of their tracks");
         assertEquals("12345678", DeskStatus.nameOf(s, other, id -> null));
     }
+
+    /** 录音者本机知道真实上传进度（已发 / 总包数）：有就用它；别人仍看"已用时间 / 超时上限"。 */
+    @Test
+    void recorderSeesRealUploadProgress() {
+        DeskStatus own = DeskStatus.of(st(RecPhase.UPLOADING, 10_000), true, 13_000, id -> "Kai", 0.75);
+        assertEquals(0.75f, own.progress(), 1e-6);
+        DeskStatus other = DeskStatus.of(st(RecPhase.UPLOADING, 10_000), true, 13_000, id -> "Kai", -1);
+        assertEquals(3000f / SongService.UPLOAD_TIMEOUT_MS, other.progress(), 1e-6);
+        DeskStatus rec = DeskStatus.of(st(RecPhase.RECORDING, 10_000), true, 12_000, id -> "Kai", 0.75);
+        assertEquals(0.25f, rec.progress(), 1e-6, "only the upload phase uses it");
+        DeskStatus nosync = DeskStatus.of(st(RecPhase.UPLOADING, 10_000), false, 0, id -> "Kai", 0.5);
+        assertEquals(0.5f, nosync.progress(), 1e-6, "own progress needs no clock");
+    }
 }

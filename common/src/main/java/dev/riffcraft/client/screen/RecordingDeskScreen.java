@@ -435,7 +435,8 @@ public class RecordingDeskScreen extends Screen {
         if (st == null) {
             text = tr("waiting");
         } else {
-            DeskStatus d = DeskStatus.of(st, synced, serverNow, this::onlineName);
+            DeskStatus d = DeskStatus.of(st, synced, serverNow, this::onlineName,
+                    dev.riffcraft.jam.record.RecordClient.uploadProgress(st.pos()));
             progress = d.progress();
             text = switch (d.phase()) {
                 case IDLE -> tr(d.playing() ? "playing" : "stopped", st.song().tracks().size());

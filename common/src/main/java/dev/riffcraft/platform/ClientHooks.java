@@ -188,6 +188,7 @@ public final class ClientHooks {
         LiveJam.onTick();
         dev.riffcraft.jam.clock.ClockClient.onTick();
         dev.riffcraft.jam.client.DeskClient.onTick();
+        dev.riffcraft.jam.record.RecordClient.onTick();
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 
@@ -258,6 +259,7 @@ public final class ClientHooks {
         LiveJam.onLogin();
         dev.riffcraft.jam.clock.ClockClient.onLogin();
         dev.riffcraft.jam.client.DeskClient.onLogin();
+        dev.riffcraft.jam.record.RecordClient.onLogin();
     }
 
     public static void onLogout() {
@@ -266,5 +268,6 @@ public final class ClientHooks {
         LiveJam.onLogout();
         dev.riffcraft.jam.clock.ClockClient.onLogout();
         dev.riffcraft.jam.client.DeskClient.onLogout();
+        dev.riffcraft.jam.record.RecordClient.onLogout();
     }
 }

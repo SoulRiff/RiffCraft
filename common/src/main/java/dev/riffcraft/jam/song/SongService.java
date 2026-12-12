@@ -522,7 +522,7 @@ public final class SongService implements SongServerSink {
     }
 
     /** 皮肤：空，或 PNG 签名 + IHDR 宽 64、高 64 / 32，且 ≤ 16 KB。只看文件头，不解码图像。 */
-    static boolean skinOk(byte[] png) {
+    public static boolean skinOk(byte[] png) {
         if (png.length == 0) return true;
         if (png.length > MAX_SKIN_BYTES || png.length < 33) return false;   // 签名 8 + IHDR 块 25
         for (int i = 0; i < PNG_SIGNATURE.length; i++) if (png[i] != PNG_SIGNATURE[i]) return false;

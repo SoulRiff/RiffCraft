@@ -24,6 +24,9 @@ public final class PcmRing {
 
     public int free() { return data.length - available(); }
 
+    /** 写端累计写入的样本数（不含丢弃的），即下一个写入样本在整条流里的下标。录音用它给每块打锚点。 */
+    public long written() { return writePos; }
+
     /** 被丢弃的样本总数（写端累计）。 */
     public long overflow() { return overflow; }
 

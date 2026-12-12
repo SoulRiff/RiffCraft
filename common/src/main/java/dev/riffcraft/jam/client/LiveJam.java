@@ -103,9 +103,10 @@ public final class LiveJam {
         updateUpload(mc);
         boolean hear = ClientConfig.HEAR_OTHERS.get();
         boolean hasSources = RemoteMix.global().sources().length > 0;
+        boolean wantOutput = hear || RemoteMix.global().hasLocalSource();   // 节拍器（本机声源）不受"听见其他玩家"开关影响
         long idle = IDLE.update(hasSources, System.nanoTime());
         OUTPUT.tick(System.nanoTime());   // WASAPI 远程输出稳定后删崩溃哨兵锁（文件 I/O 在主线程）
-        switch (outputAction(session, level != null, hear, OUTPUT.running(), hasSources, idle)) {
+        switch (outputAction(session, level != null, wantOutput, OUTPUT.running(), hasSources, idle)) {
             case START -> OUTPUT.start(soundDevice());
             case STOP -> OUTPUT.stop();
             case NONE -> { if (OUTPUT.running()) OUTPUT.start(soundDevice()); }   // 设备选项变了：播放中也会关掉旧设备、立刻用新设备重开
@@ -123,7 +124,8 @@ public final class LiveJam {
                 mc.options.getSoundSourceVolume(SoundSource.RECORDS),
                 ClientConfig.OTHER_PLAYERS_VOLUME.get());
         Vec3 eye = me.getEyePosition();
-        RemoteMix.global().setListener(new RemoteMix.Listener(eye.x, eye.y, eye.z, me.getYRot(), gain));
+        float local = (float) Math.max(0.0, mc.options.getSoundSourceVolume(SoundSource.MASTER));   // 节拍器：只跟主音量
+        RemoteMix.global().setListener(new RemoteMix.Listener(eye.x, eye.y, eye.z, me.getYRot(), gain, local));
         VOICES.updatePositions(id -> {
             Entity e = level.getEntity(id);
             return e instanceof Player p ? p.getEyePosition() : null;
@@ -149,6 +151,7 @@ public final class LiveJam {
      * 输出设备该开还是该关（纯逻辑）：在会话中、有世界、开了"听见其他玩家"、并且总线上有声源（附近有人在弹，或附属模组的声源）
      * 时才开；总线空了 {@link #OUTPUT_IDLE_CLOSE_NANOS} 后关（短暂的空档不关，免得反复开关设备卡画面）。
      * 不在会话中或没有世界时，开着的要关。关掉"听见其他玩家"时不因此关设备（增益为 0）。
+     * 调用方在总线上有本机声源（录音节拍器）时把 hearOthers 当作 true 传入。
      */
     public static OutputAction outputAction(boolean session, boolean hasLevel, boolean hearOthers, boolean running,
                                             boolean hasSources, long idleNanos) {

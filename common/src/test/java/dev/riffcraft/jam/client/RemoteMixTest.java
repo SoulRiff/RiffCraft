@@ -163,6 +163,32 @@ class RemoteMixTest {
         assertEquals(1, bus.sources().length);
     }
 
+    /** 本机声源（节拍器）：不按距离衰减、不乘"其他玩家音量"（关掉"听见其他玩家"也照样响），居中、按 localGain 混。 */
+    @Test void localSourceIgnoresDistanceAndOtherPlayersVolume() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(64);
+        RemoteMix.MixSource local = new RemoteMix.MixSource() {
+            @Override public boolean read(float[] block, int frames) {
+                for (int i = 0; i < frames; i++) block[i] = 0.25f;
+                return true;
+            }
+            @Override public Vec3 position() { return null; }
+            @Override public boolean local() { return true; }
+        };
+        bus.add(local);
+        assertTrue(bus.hasLocalSource());
+        bus.setListener(new RemoteMix.Listener(1000, 0, 1000, 90f, RemoteMix.listenerGain(false, 1, 1, 1), 1f));
+        float[] out = new float[2 * 32];
+        bus.mix(out, 32);
+        for (float v : out) assertEquals(0.25f, v, 1e-6, "full level, centred");
+        bus.setListener(new RemoteMix.Listener(0, 0, 0, 0f, 1f, 0.5f));
+        bus.mix(out, 32);
+        for (float v : out) assertEquals(0.125f, v, 1e-6, "scaled by the local gain only");
+        bus.remove(local);
+        assertFalse(bus.hasLocalSource());
+        bus.add(new Const(0.1f, Vec3.ZERO));
+        assertFalse(bus.hasLocalSource());
+    }
+
     @Test void mixAllocatesNothing() {
         ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         LiveCaptureRingTest.assumeAllocCounting(mx);

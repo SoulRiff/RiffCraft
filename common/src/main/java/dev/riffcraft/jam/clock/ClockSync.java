@@ -120,7 +120,7 @@ public final class ClockSync {
     public long serverNowMs(long nowNanos) { return Math.floorDiv(serverNowNanos(nowNanos), MS); }
 
     /** 同上，但精确到纳秒（走带时钟用，避免毫秒量化成 48 个采样的台阶）。不分配、不加锁。 */
-    long serverNowNanos(long nowNanos) {
+    public long serverNowNanos(long nowNanos) {
         Estimate e = est;
         return nowNanos + e.offsetAtRef + (long) (e.skew * (nowNanos - e.tRef));
     }

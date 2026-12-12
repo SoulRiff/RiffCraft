@@ -22,6 +22,23 @@ public record DeskStatus(RecPhase phase, String recorderName, int secondsLeft, f
      * @param online      在线玩家 UUID → 名字（不在线返回 null）
      */
     public static DeskStatus of(SongState st, boolean synced, long serverNowMs, Function<UUID, String> online) {
+        return of(st, synced, serverNowMs, online, -1);
+    }
+
+    /**
+     * 同上；ownUploadProgress ≥ 0 表示本机就是这一条的录音者、正在上传（已发包 / 总包数，见 TrackRecorder.progress）：
+     * 上传阶段的进度条改用它（不需要时钟）；其他人传 -1，仍看"已用时间 / 超时上限"。
+     */
+    public static DeskStatus of(SongState st, boolean synced, long serverNowMs, Function<UUID, String> online,
+                                double ownUploadProgress) {
+        DeskStatus d = base(st, synced, serverNowMs, online);
+        if (d.phase() == RecPhase.UPLOADING && ownUploadProgress >= 0) {
+            return new DeskStatus(d.phase(), d.recorderName(), d.secondsLeft(), (float) Math.min(1.0, ownUploadProgress), d.playing());
+        }
+        return d;
+    }
+
+    private static DeskStatus base(SongState st, boolean synced, long serverNowMs, Function<UUID, String> online) {
         Song song = st.song();
         boolean playing = song.startedAtServerMs() >= 0;
         if (st.phase() == RecPhase.IDLE || st.recorder() == null) return new DeskStatus(RecPhase.IDLE, "", -1, -1f, playing);
@@ -29,8 +46,7 @@ public record DeskStatus(RecPhase phase, String recorderName, int secondsLeft, f
         long len = switch (st.phase()) {
             case COUNT_IN -> song.barMs();
             case RECORDING -> Math.round(song.loopMs());
-            // TODO(Task 8)：录音者本机知道真实的上传进度（已发块数 / 总块数），由 Task 8 接上后在录音者那边改用它；
-            // 其他人看到的仍是"已用时间 / 超时上限"
+            // 录音者本机的真实上传进度由 of(..., ownUploadProgress) 覆盖；这里是其他人看到的"已用时间 / 超时上限"
             case UPLOADING -> SongService.UPLOAD_TIMEOUT_MS;
             case IDLE -> 0;
         };

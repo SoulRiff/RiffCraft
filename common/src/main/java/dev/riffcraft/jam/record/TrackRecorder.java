@@ -1,0 +1,426 @@
+package dev.riffcraft.jam.record;
+
+import dev.riffcraft.RiffCraft;
+import dev.riffcraft.api.AudioTap;
+import dev.riffcraft.audio.ChainTap;
+import dev.riffcraft.jam.client.LiveCapture;
+import dev.riffcraft.jam.client.PcmRing;
+import dev.riffcraft.jam.codec.OpusCodec;
+import dev.riffcraft.jam.net.ChunkAssembler;
+import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.net.SongPayloads.RecPhase;
+import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.net.SongPayloads.TrackUploadBegin;
+import dev.riffcraft.jam.song.OpusTrackFile;
+import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongService;
+import dev.riffcraft.jam.song.Timeline;
+import dev.riffcraft.jam.song.TimelineFrame;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
+import java.util.function.LongSupplier;
+import java.util.function.LongUnaryOperator;
+import java.util.function.Supplier;
+
+/**
+ * 客户端录一条音轨：
+ * <pre>
+ * 音频线程 ──tap（信号链输出，不含节拍器 / 远程声音）──▶ 每块记锚点（流下标, 本机纳秒）+ 重采样写环（复用 J1 LiveCapture）
+ *        ──▶ 编码线程 RiffCraft-RecordEncode：按锚点算出录音起点在流里的下标，跳过之前的，取 lengthSamples 个样本，
+ *            每 960 个编一帧 Opus 96 kbps ──▶ OpusTrackFile
+ * 主线程 ──每 tick──▶ 20 Hz 采样本机状态成时间线；编完后拼"opus ++ 时间线"、算 sha256、交给 {@link UploadQueue} 限速上传
+ * </pre>
+ * <b>对齐</b>：录音起点 = 本机时刻经 ClockSync 换算后等于服务器录音起点 ms 的那个样本，再往后挪往返延迟 L 个样本
+ * （录音者听到咔嗒晚了输出延迟，弹的声音进 tap 又晚了输入延迟），这样踩在第 1 拍上的声音落在 0。
+ * 时间线也往前挪同样的 L。锚点取全部块的中位数，抗音频线程的调度抖动。
+ * <p><b>线程</b>：arm / cancel / tick / sampleTimeline 只在主线程调；tap 在音频线程（零分配、无锁，只读 volatile 的当前会话）；
+ * 每次录音一个会话、自带一个环，取消后旧编码线程自己退出，不会和新会话抢同一个环。
+ */
+public final class TrackRecorder {
+    public static final int BITRATE = 96_000;
+    public static final int FRAME = OpusCodec.FRAME;
+    public static final int RATE = Song.SAMPLE_RATE;
+    static final double NANOS_PER_SAMPLE = 1e9 / RATE;
+    /** 采集环：约 1.4 秒（编码线程 5 ms 取一次）。 */
+    static final int RING = 1 << 16;
+    /** 音频线程锚点日志的容量（2 的幂）。 */
+    static final int ANCHOR_LOG = 1024;
+    /** 编码线程最多保留这么多个锚点求中位数。 */
+    static final int ANCHOR_KEEP = 4096;
+    /** 一个客户端 tick 的样本数：比录音起点早不到一个 tick 的时间线帧钳到 0，保证 0 处有帧。 */
+    static final long TICK_SAMPLES = RATE / 20;
+    /** 时间线最多这么多帧（不超过 SongPayloads.MAX_TIMELINE_BYTES）。 */
+    static final int MAX_TIMELINE_FRAMES = (SongPayloads.MAX_TIMELINE_BYTES - 5) / Timeline.FRAME_BYTES;
+    /** 录音结束（含延迟）后这么久采集还没满（演奏停了、音频线程不来块），就用静音补齐收尾。 */
+    static final long FLUSH_GRACE_MS = 1000;
+    /** 录音结束后这么久还没走完（服务器没回到空闲），就放弃。 */
+    static final long GIVE_UP_MS = SongService.UPLOAD_TIMEOUT_MS + 5000;
+
+    /** 吉他外观与皮肤（投影用；不随时间变）。strapColor = 染料序号，没背带为 −1。 */
+    public record Look(String guitarId, int color, int strapColor, boolean strung, byte[] skinPng, String skinTextures,
+                       boolean slimArms) {
+        public static final Look NONE = new Look("", 0, -1, false, new byte[0], "", false);
+    }
+
+    /** 按 COUNT_IN 状态算出的录音起点（服务器 ms）与长度（样本）。 */
+    public record Arming(long startServerMs, long lengthSamples) {}
+
+    private final LongSupplier nanoClock;
+    private final LongUnaryOperator serverNanosAt;
+    private final DoubleSupplier latencyMs;
+    private final Supplier<LiveCapture.FrameEncoder> encoders;
+    private final boolean background;
+    private final UploadQueue queue;
+    private final Tap tap = new Tap();
+    private final DoubleSupplier progress = this::uploadProgress;
+    private volatile Session session;
+
+    /**
+     * @param nanoClock     本机单调纳秒（System::nanoTime）
+     * @param serverNanosAt 本机纳秒 → 服务器纳秒（ClockSync::serverNowNanos）
+     * @param latencyMs     往返延迟估计（AudioEngine.latency().totalMs()），在 arm 时取一次
+     * @param encoders      编码器工厂（在编码线程里调用）
+     * @param sender        发包（主线程调用）
+     * @param background    true = 开后台编码线程；false = 在 tick 里同步编码（测试用）
+     */
+    public TrackRecorder(LongSupplier nanoClock, LongUnaryOperator serverNanosAt, DoubleSupplier latencyMs,
+                         Supplier<LiveCapture.FrameEncoder> encoders, Consumer<CustomPacketPayload> sender, boolean background) {
+        this.nanoClock = nanoClock;
+        this.serverNanosAt = serverNanosAt;
+        this.latencyMs = latencyMs;
+        this.encoders = encoders;
+        this.background = background;
+        this.queue = new UploadQueue(sender);
+    }
+
+    /** 默认的 Opus 96 kbps 编码器工厂。 */
+    public static Supplier<LiveCapture.FrameEncoder> opusEncoders() {
+        return () -> OpusCodec.encoder(BITRATE)::encode;
+    }
+
+    /** 要装到 RiffCraftApi.addOutputTap 上的监听（装一次即可，没在录时什么都不做）。 */
+    public AudioTap tap() { return tap; }
+
+    // ───────────── 纯函数 ─────────────
+
+    /** 往返延迟（毫秒）→ 样本数；未知或非法按 0。 */
+    public static int latencySamples(double ms) {
+        return ms > 0 && Double.isFinite(ms) ? (int) Math.round(ms * RATE / 1000.0) : 0;
+    }
+
+    /** 采集流第 0 个样本对应的服务器纳秒：各块锚点（流下标, 服务器纳秒）推出来的值取中位数。n 必须 ≥ 1。 */
+    public static double streamOriginServerNanos(long[] idx, long[] serverNanos, int n) {
+        double[] o = new double[n];
+        for (int i = 0; i < n; i++) o[i] = serverNanos[i] - idx[i] * NANOS_PER_SAMPLE;
+        Arrays.sort(o);
+        return (n & 1) == 1 ? o[n / 2] : (o[n / 2 - 1] + o[n / 2]) / 2;
+    }
+
+    /** 录音起点在采集流里的下标：服务器录音起点那一刻的样本，再往后 L 个（L 样本后才进 tap 的吉他声落在 0）。 */
+    public static long startIndex(double originServerNanos, long startServerMs, int latencySamples) {
+        return Math.round((startServerMs * 1_000_000.0 - originServerNanos) / NANOS_PER_SAMPLE) + latencySamples;
+    }
+
+    /** 时间线：服务器时刻 → 本轨采样位置（和音频一样往前挪 L）。 */
+    public static long timelinePos(long serverNowNanos, long startServerMs, int latencySamples) {
+        return Math.round((serverNowNanos - startServerMs * 1_000_000.0) / NANOS_PER_SAMPLE) - latencySamples;
+    }
+
+    /** 录音台状态说"我在预备拍"时，录音起点 = 阶段开始 + 1 小节，长度 = 一轮；否则 null。 */
+    public static Arming armingFor(SongState st, UUID me) {
+        if (st == null || me == null || !me.equals(st.recorder()) || st.phase() != RecPhase.COUNT_IN
+                || st.phaseStartedAtServerMs() < 0) return null;
+        return new Arming(st.phaseStartedAtServerMs() + st.song().barMs(), st.song().loopSamples());
+    }
+
+    /** 录音台还要不要我这一条：还在、录音者是我、不在空闲。否则（拆了、别人在录、回到空闲）就收手。 */
+    public static boolean deskWantsUs(SongState st, UUID me) {
+        return st != null && me != null && me.equals(st.recorder()) && st.phase() != RecPhase.IDLE;
+    }
+
+    // ───────────── 主线程 ─────────────
+
+    /** 开始一条录音（替换掉进行中的）。startServerMs = 服务器录音起点，lengthSamples = 一轮的样本数。 */
+    public void arm(BlockPos desk, long startServerMs, long lengthSamples) {
+        if (lengthSamples < 1 || lengthSamples > SongPayloads.MAX_SAMPLES) throw new IllegalArgumentException("length " + lengthSamples);
+        cancel();
+        Session s = new Session(desk.immutable(), startServerMs, lengthSamples, latencySamples(latencyMs.getAsDouble()));
+        session = s;
+        if (background) {
+            Thread t = new Thread(() -> s.run(encoders), "RiffCraft-RecordEncode");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /** 设置这一条的外观（arm 之后、上传之前）。 */
+    public void setLook(Look look) {
+        Session s = session;
+        if (s != null) s.look = look == null ? Look.NONE : look;
+    }
+
+    /** 取消并丢掉一切（录音中、编码中、上传中都行）。 */
+    public void cancel() {
+        Session s = session;
+        session = null;
+        queue.drop();
+        if (s != null) {
+            s.capturing = false;
+            s.cancelled = true;
+            Thread t = s.thread;
+            if (t != null) LockSupport.unpark(t);
+        }
+    }
+
+    public boolean active() { return session != null; }
+
+    /** 正在录 / 传的录音台；没有为 null。 */
+    public BlockPos desk() {
+        Session s = session;
+        return s == null ? null : s.desk;
+    }
+
+    /** 这一条已经编码完（可以上传了 / 已在上传）。 */
+    public boolean encoded() {
+        Session s = session;
+        return s != null && s.result != null;
+    }
+
+    /** 上传进度（已发包 / 总包数）；没在上传为 −1。 */
+    public double uploadProgress() { return session == null ? -1 : queue.progress(); }
+
+    /** 同上（给录音台面板读）。 */
+    public DoubleSupplier progress() { return progress; }
+
+    /**
+     * 主线程每 tick（20 Hz）：采一帧本机状态。pos 是玩家世界坐标；第一帧的位置是投影基准（音轨偏移 = 它 − 录音台底面中心），
+     * 之后各帧的 offset 相对它。录音起点前一个 tick 以内的帧钳到 0，之前的和一轮之后的丢掉。
+     */
+    public void sampleTimeline(long serverNowNanos, boolean playing, byte level, float strumPhase,
+                               float yaw, float pitch, float bodyYaw, Vec3 pos) {
+        Session s = session;
+        if (s == null || s.result != null) return;
+        long p = timelinePos(serverNowNanos, s.startServerMs, s.latency);
+        if (p < -TICK_SAMPLES || p >= s.length || s.frames.size() >= MAX_TIMELINE_FRAMES) return;
+        p = Math.max(0, p);
+        if (!s.frames.isEmpty()) p = Math.max(p, s.frames.get(s.frames.size() - 1).samplePos());
+        if (s.base == null) {
+            s.base = pos;
+            s.offset = pos.subtract(Vec3.atBottomCenterOf(s.desk));
+            s.yaw = yaw;
+        }
+        s.frames.add(new TimelineFrame((int) p, playing, level, strumPhase, yaw, pitch, bodyYaw, pos.subtract(s.base)));
+    }
+
+    /** 主线程每 tick：同步模式下推进编码；到时间收尾采集；编完就开始上传；推进上传。 */
+    public void tick(long nowMs, long serverNowNanos) {
+        Session s = session;
+        if (s == null) return;
+        long serverMs = Math.floorDiv(serverNowNanos, 1_000_000L);
+        long endMs = s.startServerMs + Math.round(s.length * 1000.0 / RATE);
+        if (serverMs > endMs + s.latency * 1000L / RATE + FLUSH_GRACE_MS) s.flush = true;
+        if (serverMs > endMs + GIVE_UP_MS) {
+            RiffCraft.LOG.warn("Recording at {} never finished; dropped", s.desk);
+            cancel();
+            return;
+        }
+        if (!background) s.pump(encoders);
+        if (s.result != null && !queue.active() && serverMs >= endMs - SongService.EARLY_UPLOAD_MS) startUpload(s);
+        queue.tick(nowMs);
+    }
+
+    private void startUpload(Session s) {
+        try {
+            byte[] opus = s.result;
+            byte[] tl = Timeline.encode(s.frames);
+            byte[] all = Arrays.copyOf(opus, opus.length + tl.length);
+            System.arraycopy(tl, 0, all, opus.length, tl.length);
+            List<byte[]> chunks = SongPayloads.split(all, SongPayloads.CHUNK_BYTES);
+            Look l = s.look;
+            TrackUploadBegin begin = new TrackUploadBegin(s.desk, s.uploadId, all.length, chunks.size(),
+                    ChunkAssembler.sha256Hex(all), (int) s.length, tl.length, s.offset, s.yaw, l.guitarId(), l.color(),
+                    l.strapColor(), l.strung(), l.skinPng(), l.skinTextures(), l.slimArms());
+            queue.start(begin, chunks);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot upload recorded track: {}", e.toString());
+            cancel();
+        }
+    }
+
+    // ───────────── 音频线程 ─────────────
+
+    /** 录音的 tap：只在会话采集期间工作。零分配、无锁。 */
+    private final class Tap implements AudioTap, ChainTap {
+        @Override
+        public void onChainBlock(float[] mono, int frames, float chainGainLeft, float chainGainRight, float sampleRate) {
+            onBlock(mono, frames, chainGainLeft, chainGainRight, sampleRate);
+        }
+
+        @Override
+        public void onBlock(float[] mono, int frames, float gainLeft, float gainRight, float sampleRate) {
+            Session s = session;
+            if (s == null || !s.capturing || frames <= 0) return;
+            s.anchor(s.ring.written(), nanoClock.getAsLong());
+            s.capture.onChainBlock(mono, frames, gainLeft, gainRight, sampleRate);
+        }
+    }
+
+    // ───────────── 会话 ─────────────
+
+    private final class Session {
+        final BlockPos desk;
+        final long startServerMs, length;
+        final int latency;
+        final UUID uploadId = UUID.randomUUID();
+        final PcmRing ring = new PcmRing(RING);
+        final LiveCapture capture = new LiveCapture(ring);   // 只用它的"重采样 + 写环"（不开它的编码线程）
+        // 锚点日志：音频线程写，编码线程读
+        final long[] logIdx = new long[ANCHOR_LOG], logNanos = new long[ANCHOR_LOG];
+        volatile long logCount;
+        volatile boolean capturing = true, cancelled, flush;
+        volatile byte[] result;
+        volatile Thread thread;
+        // 主线程
+        volatile Look look = Look.NONE;
+        final List<TimelineFrame> frames = new ArrayList<>();
+        Vec3 base, offset = Vec3.ZERO;
+        float yaw;
+        // 编码线程
+        LiveCapture.FrameEncoder encoder;
+        final long[] keptIdx = new long[ANCHOR_KEEP], keptServer = new long[ANCHOR_KEEP];
+        int kept, keptNext;
+        long logRead;
+        long readIdx, captured;
+        boolean frozen;
+        final float[] frame = new float[FRAME];
+        int fill;
+        final List<byte[]> opusFrames = new ArrayList<>();
+        final byte[] out = new byte[OpusCodec.MAX_PACKET];
+
+        Session(BlockPos desk, long startServerMs, long length, int latency) {
+            this.desk = desk;
+            this.startServerMs = startServerMs;
+            this.length = length;
+            this.latency = latency;
+            capture.setArmed(true);
+        }
+
+        /** 音频线程：记一个锚点。 */
+        void anchor(long idx, long nanos) {
+            long c = logCount;
+            int i = (int) (c & (ANCHOR_LOG - 1));
+            logIdx[i] = idx;
+            logNanos[i] = nanos;
+            logCount = c + 1;
+        }
+
+        /** 后台编码线程主循环。 */
+        void run(Supplier<LiveCapture.FrameEncoder> factory) {
+            thread = Thread.currentThread();
+            while (!cancelled && result == null) {
+                pump(factory);
+                if (result == null) LockSupport.parkNanos(5_000_000L);
+            }
+        }
+
+        /** 编码线程（或同步模式下的主线程）：把环里能处理的都处理掉。 */
+        void pump(Supplier<LiveCapture.FrameEncoder> factory) {
+            if (cancelled || result != null) return;
+            if (encoder == null) {
+                try {
+                    encoder = factory.get();
+                } catch (Throwable t) {
+                    RiffCraft.LOG.error("Recording encoder unavailable", t);
+                    cancelled = true;
+                    capturing = false;
+                    return;
+                }
+            }
+            drainAnchors();
+            if (!frozen) {
+                if (kept == 0) {
+                    if (!flush) return;
+                    frozen = true;   // 一块都没来过：整条按静音收尾
+                } else {
+                    long start = startIndex(streamOriginServerNanos(keptIdx, keptServer, kept), startServerMs, latency);
+                    if (readIdx >= start) {
+                        frozen = true;
+                        zeros(readIdx - start);   // 开始采集时起点已经过了：前面补静音
+                    } else {
+                        int skip = (int) Math.min(ring.available(), start - readIdx);
+                        ring.skip(skip);
+                        readIdx += skip;
+                        if (readIdx == start) frozen = true;
+                    }
+                }
+            }
+            if (frozen) {
+                while (captured < length && ring.available() > 0) {
+                    int n = (int) Math.min(Math.min(FRAME - fill, ring.available()), length - captured);
+                    ring.read(frame, fill, n);
+                    fill += n;
+                    readIdx += n;
+                    captured += n;
+                    if (fill == FRAME) emit();
+                }
+                if (flush) zeros(length - captured);
+            }
+            if (captured >= length) finish();
+        }
+
+        private void drainAnchors() {
+            long c = logCount;
+            if (c - logRead > ANCHOR_LOG) logRead = c - ANCHOR_LOG / 2;   // 落后太多（不会发生）：丢掉可能被覆盖的旧条目
+            for (; logRead < c; logRead++) {
+                int i = (int) (logRead & (ANCHOR_LOG - 1));
+                keptIdx[keptNext] = logIdx[i];
+                keptServer[keptNext] = serverNanosAt.applyAsLong(logNanos[i]);
+                keptNext = (keptNext + 1) % ANCHOR_KEEP;
+                if (kept < ANCHOR_KEEP) kept++;
+            }
+        }
+
+        /** 补 n 个静音样本（不超过剩余长度）。 */
+        private void zeros(long n) {
+            n = Math.min(n, length - captured);
+            while (n > 0) {
+                int k = (int) Math.min(FRAME - fill, n);
+                Arrays.fill(frame, fill, fill + k, 0f);
+                fill += k;
+                captured += k;
+                n -= k;
+                if (fill == FRAME) emit();
+            }
+        }
+
+        private void emit() {
+            byte[] f;
+            try {
+                int n = encoder.encode(frame, out);
+                f = Arrays.copyOf(out, Math.max(0, n));
+            } catch (RuntimeException e) {
+                f = new byte[0];   // 坏帧：回放端按丢包补偿
+            }
+            opusFrames.add(f);
+            fill = 0;
+        }
+
+        private void finish() {
+            capturing = false;
+            if (fill > 0) {
+                Arrays.fill(frame, fill, FRAME, 0f);
+                emit();
+            }
+            result = new OpusTrackFile(0, List.copyOf(opusFrames)).encode();
+        }
+    }
+}

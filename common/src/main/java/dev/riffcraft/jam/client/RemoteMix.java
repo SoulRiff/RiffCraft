@@ -20,8 +20,14 @@ public final class RemoteMix {
     public interface MixSource {
         boolean read(float[] block, int frames);
 
-        /** 声源位置（世界坐标）；null = 位置未知，不混入。 */
+        /** 声源位置（世界坐标）；null = 位置未知，不混入（本机声源不看位置）。 */
         Vec3 position();
+
+        /**
+         * 本机声源（录音时的节拍器）：只有本机听得到，不按距离衰减、不做声像（居中），也不乘"其他玩家音量"
+         * 和"听见其他玩家"开关，只乘 {@link Listener#localGain()}。
+         */
+        default boolean local() { return false; }
     }
 
     /** 输出线程每次混的块大小：10 ms @ 48 kHz。 */
@@ -69,9 +75,17 @@ public final class RemoteMix {
         void onSource(MixSource source, float[] block, int frames, boolean has);
     }
 
-    /** 听者快照（主线程每 tick 新建一个，整体替换）。位置是眼睛位置。 */
-    public record Listener(double x, double y, double z, float yawDeg, float gain) {
-        public static final Listener SILENT = new Listener(0, 0, 0, 0f, 0f);
+    /**
+     * 听者快照（主线程每 tick 新建一个，整体替换）。位置是眼睛位置。
+     * gain 给远程声源（见 {@link #listenerGain}）；localGain 给本机声源（{@link MixSource#local()}，客户端用主音量）。
+     */
+    public record Listener(double x, double y, double z, float yawDeg, float gain, float localGain) {
+        public static final Listener SILENT = new Listener(0, 0, 0, 0f, 0f, 0f);
+
+        /** 没有本机声源增益（localGain = 0）的写法。 */
+        public Listener(double x, double y, double z, float yawDeg, float gain) {
+            this(x, y, z, yawDeg, gain, 0f);
+        }
     }
 
     /** 一条混音总线。 */
@@ -108,6 +122,12 @@ public final class RemoteMix {
         /** 当前声源快照（不要修改）。 */
         public MixSource[] sources() { return sources; }
 
+        /** 总线上有没有本机声源（主线程用：有就要开输出设备，即使关了"听见其他玩家"）。 */
+        public boolean hasLocalSource() {
+            for (MixSource s : sources) if (s.local()) return true;
+            return false;
+        }
+
         public void setListener(Listener l) { listener = l == null ? Listener.SILENT : l; }
 
         public Listener listener() { return listener; }
@@ -138,6 +158,17 @@ public final class RemoteMix {
                         try { tp.onSource(s, scratch, n, has); } catch (Throwable ignored) { /* 监听出错不影响混音 */ }
                     }
                     if (!has) continue;
+                    if (s.local()) {   // 本机声源：居中、不衰减，左右各 × localGain
+                        float g = l.localGain();
+                        if (g <= 0f) continue;
+                        int o = 2 * off;
+                        for (int i = 0; i < n; i++) {
+                            float v = scratch[i] * g;
+                            out[o++] += v;
+                            out[o++] += v;
+                        }
+                        continue;
+                    }
                     Vec3 p = s.position();
                     if (p == null || l.gain() <= 0f) continue;
                     double dx = p.x - l.x(), dy = p.y - l.y(), dz = p.z - l.z();
