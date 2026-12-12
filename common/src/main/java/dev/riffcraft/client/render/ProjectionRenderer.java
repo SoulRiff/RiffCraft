@@ -95,6 +95,9 @@ public final class ProjectionRenderer {
     }
 
     /** 换世界 / 退出：拿掉全部投影（注销演奏状态、释放皮肤贴图）。 */
+    /** 当前渲染着的投影数（端到端冒烟测试 DeskSmoke 用）。 */
+    public static int liveCount() { return SET.size(); }
+
     public static void clear() {
         SET.clear();
         level = null;

@@ -44,6 +44,7 @@ MASTER=0 MODE=loopback tools/mp_latency_run.sh /tmp/mp4 85            # 客户�
 | `riffcraft.test.durationSec` | 客户端 | 进世界后多少秒打汇总，默认 0（不限） |
 | `riffcraft.test.quit` | 客户端 | 到时间后正常退出，默认 true |
 | `riffcraft.test.idleQuitSec` | 接收端 | 收到过咔哒后这么多秒没再收到就汇总并退出，默认 0（不用） |
+| `riffcraft.test.desk` | 发送端 / loopback | `true` = J2 录音台冒烟（`DeskSmoke`）：右键 8 格内的录音台；没有音轨就录一轨，有音轨就等投影出现；打 `[rc-test] desk ok …`、截图后退出。用法：服务器控制台 `op` 玩家、给拨片和木吉他、`setblock` 一台录音台；跑两次客户端（录音 → 重进世界看投影） |
 | `riffcraft.test.onsetThreshold` | 接收端 | 起音阈值（线性），默认 0.05 ≈ −26 dBFS |
 | `riffcraft.test.netDelayMs` / `netJitterMs` | 接收端 | 下行包人为延迟 + 均匀抖动 0..jitter（在调度线程里等，再交回主线程） |
 | `riffcraft.test.loopback=true` | 服务器 | LiveAudioRelay 也把发送者自己的音频发回给他（默认排除发送者） |

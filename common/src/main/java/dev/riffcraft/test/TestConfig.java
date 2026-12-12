@@ -17,10 +17,13 @@ import java.util.function.Function;
  * <li>{@code riffcraft.test.remoteOut} 接收端：远程混音输出强制用这个设备——{@code #N} = WASAPI 渲染端点枚举顺序里的第 N 个
  * （WasapiProbe --list-only 的 #N），否则名字子串（不区分大小写）。WASAPI 路径和 OpenAL 回退都生效；不设 = 不动</li>
  * <li>{@code riffcraft.test.netDelayMs} / {@code netJitterMs} 接收端人为加的到达延迟/抖动（均匀分布 0..jitter，默认 0）</li>
+ * <li>{@code riffcraft.test.desk=true}（发送端 / loopback）J2 录音台冒烟（{@link DeskSmoke}）：右键附近的录音台，没有音轨就录一轨，
+ * 有音轨就确认投影在；完成后汇总并退出。只有明确写 true 才开</li>
  * </ul>
  */
 public record TestConfig(Role role, double clickHz, int durationSec, boolean quit, double clickMs, double clickFreq,
-                         double clickDbfs, float onsetThreshold, int netDelayMs, int netJitterMs, int idleQuitSec, String remoteOut) {
+                         double clickDbfs, float onsetThreshold, int netDelayMs, int netJitterMs, int idleQuitSec, String remoteOut,
+                         boolean desk) {
     public enum Role { NONE, SENDER, RECEIVER, LOOPBACK }
 
     public static final String PREFIX = "riffcraft.test.";
@@ -47,6 +50,9 @@ public record TestConfig(Role role, double clickHz, int durationSec, boolean qui
     /** 接收端（loopback 角色既发又收）。 */
     public boolean receiver() { return role == Role.RECEIVER || role == Role.LOOPBACK; }
 
+    /** 录音台冒烟：要会弹（发送端或 loopback），且明确写了 desk=true。 */
+    public boolean deskSmoke() { return desk && sender(); }
+
     /** 单客户端回环：自己的声音经服务器发回给自己（服务器要开 {@link #SERVER_LOOPBACK}）。 */
     public boolean loopback() { return role == Role.LOOPBACK; }
 
@@ -70,7 +76,8 @@ public record TestConfig(Role role, double clickHz, int durationSec, boolean qui
                 (int) clamp(dbl(props, "netDelayMs", 0), 0, 2000),
                 (int) clamp(dbl(props, "netJitterMs", 0), 0, 2000),
                 (int) clamp(dbl(props, "idleQuitSec", 0), 0, 3600),
-                blankToNull(props.apply("remoteOut")));
+                blankToNull(props.apply("remoteOut")),
+                "true".equalsIgnoreCase(props.apply("desk")));
     }
 
     private static String blankToNull(String v) {

@@ -47,6 +47,19 @@ class TestHooksPureTest {
         assertFalse(TestConfig.SERVER_LOOPBACK);
     }
 
+    /** J2 录音台冒烟：只有发送端（含 loopback）且明确写 desk=true 才开；没设角色时整个钩子都不加载。 */
+    @Test
+    void deskSmokeOnlyWhenExplicitlyRequestedOnASender() {
+        assertFalse(TestConfig.parse(k -> null).deskSmoke());
+        assertFalse(TestConfig.parse(Map.of("role", "loopback")::get).deskSmoke());
+        assertTrue(TestConfig.parse(Map.of("role", "loopback", "desk", "true")::get).deskSmoke());
+        assertTrue(TestConfig.parse(Map.of("role", "sender", "desk", "TRUE")::get).deskSmoke());
+        assertFalse(TestConfig.parse(Map.of("role", "receiver", "desk", "true")::get).deskSmoke(), "receiver never plays");
+        assertFalse(TestConfig.parse(Map.of("desk", "true")::get).deskSmoke(), "no role: inert");
+        assertFalse(TestConfig.parse(Map.of("role", "loopback", "desk", "yes")::get).deskSmoke());
+        assertNull(System.getProperty("riffcraft.test.desk"));
+    }
+
     @Test
     void unknownRoleIsInert() {
         assertFalse(TestConfig.parse(Map.of("role", "both")::get).enabled());
