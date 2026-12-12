@@ -265,6 +265,13 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
         public boolean blocking() { return delegate == null; }
 
         @Override
+        public long latencyMicros() {
+            if (delegate != null) return delegate.latencyMicros();
+            WasapiRemoteStream st = stream;
+            return st == null ? -1 : st.outputLatencyMicros();
+        }
+
+        @Override
         public void close() {
             if (delegate != null) {
                 delegate.close();

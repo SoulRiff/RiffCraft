@@ -39,9 +39,11 @@ import java.util.function.Supplier;
  *            每 960 个编一帧 Opus 96 kbps ──▶ OpusTrackFile
  * 主线程 ──每 tick──▶ 20 Hz 采样本机状态成时间线；编完后拼"opus ++ 时间线"、算 sha256、交给 {@link UploadQueue} 限速上传
  * </pre>
- * <b>对齐</b>：录音起点 = 本机时刻经 ClockSync 换算后等于服务器录音起点 ms 的那个样本，再往后挪往返延迟 L 个样本
- * （录音者听到咔嗒晚了输出延迟，弹的声音进 tap 又晚了输入延迟），这样踩在第 1 拍上的声音落在 0。
- * 时间线也往前挪同样的 L。锚点取全部块的中位数，抗音频线程的调度抖动。
+ * <b>对齐</b>：录音起点 = 本机时刻经 ClockSync 换算后等于服务器录音起点 ms 的那个样本，再往后挪 L 个样本，
+ * 这样踩在第 1 拍上的声音落在 0。L 按 DAW 惯例 = 输入延迟 + 回放输出延迟：
+ * 节拍器咔嗒从渲染到出声（远程混音输出的延迟，预备拍和录音中采样取中位数）+ 拨弦到进 tap（引擎的 inputMs + blockMs）。
+ * 引擎自己的输出排队和设备延迟不算（咔嗒不走那条路）。L 在起点冻结的那一刻读（引擎可能预备拍中途才开），
+ * 时间线也往前挪同一个 L（时间线帧先按原始位置存，上传时再挪）。锚点取全部块的中位数，抗音频线程的调度抖动。
  * <p><b>线程</b>：arm / cancel / tick / sampleTimeline 只在主线程调；tap 在音频线程（零分配、无锁，只读 volatile 的当前会话）；
  * 每次录音一个会话、自带一个环，取消后旧编码线程自己退出，不会和新会话抢同一个环。
  */
@@ -60,6 +62,10 @@ public final class TrackRecorder {
     static final long TICK_SAMPLES = RATE / 20;
     /** 时间线最多这么多帧（不超过 SongPayloads.MAX_TIMELINE_BYTES）。 */
     static final int MAX_TIMELINE_FRAMES = (SongPayloads.MAX_TIMELINE_BYTES - 5) / Timeline.FRAME_BYTES;
+    /** L 的合理上限（1 秒）：时间线原始帧多留这么多，挪完 L 还能盖住整轮。 */
+    static final long MAX_LATENCY_SAMPLES = RATE;
+    /** 节拍器输出延迟最多保留这么多个样本求中位数（20 Hz，约 3 分钟）。 */
+    static final int CLICK_KEEP = 4096;
     /** 录音结束（含延迟）后这么久采集还没满（演奏停了、音频线程不来块），就用静音补齐收尾。 */
     static final long FLUSH_GRACE_MS = 1000;
     /** 录音结束后这么久还没走完（服务器没回到空闲），就放弃。 */
@@ -76,7 +82,7 @@ public final class TrackRecorder {
 
     private final LongSupplier nanoClock;
     private final LongUnaryOperator serverNanosAt;
-    private final DoubleSupplier latencyMs;
+    private final DoubleSupplier pluckToTapMs, clickToEarMs;
     private final Supplier<LiveCapture.FrameEncoder> encoders;
     private final boolean background;
     private final UploadQueue queue;
@@ -87,16 +93,19 @@ public final class TrackRecorder {
     /**
      * @param nanoClock     本机单调纳秒（System::nanoTime）
      * @param serverNanosAt 本机纳秒 → 服务器纳秒（ClockSync::serverNowNanos）
-     * @param latencyMs     往返延迟估计（AudioEngine.latency().totalMs()），在 arm 时取一次
+     * @param pluckToTapMs  拨弦到进 tap（引擎 inputMs + blockMs），起点冻结时在编码线程里读
+     * @param clickToEarMs  节拍器渲染到出声（远程混音输出延迟，毫秒；负数 = 未知），主线程每 tick 采样
      * @param encoders      编码器工厂（在编码线程里调用）
      * @param sender        发包（主线程调用）
      * @param background    true = 开后台编码线程；false = 在 tick 里同步编码（测试用）
      */
-    public TrackRecorder(LongSupplier nanoClock, LongUnaryOperator serverNanosAt, DoubleSupplier latencyMs,
-                         Supplier<LiveCapture.FrameEncoder> encoders, Consumer<CustomPacketPayload> sender, boolean background) {
+    public TrackRecorder(LongSupplier nanoClock, LongUnaryOperator serverNanosAt, DoubleSupplier pluckToTapMs,
+                         DoubleSupplier clickToEarMs, Supplier<LiveCapture.FrameEncoder> encoders,
+                         Consumer<CustomPacketPayload> sender, boolean background) {
         this.nanoClock = nanoClock;
         this.serverNanosAt = serverNanosAt;
-        this.latencyMs = latencyMs;
+        this.pluckToTapMs = pluckToTapMs;
+        this.clickToEarMs = clickToEarMs;
         this.encoders = encoders;
         this.background = background;
         this.queue = new UploadQueue(sender);
@@ -112,7 +121,13 @@ public final class TrackRecorder {
 
     // ───────────── 纯函数 ─────────────
 
-    /** 往返延迟（毫秒）→ 样本数；未知或非法按 0。 */
+    /** 补偿量（毫秒）= 拨弦到 tap + 咔嗒渲染到出声；未知（负数 / 非数）的一项按 0。 */
+    public static double roundTripMs(double pluckToTapMs, double clickToEarMs) {
+        return (pluckToTapMs > 0 && Double.isFinite(pluckToTapMs) ? pluckToTapMs : 0)
+                + (clickToEarMs > 0 && Double.isFinite(clickToEarMs) ? clickToEarMs : 0);
+    }
+
+    /** 补偿量（毫秒）→ 样本数；未知或非法按 0。 */
     public static int latencySamples(double ms) {
         return ms > 0 && Double.isFinite(ms) ? (int) Math.round(ms * RATE / 1000.0) : 0;
     }
@@ -153,7 +168,7 @@ public final class TrackRecorder {
     public void arm(BlockPos desk, long startServerMs, long lengthSamples) {
         if (lengthSamples < 1 || lengthSamples > SongPayloads.MAX_SAMPLES) throw new IllegalArgumentException("length " + lengthSamples);
         cancel();
-        Session s = new Session(desk.immutable(), startServerMs, lengthSamples, latencySamples(latencyMs.getAsDouble()));
+        Session s = new Session(desk.immutable(), startServerMs, lengthSamples);
         session = s;
         if (background) {
             Thread t = new Thread(() -> s.run(encoders), "RiffCraft-RecordEncode");
@@ -201,24 +216,79 @@ public final class TrackRecorder {
     /** 同上（给录音台面板读）。 */
     public DoubleSupplier progress() { return progress; }
 
+    /** 时间线采样间隔（样本）：一般每 tick 一帧（2400）；一轮太长、帧数会超上限时隔几个 tick 采一帧。没在录为 −1。 */
+    long timelineIntervalSamples() {
+        Session s = session;
+        return s == null ? -1 : s.interval;
+    }
+
+    /** 按一轮长度定采样间隔：原始帧要盖住 [−TICK − L上限, 一轮 + L上限)，总数不超过上限。 */
+    static long intervalFor(long length) {
+        long span = length + 2 * MAX_LATENCY_SAMPLES + 2 * TICK_SAMPLES;
+        long ticks = (span + TICK_SAMPLES - 1) / TICK_SAMPLES;
+        long stride = Math.max(1, (ticks + MAX_TIMELINE_FRAMES - 1) / MAX_TIMELINE_FRAMES);
+        return stride * TICK_SAMPLES;
+    }
+
     /**
-     * 主线程每 tick（20 Hz）：采一帧本机状态。pos 是玩家世界坐标；第一帧的位置是投影基准（音轨偏移 = 它 − 录音台底面中心），
-     * 之后各帧的 offset 相对它。录音起点前一个 tick 以内的帧钳到 0，之前的和一轮之后的丢掉。
+     * 主线程每 tick（20 Hz）：采一帧本机状态。先按原始位置（t − 起点，还没挪 L）存，上传时用冻结的 L 再挪、钳、截。
+     * 一轮很长时按 {@link #timelineIntervalSamples} 隔帧采样。
      */
     public void sampleTimeline(long serverNowNanos, boolean playing, byte level, float strumPhase,
                                float yaw, float pitch, float bodyYaw, Vec3 pos) {
         Session s = session;
         if (s == null || s.result != null) return;
-        long p = timelinePos(serverNowNanos, s.startServerMs, s.latency);
-        if (p < -TICK_SAMPLES || p >= s.length || s.frames.size() >= MAX_TIMELINE_FRAMES) return;
-        p = Math.max(0, p);
-        if (!s.frames.isEmpty()) p = Math.max(p, s.frames.get(s.frames.size() - 1).samplePos());
-        if (s.base == null) {
-            s.base = pos;
-            s.offset = pos.subtract(Vec3.atBottomCenterOf(s.desk));
-            s.yaw = yaw;
+        long raw = timelinePos(serverNowNanos, s.startServerMs, 0);
+        if (raw < -TICK_SAMPLES - MAX_LATENCY_SAMPLES || raw >= s.length + MAX_LATENCY_SAMPLES) return;
+        if (!s.raw.isEmpty() && raw < s.raw.get(s.raw.size() - 1).raw() + s.interval - TICK_SAMPLES / 2) return;
+        s.raw.add(new RawFrame(raw, playing, level, strumPhase, yaw, pitch, bodyYaw, pos));
+    }
+
+    /** 一帧还没挪 L 的时间线。 */
+    private record RawFrame(long raw, boolean playing, byte level, float strum, float yaw, float pitch, float bodyYaw, Vec3 pos) {}
+
+    /** 挪好 L 的时间线，以及投影基准（第一帧）：音轨偏移 = 基准位置 − 录音台底面中心、朝向。 */
+    private record Built(List<TimelineFrame> frames, Vec3 offset, float yaw) {}
+
+    /** 用 L 把原始帧挪成音轨时间线：早于起点一个 tick 以内的钳到 0，更早的和一轮之后的丢掉；第一帧做基准。 */
+    private static Built build(Session s, int latency) {
+        List<TimelineFrame> out = new ArrayList<>();
+        Vec3 base = null;
+        Vec3 offset = Vec3.ZERO;
+        float yaw = 0;
+        long last = 0;
+        for (RawFrame r : s.raw) {
+            long p = r.raw() - latency;
+            if (p < -TICK_SAMPLES || p >= s.length) continue;
+            if (out.size() >= MAX_TIMELINE_FRAMES) break;
+            p = Math.max(Math.max(0, p), last);
+            last = p;
+            if (base == null) {
+                base = r.pos();
+                offset = base.subtract(Vec3.atBottomCenterOf(s.desk));
+                yaw = r.yaw();
+            }
+            out.add(new TimelineFrame((int) p, r.playing(), r.level(), r.strum(), r.yaw(), r.pitch(), r.bodyYaw(), r.pos().subtract(base)));
         }
-        s.frames.add(new TimelineFrame((int) p, playing, level, strumPhase, yaw, pitch, bodyYaw, pos.subtract(s.base)));
+        return new Built(out, offset, yaw);
+    }
+
+    /** 测试用：冻结的 L（样本）；还没冻结为 −1。 */
+    int lastLatencySamples() {
+        Session s = session;
+        return s == null ? -1 : s.latency;
+    }
+
+    /** 测试用：按冻结的 L 挪好的时间线。 */
+    List<TimelineFrame> lastTimeline() {
+        Session s = session;
+        return s == null ? List.of() : build(s, Math.max(0, s.latency)).frames();
+    }
+
+    /** 测试用：按给定 L 挪好的时间线。 */
+    List<TimelineFrame> timelineForTest(int latency) {
+        Session s = session;
+        return s == null ? List.of() : build(s, latency).frames();
     }
 
     /** 主线程每 tick：同步模式下推进编码；到时间收尾采集；编完就开始上传；推进上传。 */
@@ -226,14 +296,23 @@ public final class TrackRecorder {
         Session s = session;
         if (s == null) return;
         long serverMs = Math.floorDiv(serverNowNanos, 1_000_000L);
+        if (s.cancelled) {   // 编码器建不起来等：会话自己死了
+            cancel();
+            return;
+        }
         long endMs = s.startServerMs + Math.round(s.length * 1000.0 / RATE);
-        if (serverMs > endMs + s.latency * 1000L / RATE + FLUSH_GRACE_MS) s.flush = true;
+        if (s.latency < 0) s.sampleClick(clickToEarMs.getAsDouble());   // 起点冻结前（预备拍、录音开头）采节拍器输出延迟
+        if (serverMs > endMs + MAX_LATENCY_SAMPLES * 1000L / RATE + FLUSH_GRACE_MS) s.flush = true;
         if (serverMs > endMs + GIVE_UP_MS) {
             RiffCraft.LOG.warn("Recording at {} never finished; dropped", s.desk);
             cancel();
             return;
         }
         if (!background) s.pump(encoders);
+        if (s.cancelled) {
+            cancel();
+            return;
+        }
         if (s.result != null && !queue.active() && serverMs >= endMs - SongService.EARLY_UPLOAD_MS) startUpload(s);
         queue.tick(nowMs);
     }
@@ -241,13 +320,14 @@ public final class TrackRecorder {
     private void startUpload(Session s) {
         try {
             byte[] opus = s.result;
-            byte[] tl = Timeline.encode(s.frames);
+            Built b = build(s, Math.max(0, s.latency));
+            byte[] tl = Timeline.encode(b.frames());
             byte[] all = Arrays.copyOf(opus, opus.length + tl.length);
             System.arraycopy(tl, 0, all, opus.length, tl.length);
             List<byte[]> chunks = SongPayloads.split(all, SongPayloads.CHUNK_BYTES);
             Look l = s.look;
             TrackUploadBegin begin = new TrackUploadBegin(s.desk, s.uploadId, all.length, chunks.size(),
-                    ChunkAssembler.sha256Hex(all), (int) s.length, tl.length, s.offset, s.yaw, l.guitarId(), l.color(),
+                    ChunkAssembler.sha256Hex(all), (int) s.length, tl.length, b.offset(), b.yaw(), l.guitarId(), l.color(),
                     l.strapColor(), l.strung(), l.skinPng(), l.skinTextures(), l.slimArms());
             queue.start(begin, chunks);
         } catch (RuntimeException e) {
@@ -279,7 +359,12 @@ public final class TrackRecorder {
     private final class Session {
         final BlockPos desk;
         final long startServerMs, length;
-        final int latency;
+        /** 时间线采样间隔（样本）。 */
+        final long interval;
+        /** 冻结的 L（样本），编码线程在起点冻结时写；之前为 −1。 */
+        volatile int latency = -1;
+        /** 节拍器输出延迟样本的中位数（毫秒），主线程发布给编码线程；还没有样本为 −1。 */
+        volatile double clickMedianMs = -1;
         final UUID uploadId = UUID.randomUUID();
         final PcmRing ring = new PcmRing(RING);
         final LiveCapture capture = new LiveCapture(ring);   // 只用它的"重采样 + 写环"（不开它的编码线程）
@@ -291,9 +376,9 @@ public final class TrackRecorder {
         volatile Thread thread;
         // 主线程
         volatile Look look = Look.NONE;
-        final List<TimelineFrame> frames = new ArrayList<>();
-        Vec3 base, offset = Vec3.ZERO;
-        float yaw;
+        final List<RawFrame> raw = new ArrayList<>();
+        final double[] clicks = new double[CLICK_KEEP];
+        int clickCount;
         // 编码线程
         LiveCapture.FrameEncoder encoder;
         final long[] keptIdx = new long[ANCHOR_KEEP], keptServer = new long[ANCHOR_KEEP];
@@ -306,12 +391,29 @@ public final class TrackRecorder {
         final List<byte[]> opusFrames = new ArrayList<>();
         final byte[] out = new byte[OpusCodec.MAX_PACKET];
 
-        Session(BlockPos desk, long startServerMs, long length, int latency) {
+        Session(BlockPos desk, long startServerMs, long length) {
             this.desk = desk;
             this.startServerMs = startServerMs;
             this.length = length;
-            this.latency = latency;
+            this.interval = intervalFor(length);
             capture.setArmed(true);
+        }
+
+        /** 主线程：记一个节拍器输出延迟样本（未知的不记），重新发布中位数。 */
+        void sampleClick(double ms) {
+            if (!(ms >= 0) || !Double.isFinite(ms) || clickCount >= CLICK_KEEP) return;
+            clicks[clickCount++] = ms;
+            double[] c = Arrays.copyOf(clicks, clickCount);
+            Arrays.sort(c);
+            int n = c.length;
+            clickMedianMs = (n & 1) == 1 ? c[n / 2] : (c[n / 2 - 1] + c[n / 2]) / 2;
+        }
+
+        /** 编码线程：此刻的 L（样本）= 拨弦到 tap（现读）+ 节拍器输出延迟（中位数；没样本就现读）。 */
+        int currentLatency() {
+            double click = clickMedianMs;
+            if (click < 0) click = clickToEarMs.getAsDouble();
+            return latencySamples(roundTripMs(pluckToTapMs.getAsDouble(), click));
         }
 
         /** 音频线程：记一个锚点。 */
@@ -349,17 +451,18 @@ public final class TrackRecorder {
             if (!frozen) {
                 if (kept == 0) {
                     if (!flush) return;
-                    frozen = true;   // 一块都没来过：整条按静音收尾
+                    freeze(currentLatency());   // 一块都没来过：整条按静音收尾
                 } else {
-                    long start = startIndex(streamOriginServerNanos(keptIdx, keptServer, kept), startServerMs, latency);
+                    int lat = currentLatency();   // 冻结前每次都现读：引擎可能预备拍中途才开
+                    long start = startIndex(streamOriginServerNanos(keptIdx, keptServer, kept), startServerMs, lat);
                     if (readIdx >= start) {
-                        frozen = true;
+                        freeze(lat);
                         zeros(readIdx - start);   // 开始采集时起点已经过了：前面补静音
                     } else {
                         int skip = (int) Math.min(ring.available(), start - readIdx);
                         ring.skip(skip);
                         readIdx += skip;
-                        if (readIdx == start) frozen = true;
+                        if (readIdx == start) freeze(lat);
                     }
                 }
             }
@@ -375,6 +478,12 @@ public final class TrackRecorder {
                 if (flush) zeros(length - captured);
             }
             if (captured >= length) finish();
+        }
+
+        /** 起点定下：之后的 L（音频与时间线共用）就是这一个。 */
+        private void freeze(int lat) {
+            frozen = true;
+            latency = lat;
         }
 
         private void drainAnchors() {

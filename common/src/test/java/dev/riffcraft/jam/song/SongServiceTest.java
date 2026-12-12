@@ -40,6 +40,8 @@ class SongServiceTest {
     static final Actor OUTSIDER = new Actor(new UUID(0, 3), "Outsider", false);
     // 120 BPM、4 小节：一小节 2000 ms，一轮 8000 ms
     static final long BAR = 2000, LOOP = 8000;
+    /** 歌没在放时，预备拍从"按下录音 + 400 ms"开始（给客户端收状态、开输出设备的时间）。 */
+    static final long LEAD = SongService.COUNT_IN_LEAD_MS;
 
     @TempDir Path dir;
     SongLimits limits = new SongLimits(8, 60, 4194304, 7);
@@ -119,11 +121,11 @@ class SongServiceTest {
     long recordToUploading(Actor a, long now) {
         assertNull(cmd(a, Op.RECORD, now));
         assertEquals(RecordingPhase.COUNT_IN, svc.phase(DESK));
-        tick(now + BAR);
+        tick(now + LEAD + BAR);
         assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
-        tick(now + BAR + LOOP);
+        tick(now + LEAD + BAR + LOOP);
         assertEquals(RecordingPhase.UPLOADING, svc.phase(DESK));
-        return now + BAR + LOOP;
+        return now + LEAD + BAR + LOOP;
     }
 
     static byte[] png(int w, int h) {
@@ -166,8 +168,8 @@ class SongServiceTest {
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
         assertNotNull(cmd(LEADER, Op.RECORD, 1001));
         assertEquals(MEMBER.id(), svc.recorder(DESK));
-        tick(1000 + BAR);
-        assertNotNull(cmd(LEADER, Op.RECORD, 1000 + BAR + 1), "busy while recording too");
+        tick(1000 + LEAD + BAR);
+        assertNotNull(cmd(LEADER, Op.RECORD, 1000 + LEAD + BAR + 1), "busy while recording too");
     }
 
     @Test
@@ -192,7 +194,7 @@ class SongServiceTest {
         assertEquals(OUTSIDER.id(), states.get(0).to());
         assertEquals(SongPayloads.RecPhase.COUNT_IN, st.phase());
         assertEquals(MEMBER.id(), st.recorder());
-        assertEquals(1000, st.phaseStartedAtServerMs());
+        assertEquals(1000 + LEAD, st.phaseStartedAtServerMs(), "count-in starts after the lead");
     }
 
     @Test
@@ -254,12 +256,12 @@ class SongServiceTest {
     void abandonsOnLeave16() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        tick(1000 + BAR);
+        tick(1000 + LEAD + BAR);
         views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 16.4), true));
-        tick(1000 + BAR + 50);
+        tick(1000 + LEAD + BAR + 50);
         assertEquals(RecordingPhase.RECORDING, svc.phase(DESK), "16 blocks is still inside");
         views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 16.6), true));
-        tick(1000 + BAR + 100);
+        tick(1000 + LEAD + BAR + 100);
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
         assertNull(cmd(LEADER, Op.RECORD, 5000));
     }
@@ -268,9 +270,9 @@ class SongServiceTest {
     void abandonsOnStopPlaying() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        tick(1000 + BAR + 10);
+        tick(1000 + LEAD + BAR + 10);
         views.put(MEMBER.id(), view(NEAR, false));
-        tick(1000 + BAR + 60);
+        tick(1000 + LEAD + BAR + 60);
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
         assertNull(cmd(LEADER, Op.RECORD, 5000));
     }
@@ -287,28 +289,42 @@ class SongServiceTest {
     }
 
     @Test
+    void countInLeadOnlyWhenNotAlignedToPlayingLoop() {
+        newSong();
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));
+        assertEquals(1000 + LEAD, svc.phaseStartedAtMs(DESK));
+        assertEquals(1000 + LEAD + BAR, svc.recordStartMs(DESK));
+        tick(1000 + BAR);
+        assertEquals(RecordingPhase.COUNT_IN, svc.phase(DESK), "still counting in (lead + one bar)");
+        tick(1000 + LEAD + BAR);
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
+        tick(1000 + LEAD + BAR + LOOP);
+        assertEquals(RecordingPhase.UPLOADING, svc.phase(DESK), "upload phase still follows record end");
+    }
+
+    @Test
     void firstTakeStartsAfterOneBarAndStartsPlayback() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        assertEquals(1000 + BAR, svc.recordStartMs(DESK));
-        assertEquals(1000 + BAR, song().startedAtServerMs(), "loop 0 lines up with the first take");
+        assertEquals(1000 + LEAD + BAR, svc.recordStartMs(DESK));
+        assertEquals(1000 + LEAD + BAR, song().startedAtServerMs(), "loop 0 lines up with the first take");
     }
 
     @Test
     void recordStartsOnNextLoopWhenPlaying() {
         newSong();
-        long end = recordToUploading(MEMBER, 1000);          // 歌从 3000 开始放
+        long end = recordToUploading(MEMBER, 1000);          // 歌从 3400 开始放（400 ms 提前量 + 1 小节）
         Payload p = payload(50);
         assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 10));
         long started = song().startedAtServerMs();
-        assertEquals(3000, started);
-        // 现在 = 13500：下一轮 19000，预备拍 17000 ≥ 13500 → 19000
+        assertEquals(3000 + LEAD, started);
+        // 在放、按 loop 对齐（不加提前量）。现在 = 13500：下一轮 19400，预备拍 17400 ≥ 13500 → 19400
         assertNull(cmd(LEADER, Op.RECORD, 13_500));
         assertEquals(started + 2 * LOOP, svc.recordStartMs(DESK));
         assertEquals(started + 2 * LOOP - BAR, svc.phaseStartedAtMs(DESK), "count-in starts one bar before");
         assertEquals(started, song().startedAtServerMs(), "playback not disturbed");
         assertNull(cmd(LEADER, Op.STOP_RECORD, 13_600));
-        // 现在 = 17500：19000 的预备拍已经开始（17000）→ 再下一轮 27000
+        // 现在 = 17500：19400 的预备拍已经开始（17400）→ 再下一轮 27400
         assertNull(cmd(LEADER, Op.RECORD, 17_500));
         assertEquals(started + 3 * LOOP, svc.recordStartMs(DESK));
         tick(started + 2 * LOOP);
@@ -628,9 +644,9 @@ class SongServiceTest {
     void uploadBeginRightAfterRecordEndWithoutTick() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        tick(1000 + BAR);
+        tick(1000 + LEAD + BAR);
         assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
-        long end = 1000 + BAR + LOOP;
+        long end = 1000 + LEAD + BAR + LOOP;
         nearby.add(OUTSIDER.id());
         sent.clear();
         Payload p = payload(100);
@@ -645,8 +661,8 @@ class SongServiceTest {
     void uploadBeginSlightlyEarlyAccepted() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        tick(1000 + BAR);
-        long end = 1000 + BAR + LOOP;
+        tick(1000 + LEAD + BAR);
+        long end = 1000 + LEAD + BAR + LOOP;
         Payload p = payload(100);
         assertNotNull(svc.uploadBegin(MEMBER, views.get(MEMBER.id()), begin(UUID.randomUUID(), p, 48000, new byte[0]), end - 300));
         assertEquals(RecordingPhase.RECORDING, svc.phase(DESK), "too early: still recording");
@@ -660,7 +676,7 @@ class SongServiceTest {
         newSong();
         // 停着的歌：开录时开始放，作废后回到停止
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
-        assertEquals(1000 + BAR, song().startedAtServerMs());
+        assertEquals(1000 + LEAD + BAR, song().startedAtServerMs());
         assertNull(cmd(MEMBER, Op.STOP_RECORD, 1100));
         assertEquals(-1, song().startedAtServerMs());
         assertNull(cmd(MEMBER, Op.RECORD, 2000));
@@ -672,7 +688,7 @@ class SongServiceTest {
         views.put(MEMBER.id(), view(NEAR, true));
         assertNull(cmd(MEMBER, Op.PLAY, 3000));
         assertNull(cmd(MEMBER, Op.RECORD, 4000));
-        assertEquals(4000 + BAR, song().startedAtServerMs());
+        assertEquals(4000 + LEAD + BAR, song().startedAtServerMs());
         assertNull(cmd(MEMBER, Op.STOP_RECORD, 4100));
         assertEquals(3000, song().startedAtServerMs());
         // 有人在预备拍里按了回到开头：不再回滚

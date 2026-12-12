@@ -96,6 +96,7 @@ public class RecordingDeskScreen extends Screen {
 
     @Override
     protected void init() {
+        dev.riffcraft.jam.client.LiveJam.setOutputWarm(true);   // 预热远程输出：开录时节拍器的预备拍第一下不被设备打开吞掉
         nameWasFocused = false;
         panel = PanelView.load("recording_desk");
         if (panel == null) {               // 资源包坏了：第一个 tick 里关掉（不在 init 里切界面）
@@ -532,6 +533,12 @@ public class RecordingDeskScreen extends Screen {
             return true;
         }
         return super.keyPressed(key, scan, mods);
+    }
+
+    @Override
+    public void removed() {
+        dev.riffcraft.jam.client.LiveJam.setOutputWarm(false);   // 不再需要预热（总线上没别的声源就关设备）
+        super.removed();
     }
 
     @Override

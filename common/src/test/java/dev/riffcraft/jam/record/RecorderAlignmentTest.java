@@ -1,6 +1,7 @@
 package dev.riffcraft.jam.record;
 
 import com.sun.management.ThreadMXBean;
+import dev.riffcraft.jam.client.LiveCapture;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.SongPayloads.RecPhase;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
@@ -8,6 +9,7 @@ import dev.riffcraft.jam.net.SongPayloads.TrackUploadBegin;
 import dev.riffcraft.jam.net.SongPayloads.TrackUploadChunk;
 import dev.riffcraft.jam.song.OpusTrackFile;
 import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import net.minecraft.core.BlockPos;
@@ -23,6 +25,8 @@ import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,10 +44,16 @@ class RecorderAlignmentTest {
         final TrackRecorder recorder;
         int frameBytes = 100;
 
-        Harness(AtomicLong nanos, double latencyMs) {
+        /** pluckToTapMs = 引擎 inputMs + blockMs；clickToEarMs = 远程混音输出（节拍器）的输出延迟，负数 = 未知。 */
+        Harness(AtomicLong nanos, double pluckToTapMs, double clickToEarMs) {
+            this(nanos, () -> pluckToTapMs, () -> clickToEarMs, null);
+        }
+
+        Harness(AtomicLong nanos, DoubleSupplier pluckToTapMs, DoubleSupplier clickToEarMs,
+                Supplier<LiveCapture.FrameEncoder> encoders) {
             this.nanos = nanos;
-            recorder = new TrackRecorder(nanos::get, n -> n + serverOffsetNanos, () -> latencyMs,
-                    () -> (frame, out) -> {
+            recorder = new TrackRecorder(nanos::get, n -> n + serverOffsetNanos, pluckToTapMs, clickToEarMs,
+                    encoders != null ? encoders : () -> (frame, out) -> {
                         pcm.add(frame.clone());
                         Arrays.fill(out, 0, frameBytes, (byte) 1);
                         return frameBytes;
@@ -98,6 +108,152 @@ class RecorderAlignmentTest {
         assertEquals(lat, start - TrackRecorder.startIndex(origin, 7000, 0));
     }
 
+    /**
+     * 模拟一条真实链路：节拍器走远程混音输出（渲染 → 出声 60 ms），吉他从拨弦到 tap 12 ms（引擎 inputMs + blockMs），
+     * 引擎自己的输出排队 + 设备只有 3 ms。录音者踩着听到的咔嗒弹：吉他声在 tap 里比咔嗒的渲染时刻晚 72 ms。
+     * 正确的 L = 12 + 60（DAW 惯例：输入延迟 + 回放输出延迟），第一个起音落在 0 ± 240 样本。
+     */
+    @Test void compensatesClickOutputPlusInputLatency() {
+        double clickMs = 60, inputMs = 12, engineOutMs = 3;
+        assertEquals(72.0, TrackRecorder.roundTripMs(inputMs, clickMs), 1e-9);
+        AtomicLong nanos = new AtomicLong(2_000_000_000L);
+        Harness h = new Harness(nanos, inputMs, clickMs);
+        float[] take = recordClickTrain(h, nanos, clickMs + inputMs, 48000, null);
+        int onset = firstOnset(take);
+        assertTrue(Math.abs(onset) <= 240, "first onset at " + onset);
+        assertEquals(TrackRecorder.latencySamples(72), h.recorder.lastLatencySamples());
+        assertTrue(engineOutMs > 0);
+    }
+
+    /** 旧公式（引擎往返 = 输入 + 处理块 + 引擎输出排队 + 设备 = 15 ms）在同一条链路上差 57 ms，远超 5 ms。 */
+    @Test void engineRoundTripFormulaWouldMiss() {
+        double clickMs = 60, inputMs = 12, engineOutMs = 3;
+        int lat = TrackRecorder.latencySamples(clickMs + inputMs);
+        int startIdx = 96_000;
+        float[] stream = new float[startIdx + lat + 48000];
+        for (int i = 0; i < 200; i++) stream[startIdx + lat + i] = 0.9f;   // 第 1 拍的吉他声
+        double origin = 5e9;   // 流第 0 个样本 = 服务器 5 s；录音起点 7000 ms = 第 96000 个样本
+        int oldL = TrackRecorder.latencySamples(inputMs + engineOutMs);
+        long oldStart = TrackRecorder.startIndex(origin, 7000, oldL);
+        int oldOnset = firstOnset(Arrays.copyOfRange(stream, (int) oldStart, (int) oldStart + 48000));
+        assertTrue(Math.abs(oldOnset) > 240, "old formula lands at " + oldOnset);
+        assertEquals(TrackRecorder.latencySamples(57), oldOnset, 2);
+        long newStart = TrackRecorder.startIndex(origin, 7000, lat);
+        assertEquals(0, firstOnset(Arrays.copyOfRange(stream, (int) newStart, (int) newStart + 48000)));
+    }
+
+    /**
+     * L 在起点冻结时才读（不是开录时）：引擎在预备拍中途才开（之前 tap 没有块、延迟未知），节拍器输出延迟的样本里有尖峰（取中位数）。
+     * 第一个起音仍落在 0 ± 240，时间线用同一个 L。
+     */
+    @Test void latencyReadWhenStartFreezesEngineStartsDuringCountIn() {
+        AtomicLong nanos = new AtomicLong(2_000_000_000L);
+        long armNanos = nanos.get();
+        boolean[] engineOn = {false};
+        int[] k = {0};
+        Harness h = new Harness(nanos, () -> engineOn[0] ? 12.0 : 0.0,
+                () -> engineOn[0] ? (++k[0] % 7 == 0 ? 400.0 : 60.0) : -1.0, null);
+        float[] take = recordClickTrain(h, nanos, 72, 48000, () -> {
+            if (!engineOn[0] && nanos.get() - armNanos > 1_000_000_000L) engineOn[0] = true;   // 预备拍 2 秒，1 秒后才开引擎
+            return engineOn[0];
+        });
+        int onset = firstOnset(take);
+        assertTrue(Math.abs(onset) <= 240, "first onset at " + onset);
+        int lat = h.recorder.lastLatencySamples();
+        assertEquals(TrackRecorder.latencySamples(72), lat, "frozen L uses the median click latency and the live input latency");
+        List<TimelineFrame> tl = h.recorder.lastTimeline();
+        assertFalse(tl.isEmpty());
+        assertEquals(0, tl.get(0).samplePos());
+        // 时间线帧按 (t − 起点) − L 打位置：采样时刻是开录后每 50 ms，所以 (pos + L − 第一帧原始位置) 是 2400 的倍数
+        long startMs = h.serverMs(armNanos) + 2000;
+        long raw0 = TrackRecorder.timelinePos(h.serverNanos(armNanos + 50_000_000L), startMs, 0);
+        TimelineFrame f = tl.get(tl.size() / 2);
+        long r = Math.floorMod(f.samplePos() + lat - raw0, 2400);
+        assertTrue(r <= 2 || r >= 2398, "same L shift as the audio: pos " + f.samplePos() + " residue " + r);
+    }
+
+    /** 服务器在歌没放时留 400 ms 提前量：客户端 150 ms 后才收到状态、再过一个 tick 开录，预备拍第 1 拍还在将来。 */
+    @Test void countInBeatStillAheadWhenClientArms() {
+        long now = 100_000;
+        long phaseStart = now + SongService.COUNT_IN_LEAD_MS;
+        assertEquals(400, SongService.COUNT_IN_LEAD_MS);
+        SongState st = new SongState(BlockPos.ZERO, SONG, ME, RecPhase.COUNT_IN, phaseStart);
+        long armAt = now + 150 + 50;
+        TrackRecorder.Arming a = TrackRecorder.armingFor(st, ME);
+        Metronome.Schedule s = Metronome.Schedule.of(SONG, a.startServerMs());
+        double firstClickMs = a.startServerMs() + s.beatStart(-4) * 1000.0 / 48000;
+        assertTrue(firstClickMs > armAt, "beat -4 at " + firstClickMs + " vs arm at " + armAt);
+        assertEquals(phaseStart, firstClickMs, 1.0);
+    }
+
+    /** 时间线上限：192 秒的一轮按 20 Hz 要 3840 帧，超过上限，就隔帧采样，仍然盖住整轮。 */
+    @Test void longLoopTimelineDecimatesToCoverWholeLoop() {
+        AtomicLong nanos = new AtomicLong(2_000_000_000L);
+        Harness h = new Harness(nanos, 0, -1);
+        long length = 192L * 48000;
+        long startMs = h.serverMs(nanos.get()) + 100;
+        h.recorder.arm(BlockPos.ZERO, startMs, length);
+        assertEquals(4800, h.recorder.timelineIntervalSamples(), "every other tick");
+        for (long t = 0; t < 194_000; t += 50) {
+            long sn = (startMs - 100 + t) * 1_000_000L;
+            h.recorder.sampleTimeline(sn, true, (byte) 1, 0f, 0f, 0f, 0f, Vec3.ZERO);
+        }
+        List<TimelineFrame> tl = h.recorder.timelineForTest(0);
+        assertTrue(tl.size() <= TrackRecorder.MAX_TIMELINE_FRAMES, "frames " + tl.size());
+        assertEquals(0, tl.get(0).samplePos());
+        assertTrue(tl.get(tl.size() - 1).samplePos() >= length - 2 * 4800, "covers the end: " + tl.get(tl.size() - 1).samplePos());
+        assertTrue(Timeline.encode(tl).length <= dev.riffcraft.jam.net.SongPayloads.MAX_TIMELINE_BYTES);
+    }
+
+    @Test void encoderFactoryFailureCancels() {
+        AtomicLong nanos = new AtomicLong(2_000_000_000L);
+        Harness h = new Harness(nanos, () -> 0, () -> -1, () -> { throw new IllegalStateException("no opus"); });
+        h.recorder.arm(BlockPos.ZERO, h.serverMs(nanos.get()) + 100, 48000);
+        float[] buf = new float[480];
+        for (int i = 0; i < 5; i++) {
+            h.recorder.tap().onBlock(buf, 480, 1f, 1f, 48000f);
+            nanos.addAndGet(10_000_000L);
+            h.recorder.tick(nanos.get() / 1_000_000L, h.serverNanos(nanos.get()));
+        }
+        assertFalse(h.recorder.active(), "tick noticed the dead session");
+        assertEquals(-1, h.recorder.progress().getAsDouble());
+        assertTrue(h.sent.isEmpty());
+    }
+
+    /**
+     * 跑完整路径录一段"踩着咔嗒弹"的合成信号：第 k 拍（录音起点 + k × 500 ms）后 delayMs 处，吉他声进 tap。
+     * engineRunning 为 null = 引擎一直在；返回 false 的块不送进 tap（引擎没开）。每块后 tick 一次并采一帧时间线（50 ms 一次）。
+     */
+    private static float[] recordClickTrain(Harness h, AtomicLong nanos, double delayMs, long length,
+                                            java.util.function.BooleanSupplier engineRunning) {
+        long startMs = h.serverMs(nanos.get()) + 2000;
+        h.recorder.arm(BlockPos.ZERO, startMs, length);
+        int block = 240;
+        float[] buf = new float[block];
+        long streamIdx = 0;
+        double server0 = -1;
+        long blocks = 0;
+        while (!h.recorder.encoded()) {
+            boolean on = engineRunning == null || engineRunning.getAsBoolean();
+            if (on) {
+                if (server0 < 0) server0 = h.serverNanos(nanos.get());
+                for (int i = 0; i < block; i++) {
+                    double tMs = (server0 + (streamIdx + i) * PERIOD) / 1e6 - startMs - delayMs;
+                    double inBeat = ((tMs % 500) + 500) % 500;
+                    buf[i] = tMs > -1500 && inBeat < 4 ? 0.9f : 0f;
+                }
+                h.recorder.tap().onBlock(buf, block, 1f, 1f, 48000f);
+                streamIdx += block;
+            }
+            nanos.addAndGet(5_000_000L);
+            long sn = h.serverNanos(nanos.get());
+            if (++blocks % 10 == 0) h.recorder.sampleTimeline(sn, true, (byte) 3, 0f, 0f, 0f, 0f, Vec3.ZERO);
+            h.recorder.tick(nanos.get() / 1_000_000L, sn);
+            assertTrue(blocks < 4000, "never finished");
+        }
+        return h.take();
+    }
+
     @Test void timelineGetsSameShift() {
         int lat = TrackRecorder.latencySamples(37.0);
         long startMs = 7000;
@@ -108,7 +264,7 @@ class RecorderAlignmentTest {
     /** 整条路径：tap（48 kHz 块）→ 环 → 同步编码。录下的第一个起音也落在 0 ± 240 样本。 */
     @Test void recordsAlignedTakeThroughTap() {
         AtomicLong nanos = new AtomicLong(2_000_000_000L);
-        Harness h = new Harness(nanos, 37.0);
+        Harness h = new Harness(nanos, 12.0, 25.0);
         long startMs = h.serverMs(nanos.get()) + 2000;
         h.recorder.arm(BlockPos.ZERO, startMs, 48000);
         assertTrue(h.recorder.active());
@@ -118,7 +274,7 @@ class RecorderAlignmentTest {
         double server0 = h.serverNanos(nanos.get());   // 流里第 0 个样本的服务器纳秒
         while (!h.recorder.encoded()) {
             for (int i = 0; i < block; i++) {
-                double tMs = (server0 + (streamIdx + i) * PERIOD) / 1e6 - startMs - 37.0;   // 听到第 k 拍后弹出的声音
+                double tMs = (server0 + (streamIdx + i) * PERIOD) / 1e6 - startMs - 37.0;   // 听到第 k 拍后弹出的声音（25 + 12 ms）
                 double inBeat = ((tMs % 500) + 500) % 500;
                 buf[i] = tMs > -1500 && inBeat < 4 ? 0.9f : 0f;
             }
@@ -139,7 +295,7 @@ class RecorderAlignmentTest {
     /** 上传：字节 = opus 文件 ++ 时间线；sha256 与服务器 ChunkAssembler 的算法一致；块 ≤ 30 KB；先发开始包。 */
     @Test void uploadsOpusThenTimelineWithServerSha() throws Exception {
         AtomicLong nanos = new AtomicLong(2_000_000_000L);
-        Harness h = new Harness(nanos, 0);
+        Harness h = new Harness(nanos, 0, -1);
         h.frameBytes = 700;   // 100 帧 × 702 字节 ≈ 70 KB → 3 块
         long startMs = h.serverMs(nanos.get()) + 2000;
         BlockPos desk = new BlockPos(10, 64, -3);
@@ -216,7 +372,7 @@ class RecorderAlignmentTest {
 
     @Test void cancelDropsUpload() {
         AtomicLong nanos = new AtomicLong(2_000_000_000L);
-        Harness h = new Harness(nanos, 0);
+        Harness h = new Harness(nanos, 0, -1);
         h.frameBytes = 700;
         long startMs = h.serverMs(nanos.get()) + 2000;
         h.recorder.arm(BlockPos.ZERO, startMs, 96000);
@@ -242,7 +398,7 @@ class RecorderAlignmentTest {
         assertEquals(1, h.sent.size(), "nothing sent after cancel");
 
         // 录到一半取消：什么都不发
-        Harness h2 = new Harness(nanos, 0);
+        Harness h2 = new Harness(nanos, 0, -1);
         h2.recorder.arm(BlockPos.ZERO, h2.serverMs(nanos.get()) + 100, 96000);
         for (int i = 0; i < 50; i++) {
             h2.recorder.tap().onBlock(buf, 480, 1f, 1f, 48000f);
@@ -265,7 +421,7 @@ class RecorderAlignmentTest {
         mx.setThreadAllocatedMemoryEnabled(true);
         long tid = Thread.currentThread().getId();
         AtomicLong nanos = new AtomicLong(1_000_000_000L);
-        Harness h = new Harness(nanos, 10);
+        Harness h = new Harness(nanos, 10, 20);
         h.recorder.arm(BlockPos.ZERO, h.serverMs(nanos.get()) + 2000, 48000 * 60);
         var tap = h.recorder.tap();
         float[] block = new float[128];

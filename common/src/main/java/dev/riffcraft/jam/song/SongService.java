@@ -64,6 +64,11 @@ public final class SongService implements SongServerSink {
     public static final long UPLOAD_TIMEOUT_MS = 30_000;
     /** 录音者的 TrackUploadBegin 可以比录音结束早这么多毫秒到（时钟误差）；到了就提前进入上传阶段。 */
     public static final long EARLY_UPLOAD_MS = 250;
+    /**
+     * 歌没按 loop 对齐时（停着，或在放但还没有音轨），预备拍从"按下录音 + 这么多毫秒"开始，而不是立刻开始：
+     * 给录音者客户端收到状态（网络）、开录、打开远程输出设备的时间，预备拍第一下才不会已经过去。按 loop 对齐时不加。
+     */
+    public static final long COUNT_IN_LEAD_MS = 400;
     /** 皮肤 PNG 上限：只收 64×64 或 64×32、≤ 16 KB。 */
     public static final int MAX_SKIN_BYTES = 16384;
     /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格。 */
@@ -359,8 +364,8 @@ public final class SongService implements SongServerSink {
             start = s0 + Math.round(k * loopMs);
             if (start < now + bar) start = s0 + Math.round((k + 1) * loopMs);   // 浮点舍入兜底
         } else {
-            // 没有音轨（或歌停着）：1 小节预备拍后开录，并让 loop 0 对齐录音起点（已有音轨随之一起放）
-            start = now + bar;
+            // 没有音轨（或歌停着）：提前量 + 1 小节预备拍后开录，并让 loop 0 对齐录音起点（已有音轨随之一起放）
+            start = now + COUNT_IN_LEAD_MS + bar;
             String err = commit(d, s.withStartedAt(start));
             if (err != null) return err;
             d.restore = true;

@@ -43,6 +43,10 @@ public final class LiveJam {
     /** 登录后到登出前为 true。1.21.1 的 Minecraft.disconnect 会在清空世界前再跑一次 tick，靠它防止登出后又把输出打开。 */
     private static volatile boolean session;
     private static ClientLevel lastLevel;
+    /** 录音台面板开着：预热远程输出设备（不放东西），免得开录时设备才打开、吞掉预备拍的第一下。主线程。 */
+    private static boolean warm;
+    /** 面板刚关：下一 tick 看总线上还有没有别的声源，没有就关设备。 */
+    private static boolean unwarmPending;
 
     /** 主线程：实体 id → 远程玩家 UUID（不是玩家、是自己、没有世界都返回 null）。 */
     private static UUID resolvePlayer(int entityId) {
@@ -79,6 +83,8 @@ public final class LiveJam {
 
     public static void onLogout() {
         session = false;
+        warm = false;
+        unwarmPending = false;
         sentPlaying = false;
         uploadOk = false;
         ServerLiveAudio.reset();
@@ -104,9 +110,13 @@ public final class LiveJam {
         boolean hear = ClientConfig.HEAR_OTHERS.get();
         boolean hasSources = RemoteMix.global().sources().length > 0;
         boolean wantOutput = hear || RemoteMix.global().hasLocalSource();   // 节拍器（本机声源）不受"听见其他玩家"开关影响
-        long idle = IDLE.update(hasSources, System.nanoTime());
+        long idle = IDLE.update(hasSources || warm, System.nanoTime());
+        if (unwarmPending) {
+            unwarmPending = false;
+            if (!warm && closeWhenUnwarmed(OUTPUT.running(), hasSources)) OUTPUT.stop();
+        }
         OUTPUT.tick(System.nanoTime());   // WASAPI 远程输出稳定后删崩溃哨兵锁（文件 I/O 在主线程）
-        switch (outputAction(session, level != null, wantOutput, OUTPUT.running(), hasSources, idle)) {
+        switch (outputAction(session, level != null, wantOutput, OUTPUT.running(), hasSources, idle, warm)) {
             case START -> OUTPUT.start(soundDevice());
             case STOP -> OUTPUT.stop();
             case NONE -> { if (OUTPUT.running()) OUTPUT.start(soundDevice()); }   // 设备选项变了：播放中也会关掉旧设备、立刻用新设备重开
@@ -132,6 +142,18 @@ public final class LiveJam {
         }, eye);
     }
 
+    /** 录音台面板打开 / 关闭时调（主线程）：开着时预热远程输出设备。 */
+    public static void setOutputWarm(boolean on) {
+        if (warm && !on) unwarmPending = true;
+        warm = on;
+    }
+
+    /** 远程输出（节拍器）从渲染到出声的延迟估计（微秒）；未知为 −1。任意线程可读。 */
+    public static long remoteOutputLatencyMicros() { return OUTPUT.outLatencyMicros(); }
+
+    /** 面板关了以后要不要立刻关设备：开着、并且总线上没有别的声源（附近没人在弹、没在录音）。 */
+    public static boolean closeWhenUnwarmed(boolean running, boolean hasSources) { return running && !hasSources; }
+
     /** K 菜单"重试 WASAPI"：远程输出也重新试 WASAPI（正在播放就立刻重开）。 */
     public static void retryWasapiOutput() { OUTPUT.retryWasapi(); }
 
@@ -155,6 +177,13 @@ public final class LiveJam {
      */
     public static OutputAction outputAction(boolean session, boolean hasLevel, boolean hearOthers, boolean running,
                                             boolean hasSources, long idleNanos) {
+        return outputAction(session, hasLevel, hearOthers, running, hasSources, idleNanos, false);
+    }
+
+    /** 同上；warm = 录音台面板开着：总线空着、关了"听见其他玩家"也开设备（只放静音），开着就不因空闲而关。 */
+    public static OutputAction outputAction(boolean session, boolean hasLevel, boolean hearOthers, boolean running,
+                                            boolean hasSources, long idleNanos, boolean warm) {
+        if (warm && session && hasLevel) return running ? OutputAction.NONE : OutputAction.START;
         if (!session || !hasLevel) return running ? OutputAction.STOP : OutputAction.NONE;
         if (running) return !hasSources && idleNanos >= OUTPUT_IDLE_CLOSE_NANOS ? OutputAction.STOP : OutputAction.NONE;
         return hearOthers && hasSources ? OutputAction.START : OutputAction.NONE;

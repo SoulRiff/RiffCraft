@@ -60,4 +60,16 @@ class LiveJamOutputTest {
         assertEquals(60 * s, RemoteMixOutput.backoffNanos(5));
         assertEquals(60 * s, RemoteMixOutput.backoffNanos(50));
     }
+
+    /** 录音台面板开着时预热远程输出（不放东西）：关了"听见其他玩家"、总线空着也开；开着就不因空闲而关。 */
+    @Test void warmKeepsRemoteOutputOpen() {
+        assertEquals(START, LiveJam.outputAction(true, true, false, false, false, 0, true));
+        assertEquals(NONE, LiveJam.outputAction(true, true, false, true, false, LiveJam.OUTPUT_IDLE_CLOSE_NANOS * 2, true));
+        assertEquals(STOP, LiveJam.outputAction(false, true, false, true, false, 0, true), "logout still closes");
+        assertEquals(NONE, LiveJam.outputAction(true, true, false, false, false, 0, false));
+        // 面板关了：总线上没别的声源就立刻关；有（附近有人在弹 / 在录音）就留着
+        assertTrue(LiveJam.closeWhenUnwarmed(true, false));
+        assertFalse(LiveJam.closeWhenUnwarmed(true, true));
+        assertFalse(LiveJam.closeWhenUnwarmed(false, false));
+    }
 }

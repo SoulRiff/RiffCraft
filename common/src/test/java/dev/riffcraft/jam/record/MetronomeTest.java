@@ -104,12 +104,12 @@ class MetronomeTest {
     }
 
     /**
-     * 节拍器走播放混音（RemoteMix），不进 AudioTap：混音总线上咔嗒响着的时候，录音的 tap（只收信号链输出，这里是安静的吉他）
-     * 收到的是静音，录下来的也是静音。
+     * 节拍器走播放混音（RemoteMix），不进 AudioTap：混音总线上咔嗒响着的时候，tap 只收到信号链输出（这里是一段非零的吉他信号），
+     * 录下来的每个样本都和吉他信号逐位相同，没有一点咔嗒能量。
      */
     @Test void metronomeNotInTap() {
         AtomicLong nanos = new AtomicLong(1_000_000_000L);
-        RecorderAlignmentTest.Harness h = new RecorderAlignmentTest.Harness(nanos, 0);
+        RecorderAlignmentTest.Harness h = new RecorderAlignmentTest.Harness(nanos, 0, -1);
         Metronome m = new Metronome(() -> nanos.get() + h.serverOffsetNanos);
         RemoteMix.Bus bus = new RemoteMix.Bus(480);
         bus.add(m);
@@ -118,22 +118,35 @@ class MetronomeTest {
         h.recorder.arm(BlockPos.ZERO, startMs, 48000);
         m.start(Metronome.Schedule.of(SONG, startMs));
 
-        float[] guitar = new float[480];   // 信号链输出：没弹，全 0
+        float[] guitar = new float[480];
         float[] out = new float[960];
         float busPeak = 0;
+        long idx = 0;
         while (!h.recorder.encoded()) {
             bus.mix(out, 480);
             for (float v : out) busPeak = Math.max(busPeak, Math.abs(v));
+            for (int i = 0; i < 480; i++) guitar[i] = guitarAt(idx + i);
             h.recorder.tap().onBlock(guitar, 480, 1f, 1f, 48000f);
+            idx += 480;
             nanos.addAndGet(10_000_000L);
             h.recorder.tick(nanos.get() / 1_000_000L, h.serverNanos(nanos.get()));
             assertTrue(nanos.get() < 10_000_000_000L, "never finished");
         }
         assertTrue(busPeak > 0.2f, "metronome audible on the bus: " + busPeak);
-        List<float[]> pcm = h.pcm;
-        assertFalse(pcm.isEmpty());
-        for (float[] f : pcm) for (float v : f) assertEquals(0f, v, "tap captured the metronome");
+        float[] take = h.take();
+        assertEquals(48000, take.length);
+        // 找到这段录音在吉他信号里的起点，然后逐样本比较
+        int off = -1;
+        for (int s0 = 0; s0 < idx && off < 0; s0++) {
+            boolean ok = true;
+            for (int i = 0; i < 16 && ok; i++) ok = take[i] == guitarAt(s0 + i);
+            if (ok) off = s0;
+        }
+        assertTrue(off >= 0, "take is a slice of the guitar signal");
+        for (int i = 0; i < take.length; i++) assertEquals(guitarAt(off + i), take[i], "sample " + i + " differs from the guitar");
     }
+
+    private static float guitarAt(long i) { return (float) (0.5 * Math.sin(i * 0.013) * Math.cos(i * 0.0007)); }
 
     @Test void readAllocatesZero() {
         ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();

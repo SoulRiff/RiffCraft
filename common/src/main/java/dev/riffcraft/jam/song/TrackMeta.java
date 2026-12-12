@@ -8,8 +8,14 @@ import java.util.UUID;
 
 /**
  * 一条音轨的元数据（音频和 20 Hz 时间线字节存在 SongStore 里，不在这里）。
- * offset 是投影相对录音台的位置；后六个字段是录音时的吉他外观与录音者皮肤，投影据此渲染。
- * skinPng 可为空数组，skinTextures 可为 ""。
+ * offset 是投影相对录音台的位置（录音起点时录音者位置 − 录音台方块底面中心）；后几个字段是录音时的吉他外观与录音者皮肤，投影据此渲染：
+ * <ul>
+ * <li>guitarId：吉他物品的注册名（如 {@code riffcraft:...}），没拿吉他为 ""；</li>
+ * <li>color：{@code GuitarEntry.colors()[0]} 的 RGB（0xRRGGBB），旧式吉他（没有 GuitarEntry）或没有颜色为 0；</li>
+ * <li>strapColor：背带的 {@code DyeColor.getId()}（0～15），没背带为 −1；</li>
+ * <li>strung：{@code GuitarItem.isLegacy() || stack.has(ModRegistry.STRINGS)}（装着弦，不管还剩多少寿命）；</li>
+ * <li>skinPng：64×64 / 64×32 的皮肤 PNG，可为空数组；skinTextures：GameProfile 的 textures 属性值，可为 ""；slimArms：纤细手臂。</li>
+ * </ul>
  */
 public record TrackMeta(UUID id, UUID recorder, String recorderName, String sha256, int bytes, int samples,
                         float volume, boolean muted, boolean solo, Vec3 offset, float yaw,

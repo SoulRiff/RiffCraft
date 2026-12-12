@@ -185,10 +185,11 @@ public final class ClientHooks {
         }
         RemoteStates.tick();
         sendPlayState();
+        dev.riffcraft.jam.client.DeskClient.onTick();
+        // 录音在 LiveJam 之前：同一 tick 里刚加进总线的节拍器，LiveJam 马上就会为它开输出设备
+        dev.riffcraft.jam.record.RecordClient.onTick();
         LiveJam.onTick();
         dev.riffcraft.jam.clock.ClockClient.onTick();
-        dev.riffcraft.jam.client.DeskClient.onTick();
-        dev.riffcraft.jam.record.RecordClient.onTick();
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 

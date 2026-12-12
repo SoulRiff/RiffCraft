@@ -46,5 +46,7 @@ class RecorderSkinTest {
         assertEquals(Path.of("/x/assets"), RecorderSkin.assetsDir(List.of("--username", "Kai", "--assetsDir", "/x/assets", "--foo")));
         assertNull(RecorderSkin.assetsDir(List.of("--username", "Kai")));
         assertNull(RecorderSkin.assetsDir(List.of("--assetsDir")));
+        assertNull(RecorderSkin.assetsDir(List.of("--assetsDir", "bad\0path")), "invalid path: null, not an exception");
+        assertNull(RecorderSkin.assetsDir(null));
     }
 }

@@ -54,5 +54,9 @@ public final class FabricPlatform implements Platform {
     /** Fabric 没有按键冲突上下文（踩钉默认键改为 G）。 */
     @Override public boolean keyConflictContextSupported() { return false; }
 
+    @Override public java.util.List<String> launchArguments() {
+        return java.util.List.of(FabricLoader.getInstance().getLaunchArguments(true));   // true = 去掉访问令牌等敏感参数
+    }
+
     static FabricPlatform get() { return (FabricPlatform) Platform.get(); }
 }

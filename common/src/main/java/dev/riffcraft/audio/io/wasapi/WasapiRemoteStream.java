@@ -498,6 +498,17 @@ public final class WasapiRemoteStream {
     /** 最近的统计快照（打开前为 null）。任意线程。 */
     public Stats stats() { return stats; }
 
+    /**
+     * 新写进去的一块到出声的估计（微秒）= max(流延迟, 设备周期) + 水位（与 {@link Stats#latencyMs()} 同一算法）；
+     * 没打开为 −1。渲染线程调，零分配。
+     */
+    public long outputLatencyMicros() {
+        SharedFillTarget f = fill;
+        WasapiFormat.Format ft = fmt;
+        if (f == null || ft == null || ft.rate() <= 0) return -1;
+        return latMicros + (long) f.target() * 1_000_000L / ft.rate();
+    }
+
     public WasapiMode mode() { return mode; }
 
     public WasapiFormat.Format format() { return fmt; }

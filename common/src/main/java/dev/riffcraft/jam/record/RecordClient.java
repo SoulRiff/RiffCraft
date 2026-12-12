@@ -9,6 +9,7 @@ import dev.riffcraft.client.render.GuitarPose;
 import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.jam.client.DeskClient;
 import dev.riffcraft.jam.client.DeskStates;
+import dev.riffcraft.jam.client.LiveJam;
 import dev.riffcraft.jam.client.RemoteMix;
 import dev.riffcraft.jam.clock.ClockClient;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
@@ -29,14 +30,25 @@ import net.minecraft.world.item.ItemStack;
 public final class RecordClient {
     private RecordClient() {}
 
+    /** 补偿 = 拨弦到 tap（引擎 inputMs + blockMs）+ 节拍器渲染到出声（远程混音输出延迟）；引擎自己的输出延迟不算。 */
     static final TrackRecorder RECORDER = new TrackRecorder(System::nanoTime, n -> ClockClient.SYNC.serverNowNanos(n),
-            () -> ClientAudio.ENGINE.latency().totalMs(), TrackRecorder.opusEncoders(),
+            RecordClient::pluckToTapMs, RecordClient::clickToEarMs, TrackRecorder.opusEncoders(),
             p -> Platform.get().network().sendToServer(p), true);
     static final Metronome METRONOME = new Metronome(() -> ClockClient.SYNC.serverNowNanos(System.nanoTime()));
     private static boolean tapAdded;
     /** 最近一次开录对应的 (录音台, 阶段开始)：同一次预备拍取消后不再重开。 */
     private static BlockPos lastPos;
     private static long lastPhaseStart = Long.MIN_VALUE;
+
+    private static double pluckToTapMs() {
+        var l = ClientAudio.ENGINE.latency();
+        return l.inputMs() + l.blockMs();
+    }
+
+    private static double clickToEarMs() {
+        long us = LiveJam.remoteOutputLatencyMicros();
+        return us < 0 ? -1 : us / 1000.0;
+    }
 
     public static void onLogin() {
         if (!tapAdded) {

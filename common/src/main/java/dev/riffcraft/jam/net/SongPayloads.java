@@ -358,6 +358,7 @@ public final class SongPayloads {
      * 客户端 → 服务端：开始上传一条新录的音轨。uploadId 之后即为音轨 id。字节流 = opus ++ 时间线，
      * 长度 totalBytes，分 chunkCount 块；timelineLength 是尾部时间线的字节数。
      * 元数据里没有录音者（服务器按发送者填）；skinPng 可为空数组。
+     * offset、yaw、guitarId、color、strapColor、strung、skinPng、skinTextures、slimArms 的含义与取值约定见 {@link TrackMeta}。
      */
     public record TrackUploadBegin(BlockPos pos, UUID uploadId, int totalBytes, int chunkCount, String sha256,
                                    int samples, int timelineLength, Vec3 offset, float yaw, String guitarId,
