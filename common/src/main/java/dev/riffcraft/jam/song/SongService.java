@@ -60,8 +60,9 @@ import java.util.function.UnaryOperator;
  * 重定为载入时刻，歌从 loop 开头继续放（不保留重启前的 loop 相位）；同一次运行里区块重载再注册不会重定。
  * 录到一半的那一条只在内存里，重启后自然丢弃（上传完成前不写任何文件）。
  * <p><b>公开 API</b>：音轨保存成功后发 {@link RiffEvents#TRACK_RECORDED}；已登记录音台的开始时刻一变就发
- * {@link RiffEvents#SONG_PLAYBACK}（集中在 {@link #commit}、登记、注销、转孤立里，定义见 {@link SongPlaybackEvent}），
- * 同时重建 {@link #playingSongs()} 的快照，所以事件累积的结果和快照总是一致。
+ * {@link RiffEvents#SONG_PLAYBACK}（只报走带变化：集中在 {@link #commit} 里，外加拆掉一台在放的录音台；
+ * 区块载入 / 卸载、服务器关闭不发，定义见 {@link SongPlaybackEvent}）。{@link #playingSongs()} 的快照在每次
+ * 歌或录音台集合变化时重建，"现在有哪些在放"以它为准。
  * <p><b>阶段起点（SongState.phaseStartedAtServerMs）</b>：COUNT_IN = 预备拍开始（可能在未来，录音起点 = 它 + 1 小节）；
  * RECORDING = 录音起点；UPLOADING = 录音结束；IDLE = -1。录音长度恒为一轮（歌的 loopSamples）。
  */
@@ -220,7 +221,7 @@ public final class SongService implements SongServerSink {
         Desk d = new Desk(key, song);
         desks.put(key, d);
         bySong.put(songId, d);
-        playbackChanged(d, -1);   // 一首在放的歌登记进来 = 开始
+        publishPlaying();   // 区块载入不是走带变化：只更新快照，不发事件
         return true;
     }
 
@@ -253,7 +254,7 @@ public final class SongService implements SongServerSink {
         desks.remove(key);
         bySong.remove(d.songId);
         tracks.evictSong(d.songId);
-        playbackGone(d);
+        publishPlaying();   // 区块卸载不是走带变化：只更新快照，不发事件
     }
 
     /**
@@ -675,7 +676,7 @@ public final class SongService implements SongServerSink {
         if (now != before && (now >= 0 || before >= 0)) postPlayback(d, now >= 0, Math.max(-1, now));
     }
 
-    /** 录音台从内存里拿掉（拆掉 / 区块卸载）：在放的话算停止。 */
+    /** 录音台被拆（转孤立）：在放的话算停止。 */
     private void playbackGone(Desk d) {
         publishPlaying();
         if (d.song.startedAtServerMs() >= 0) postPlayback(d, false, -1);

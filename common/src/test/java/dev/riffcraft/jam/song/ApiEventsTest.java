@@ -152,22 +152,34 @@ class ApiEventsTest {
     }
 
     @Test
-    void songPlaybackOnUnloadReloadAndOrphan() {
+    void loadAndUnloadFireNothing() {
         UUID song = h.newSong();
         assertNull(cmd(MEMBER, Op.PLAY, 1000));
         playback.clear();
-        h.svc.unregister(DESK, song);                     // 区块卸载：在放的歌算停止
+        h.svc.unregister(DESK, song);                     // 区块卸载：不是走带变化，不发
+        assertTrue(playback.isEmpty());
+        assertTrue(h.svc.playingSongs().isEmpty(), "presence comes from currentSongs()");
+        assertTrue(h.svc.register(DESK, song, 5000));     // 重新载入：也不发
+        assertTrue(playback.isEmpty());
+        assertEquals(1, h.svc.playingSongs().size());
+        assertEquals(5000, h.svc.playingSongs().get(0).startedAtServerMs());
+    }
+
+    @Test
+    void breakingAPlayingDeskFiresStop() {
+        h.newSong();
+        assertNull(cmd(MEMBER, Op.PLAY, 1000));
+        playback.clear();
+        h.svc.orphan(DESK);
         assertEquals(1, playback.size());
         assertFalse(playback.get(0).isPlaying());
+        assertEquals(-1, playback.get(0).getStartedAtServerMs());
         assertTrue(h.svc.playingSongs().isEmpty());
-        assertTrue(h.svc.register(DESK, song, 5000));     // 重新载入：在放的歌算开始
-        assertEquals(2, playback.size());
-        assertTrue(playback.get(1).isPlaying());
-        assertEquals(1, h.svc.playingSongs().size());
-        h.svc.orphan(DESK);                               // 拆掉
-        assertEquals(3, playback.size());
-        assertFalse(playback.get(2).isPlaying());
-        assertTrue(h.svc.playingSongs().isEmpty());
+        // 停着的录音台被拆：不发
+        h.newSong();
+        playback.clear();
+        h.svc.orphan(DESK);
+        assertTrue(playback.isEmpty());
     }
 
     @Test

@@ -56,7 +56,7 @@ RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 | 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（`RiffEvents.STRING_WEAR.register(...)`，服务器） | 可取消、可改磨损量 |
 | 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（`RiffEvents.PLAY_STATE.register(...)`，服务器） | 开始/停止、电平 0–15，已限速 |
 | 录音台录好一条音轨 | 事件 `TrackRecordedEvent`（`RiffEvents.TRACK_RECORDED.register(...)`，服务器） | 音轨文件和 song.json 都写好后每条触发一次；被拒、写盘失败、作废不触发；带世界、录音台坐标、歌 UUID、`RecordedTrack`（id、录音者、名字、采样数）、录音者 UUID |
-| 录音台的歌开始/停止 | 事件 `SongPlaybackEvent`（`RiffEvents.SONG_PLAYBACK.register(...)`，服务器） | 开始时刻一变就触发，定义见下；带世界、坐标、歌 UUID、`isPlaying()`、`getStartedAtServerMs()`（停止为 −1） |
+| 录音台的歌开始/停止 | 事件 `SongPlaybackEvent`（`RiffEvents.SONG_PLAYBACK.register(...)`，服务器） | 只报走带变化（区块载入/卸载、服务器关闭不发），定义见下；带世界、坐标、歌 UUID、`isPlaying()`、`getStartedAtServerMs()`（停止为 −1） |
 | 现在在放哪些歌 | `RiffCraftApi.currentSongs()`（服务器） | 不可变 `List<PlayingSong>`（维度 id、坐标、歌 UUID、歌名、BPM、小节数、开始时刻、loop 采样数、轨数）；任何线程可调；没有服务器时为空 |
 | 读/写物品状态 | 数据组件（§8）：`ModRegistry.STRINGS`、`STRAP`、`PEDAL_SETTINGS`、`GUITAR_SPEC`… | 用 `StringsItem.restring(stack)` 上满弦 |
 
@@ -79,10 +79,11 @@ RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));
 
 **录音台事件的细节**（J2 新增，API 版本仍是 2：只加不改）：
 - 三个录音台接口都只在服务器上有意义，事件在服务器主线程同步触发。和其他 `RiffEvents` 一样，监听器抛异常只记日志，不影响后面的监听器，也不影响录音台本身（上传照样成功、播放照样开始）。
-- **"在放"的定义**：每首歌存一个开始时刻（loop 位置 0 对应的服务器单调时钟毫秒，`System.nanoTime() / 1_000_000`，不是墙钟），≥ 0 = 在放，−1 = 停。已载入的录音台开始时刻一变就发一次 `SONG_PLAYBACK`，所以按 (维度, 坐标) 累积事件，结果总和 `currentSongs()` 一致：
-  - `playing = true`：播放键 / 红石上升沿让停着的歌开始；"回到开头"（新的开始时刻）；停着的歌按"录音"时为了让 loop 0 对齐录音起点定下的开始时刻（可能在将来，预备拍后才出声）；区块载入时登记一首在放的歌（服务器重启后从头接着放）。已经在放时再按播放、红石再给信号，不发。
-  - `playing = false`：停止键 / 红石下降沿；录音作废时恢复成原来停着的状态；拆掉录音台或区块卸载时这首歌正在放。
-  - 写盘失败（命令被拒）时状态没变，不发。
+- **"在放"的定义**：每首歌存一个开始时刻（loop 位置 0 对应的服务器单调时钟毫秒，`System.nanoTime() / 1_000_000`，不是墙钟），≥ 0 = 在放，−1 = 停。
+- **`currentSongs()` 是"现在有哪些在放"的唯一依据**；`SONG_PLAYBACK` 只报走带变化（transition），不要靠累积事件推算在放的集合：
+  - `playing = true`：播放键 / 红石上升沿让停着的歌开始；"回到开头"（新的开始时刻）；停着的歌按"录音"时为了让 loop 0 对齐录音起点定下的开始时刻（可能在将来，预备拍后才出声）。已经在放时再按播放、红石再给信号，不发。
+  - `playing = false`：停止键 / 红石下降沿；录音作废时恢复成原来停着的状态；拆掉一台正在放的录音台。
+  - **不发**：区块载入 / 卸载（录音台进出内存，在放的歌会出现在 / 消失于 `currentSongs()`）、服务器关闭、写盘失败（命令被拒，状态没变）。
 ```java
 RiffEvents.TRACK_RECORDED.register(e -> LOGGER.info("{} recorded {} samples at {}", e.getRecorder(), e.getTrack().samples(), e.getPos()));
 RiffEvents.SONG_PLAYBACK.register(e -> { if (e.isPlaying()) startLights(e.getLevel(), e.getPos()); else stopLights(e.getPos()); });

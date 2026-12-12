@@ -107,7 +107,10 @@ public final class WavExport {
         return new float[]{(float) Math.sqrt(1.0 - p), (float) Math.sqrt(1.0 + p)};
     }
 
-    /** 听者朝向：录音台的 FACING 朝着放置的人，操作的人站在正面看向录音台，所以面朝 FACING 的反方向。 */
+    /**
+     * 导出时的听者朝向（定案）：听者站在录音台<b>正面</b>、<b>面朝录音台</b>，就像打开面板操作它的人。
+     * 录音台的 FACING 朝着放置的人（正面朝外），所以听者面朝 FACING 的反方向；"左 / 右"是这个人看过去的左右。
+     */
     public static float listenerYaw(Direction deskFacing) { return deskFacing.getOpposite().toYRot(); }
 
     /** 防削波的缩放系数：峰值 ≤ 1 为 1（不放大）；否则把峰值缩到 {@link #PEAK_TARGET}。 */
