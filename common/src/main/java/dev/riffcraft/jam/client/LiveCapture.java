@@ -96,6 +96,9 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
     @FunctionalInterface
     public interface FrameEncoder {
         int encode(float[] pcm, byte[] out);
+
+        /** 编码器延迟（样本）：解码时要丢掉开头这么多个才和输入对齐。默认 0（假编码器）。 */
+        default int lookahead() { return 0; }
     }
 
     /**

@@ -259,7 +259,8 @@ public final class SongPlaybacks {
 
     /**
      * 整轨解码（后台线程）：bytes = opus 文件 ++ 时间线（后 timelineLength 字节）。
-     * PCM 长度 = 元数据里的样本数（没有就按帧数 × 960），帧不够的部分是静音；超过 maxSamples（这台的每轨上限）不解。
+     * PCM 长度 = 元数据里的样本数（没有就按帧数 × 960 − 预跳过），帧不够的部分是静音；超过 maxSamples（这台的每轨上限）不解。
+     * 解码输出的前 preSkip 个样本（编码器延迟）丢掉，pcm[0] 就是录音起点。WAV 导出读同一份 PCM，自动一致。
      */
     static TrackCache.Decoded decode(byte[] bytes, int timelineLength, String sha256, int samples, int maxSamples,
                                      byte[] skinPng, String skinTextures) throws IOException {
@@ -267,7 +268,8 @@ public final class SongPlaybacks {
         int opusLen = bytes.length - timelineLength;
         OpusTrackFile file = OpusTrackFile.decode(Arrays.copyOfRange(bytes, 0, opusLen));
         List<TimelineFrame> timeline = Timeline.decode(Arrays.copyOfRange(bytes, opusLen, bytes.length));
-        long n = samples > 0 ? samples : (long) file.frames().size() * OpusCodec.FRAME;
+        int skip = file.preSkip();
+        long n = samples > 0 ? samples : Math.max(0, (long) file.frames().size() * OpusCodec.FRAME - skip);
         if (n > Math.min(maxSamples, SongPayloads.MAX_SAMPLES)) throw new IOException("track too long: " + n);
         float[] pcm = new float[(int) n];
         OpusCodec.Decoder dec = OpusCodec.decoder();
@@ -276,11 +278,13 @@ public final class SongPlaybacks {
         for (byte[] f : file.frames()) {
             if (at >= pcm.length) break;
             int got = dec.decode(f, f.length, frame);
-            int k = Math.min(got, pcm.length - at);
-            System.arraycopy(frame, 0, pcm, at, k);
+            int from = Math.min(got, skip);   // 还在编码器延迟里的样本不要
+            skip -= from;
+            int k = Math.min(got - from, pcm.length - at);
+            System.arraycopy(frame, from, pcm, at, k);
             at += k;
         }
-        return new TrackCache.Decoded(sha256, file.startSample(), pcm, timeline, skinPng, skinTextures);
+        return new TrackCache.Decoded(sha256, 0, pcm, timeline, skinPng, skinTextures);
     }
 
     private void destroyAll() {

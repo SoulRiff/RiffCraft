@@ -41,6 +41,9 @@ public final class OpusCodec {
             enc.setUseInbandFEC(false);
         }
 
+        /** 编码器延迟（样本）：输入的第 i 个样本出现在解码输出的第 i + lookahead 个附近。 */
+        public int lookahead() { return enc.getLookahead(); }
+
         /**
          * 编码一帧（pcm20ms 至少 960 个 float，超出 [-1,1] 的被截断，NaN 当 0）；返回写入 out 的字节数。
          * @throws IllegalStateException out 短于 {@link #MAX_PACKET}（1275，Opus 单包上限；更小的缓冲会让 Concentus 悄悄截断码率）或编码器内部出错

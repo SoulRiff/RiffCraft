@@ -37,6 +37,7 @@ import java.util.function.Supplier;
  * 音频线程 ──tap（信号链输出，不含节拍器 / 远程声音）──▶ 每块记锚点（流下标, 本机纳秒）+ 重采样写环（复用 J1 LiveCapture）
  *        ──▶ 编码线程 RiffCraft-RecordEncode：按锚点算出录音起点在流里的下标，跳过之前的，取 lengthSamples 个样本，
  *            每 960 个编一帧 Opus 96 kbps ──▶ OpusTrackFile
+ *            （多采编码器延迟 lookahead 个样本，文件头记作预跳过，解码端丢掉开头这么多，起音不晚 6.5 ms、尾巴也不缺）
  * 主线程 ──每 tick──▶ 20 Hz 采样本机状态成时间线；编完后拼"opus ++ 时间线"、算 sha256、交给 {@link UploadQueue} 限速上传
  * </pre>
  * <b>对齐</b>：录音起点 = 本机时刻经 ClockSync 换算后等于服务器录音起点 ms 的那个样本，再往后挪 L 个样本，
@@ -112,7 +113,13 @@ public final class TrackRecorder {
 
     /** 默认的 Opus 96 kbps 编码器工厂。 */
     public static Supplier<LiveCapture.FrameEncoder> opusEncoders() {
-        return () -> OpusCodec.encoder(BITRATE)::encode;
+        return () -> {
+            OpusCodec.Encoder e = OpusCodec.encoder(BITRATE);
+            return new LiveCapture.FrameEncoder() {
+                @Override public int encode(float[] pcm, byte[] out) { return e.encode(pcm, out); }
+                @Override public int lookahead() { return e.lookahead(); }
+            };
+        };
     }
 
     /** 要装到 RiffCraftApi.addOutputTap 上的监听（装一次即可，没在录时什么都不做）。 */
@@ -389,6 +396,9 @@ public final class TrackRecorder {
         final List<RawFrame> raw = new ArrayList<>();
         // 编码线程
         LiveCapture.FrameEncoder encoder;
+        /** 编码器延迟（样本），建好编码器时读；要采 length + preSkip 个样本。 */
+        int preSkip;
+        long total;
         final long[] keptIdx = new long[ANCHOR_KEEP], keptServer = new long[ANCHOR_KEEP];
         int kept, keptNext;
         long logRead;
@@ -439,6 +449,8 @@ public final class TrackRecorder {
             if (encoder == null) {
                 try {
                     encoder = factory.get();
+                    preSkip = Math.max(0, Math.min(OpusTrackFile.MAX_PRE_SKIP, encoder.lookahead()));
+                    total = length + preSkip;
                 } catch (Throwable t) {
                     RiffCraft.LOG.error("Recording encoder unavailable", t);
                     cancelled = true;
@@ -466,17 +478,17 @@ public final class TrackRecorder {
                 }
             }
             if (frozen) {
-                while (captured < length && ring.available() > 0) {
-                    int n = (int) Math.min(Math.min(FRAME - fill, ring.available()), length - captured);
+                while (captured < total && ring.available() > 0) {
+                    int n = (int) Math.min(Math.min(FRAME - fill, ring.available()), total - captured);
                     ring.read(frame, fill, n);
                     fill += n;
                     readIdx += n;
                     captured += n;
                     if (fill == FRAME) emit();
                 }
-                if (flush) zeros(length - captured);
+                if (flush) zeros(total - captured);
             }
-            if (captured >= length) finish();
+            if (captured >= total) finish();
         }
 
         /** 起点定下：之后的 L（音频与时间线共用）就是这一个。 */
@@ -499,7 +511,7 @@ public final class TrackRecorder {
 
         /** 补 n 个静音样本（不超过剩余长度）。 */
         private void zeros(long n) {
-            n = Math.min(n, length - captured);
+            n = Math.min(n, total - captured);
             while (n > 0) {
                 int k = (int) Math.min(FRAME - fill, n);
                 Arrays.fill(frame, fill, fill + k, 0f);
@@ -528,7 +540,7 @@ public final class TrackRecorder {
                 Arrays.fill(frame, fill, FRAME, 0f);
                 emit();
             }
-            result = new OpusTrackFile(0, List.copyOf(opusFrames)).encode();
+            result = new OpusTrackFile(preSkip, List.copyOf(opusFrames)).encode();
         }
     }
 }
