@@ -1,79 +1,126 @@
 # RiffCraft
 
-**把你的电吉他接进 Minecraft。** 用声卡（音频接口）实时弹奏，经过效果器、箱头和箱体，在游戏世界里听到处理后的吉他声。
-**Plug your real electric guitar into Minecraft** — play live through your audio interface, pedals, amps and cabinets, and hear it in the world.
+**把你的真吉他接进 Minecraft。** 插上声卡就能实时弹奏：信号经过游戏里的效果器、箱头和箱体，在世界里传出处理好的吉他声；联机时附近的朋友也能实时听到。
 
-NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · 版本 0.1.1 · [English](README.en.md)
+[![Release](https://img.shields.io/github/v/release/SoulRiff/RiffCraft?label=%E4%B8%8B%E8%BD%BD)](https://github.com/SoulRiff/RiffCraft/releases/latest)
+![Minecraft 1.21.1](https://img.shields.io/badge/Minecraft-1.21.1-62B47A)
+![NeoForge | Fabric](https://img.shields.io/badge/loader-NeoForge%20%7C%20Fabric-informational)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## 能做什么 / Features
+中文 · [English](README.en.md)
 
-- **77 把吉他**（23 个型号 × 出厂配色）：电吉他与木吉他，全部是致敬名，轮廓按真实照片/公开矢量图测量；悬停看参数、按 Shift 看详细规格。
-- **演奏**：左手吉他、右手拨片右键开始；第一/第三人称抱琴姿势、拨弦动画；踩钉开关效果器（NeoForge 默认 Space，Fabric 默认 G）；**K** 打开声卡设置（设备、通道、缓冲、电平表、延迟估算、"我的吉他拾音器"）。
-- **12 个效果器**：过载、两种失真、法兹、压缩、合唱、相位、自动哇音、延迟、混响、降噪、调音表（静音 + 屏幕音名/指针）。
-- **5 台音箱**：英式（JCM800 式）、美式干净二合一（Twin 式）、A 类二合一（AC30 式）、高增益（Rectifier 式）、厚重英式（Rockerverb 式），配 4×12 箱体；4 倍过采样的电子管模拟。
-- **按型号的拾音器音色**：告诉游戏你真琴的拾音器类型，弹不同型号时声音换成那把琴的拾音器性格。
-- **木吉他箱体模拟**：木吉他型号按琴箱（D 型 / Jumbo / GA 缺角）加上箱体共鸣、面板共振、高频光泽和箱内早期反射，插电弹也像木吉他。
-- **真实连线**：乐器线、跳线、音箱线是会下垂的线缆实体；三种效果器板；无线接收器；断线时提示断在哪。
-- **琴弦与背带**：琴需要上弦才能弹，弹久了会磨损要换；16 色背带，装上后在琴上可见。
-- **展示**：三脚架、墙挂、玻璃展示柜。
-- **实物面板界面**：箱头、效果器的界面就是设备本身的面板，旋钮可拖动。
-- **光影**：所有贴图带 LabPBR 法线/高光图；兼容光影包与原版风 PBR 材质包。
-- **联机实时演奏声**：别的玩家弹琴时，附近（默认 48 格内）的你能实时听到他们**处理后**的吉他声，有距离衰减和左右声像。听的人**不需要声卡/音频接口**，普通耳机或扬声器就行。**K** 菜单里的"其他玩家"可开关、调音量（0–200%）、单独屏蔽某个玩家，并显示声音输出状态。
-  - 你弹琴时附近的玩家也能听到你。第一次在某个服务器上开始送音频时聊天栏会提示一次；不想被听到就在 **K** → "其他玩家"里关掉"让附近玩家听到我"（关掉后完全不编码、不上传）。单人世界没开局域网时不会编码上传。
-  - 服主可以在 `config/riffcraft-server.json` 里关掉或调整（`liveAudio`：`enabled`、`range`、`maxBytesPerSecond`）。`range` 可设 8–48 格（超出的值按 8/48 处理：客户端的距离衰减在 48 格处归零）。每个玩家最多同时收到最近的 8 个人的声音。
-  - 0.1.0 和 0.1.1 可以互相加入（NeoForge 和 Fabric 都一样）；实时演奏声只在服务器和客户端都是 0.1.1 时才有。
-  - 蓝牙耳机提示：别用耳机自带的麦克风做输入，否则会切到"通话模式"，音质差、延迟高；输入用声卡或内置麦克风，耳机只当输出。游戏里检测到时 K 菜单会显示警告。
-- 拨片 6 种厚度、生存模式配方与掉落。
-- **开放 API（v2，两个加载器通用）**：附属模组可以加效果器、音箱、吉他，在信号链里插入处理（Loop、录音），监听输出与演奏事件——见 [docs/EXTENDING.md](docs/EXTENDING.md) §0。
+| 箱头 + 4×12 箱体 | 效果器板 | 吉他 |
+|:---:|:---:|:---:|
+| ![全堆音箱](docs/preview/full_stack.png) | ![效果器板](docs/preview/pedalboard.png) | ![吉他](docs/acoustic_preview.png) |
+
+---
+
+## 快速上手
+
+1. 从 [Releases](https://github.com/SoulRiff/RiffCraft/releases/latest) 下载对应加载器的 jar，放进 `.minecraft/mods`：
+   | 文件 | 加载器 | 另外需要 |
+   |---|---|---|
+   | `riffcraft-neoforge-1.21.1-<版本>.jar` | NeoForge 1.21.1 | — |
+   | `riffcraft-fabric-1.21.1-<版本>.jar` | Fabric Loader ≥ 0.16.14 | Fabric API |
+2. 吉他接上声卡（音频接口），进游戏按 **K**：选输入设备和通道，看电平表有没有跳。
+3. **副手拿吉他、主手拿拨片，右键开始弹。** 把吉他接到效果器、箱头上，声音就从音箱里出来了。
+
+> 需要准备：一把吉他 + 电脑能识别的输入（声卡最好）。耳机比音箱好，避免回授。
+> 为了不出双重声音：关掉声卡的直接监听（Direct Monitor），不要再开外部箱体模拟 / IR，送干净的 DI 信号。
+> macOS 第一次读取声卡会请求麦克风权限；Windows 要打开"允许桌面应用访问麦克风"。
+
+## 内容
+
+**乐器**
+- **77 把吉他**（23 个型号 × 出厂配色），电吉他和木吉他都有。品牌和型号全是致敬名，轮廓按真实照片和开放授权的矢量图测量。悬停看简介，按住 Shift 看完整规格。
+- 第一 / 第三人称抱琴姿势和扫弦动画；6 种厚度的拨片。
+- **琴弦会磨损**：琴要上弦才能弹，弹久了要换弦。**16 色背带**，装上后在琴上看得见。
+- **按型号的拾音器音色**：在 K 菜单告诉游戏你真琴的拾音器类型，换着弹不同型号时，声音会换成那把琴拾音器的性格。
+- **木吉他箱体模拟**：木吉他型号按琴箱形状（D 型 / Jumbo / GA 缺角）加上箱体共鸣、面板共振、高频光泽和箱内反射，插电的电吉他也能弹出木吉他味。
+
+**效果器与音箱**
+- **12 个效果器**：过载、两种失真、法兹、压缩、合唱、相位、自动哇音、延迟、混响、降噪、调音表（静音并在屏幕上显示音名）。用踩钉键开关（NeoForge 默认 Space，Fabric 默认 G）。
+- **5 台音箱**：英式（JCM800 式）、美式干净二合一（Twin 式）、A 类二合一（AC30 式）、高增益（Rectifier 式）、厚重英式（Rockerverb 式），配 4×12 箱体。电子管模拟 4 倍过采样，破音不发"数码味"。
+- **实物面板界面**：箱头和效果器的界面就是设备的前面板，旋钮直接拖。
+
+**连线与摆设**
+- 乐器线、跳线、音箱线都是会自然下垂的线缆；三种尺寸的效果器板；无线接收器；断线时会告诉你断在哪一段。
+- 三脚琴架、墙挂、玻璃展示柜。
+- 生存模式配方与掉落。
+
+**画面**
+- 所有贴图带 LabPBR 法线 / 高光图，兼容光影包和原版风 PBR 材质包。
+
+**联机与扩展**
+- **联机实时演奏声**：别人弹琴，附近的你实时听到他处理后的吉他声（见下文）。
+- **开放 API（v2，两个加载器通用）**：附属模组可以加效果器、音箱、吉他，在信号链里插入处理（Loop、录音），监听输出和演奏事件。见 [docs/EXTENDING.md](docs/EXTENDING.md) §0。
+
+## 联机实时演奏
+
+- 别的玩家弹琴时，附近（默认 48 格内）的你能实时听到他**处理后**的吉他声，有距离衰减和左右声像。**听的人不需要声卡**，普通耳机或扬声器就行。
+- **K** → "其他玩家"：总开关、音量（0–200%）、单独屏蔽某个玩家，并显示声音输出状态。
+- **隐私**：你弹琴时附近的人也能听到你。第一次在某个服务器上送出声音时聊天栏会提示一次；关掉"让附近玩家听到我"之后完全不编码、不上传。单人世界没开局域网时不会上传。
+- **服主**：在 `config/riffcraft-server.json` 的 `liveAudio` 里关掉或调整（`enabled`、`range` 8–48 格、`maxBytesPerSecond`）。每个玩家最多同时收到最近 8 个人的声音。
+- **版本**：0.1.0 和 0.1.1 可以互相加入；实时演奏声要两边都是 0.1.1。
+- **蓝牙耳机**：别用耳机自带的麦克风当输入，否则会切到"通话模式"，音质差、延迟高。K 菜单检测到时会提示。
 
 ## Windows 低延迟音频（WASAPI）
 
-Windows 上默认走原生 WASAPI 后端（"后端：自动"）：用 USB 声卡且开启独占模式时，往返延迟约 **22 ms**，之前的 OpenAL 路径约 100 ms。
+Windows 默认走原生 WASAPI（"后端：自动"）。USB 声卡 + 独占模式的往返延迟约 **22 ms**，旧的 OpenAL 路径约 100 ms。
 
-- 输出要独占，必须在 K 菜单里把声卡**明确选为"输出"**（选"默认"不会独占）。独占模式只在**吉他输出设备和 Minecraft 的声音设备不是同一个**时才会用，所以游戏自己的声音不会被抢走，也不会被静音；两者相同时输出自动改用共享低延迟（约 10 ms 周期）。K 菜单可以随时关掉独占。
-- 推荐：有线声卡 + 耳机；游戏声音输出到另一个设备（选项 → 音乐和声音 → 输出设备）；声卡的直接监听（Direct Monitor）关掉；不要用蓝牙耳机自带的麦克风。
-- 崩溃保护：初始化 WASAPI 前会写一个锁文件（`config/riffcraft-wasapi.lock`），稳定运行几秒后删除。如果上次在 WASAPI 里崩溃，这次启动会自动改用 OpenAL，并在聊天栏提示一次。
-- 任何一步失败都会退回 OpenAL，不会崩游戏。K 菜单里有**重试 WASAPI**按钮：换了设备或拔插之后点一下即可，不用重启。
-- 独占不稳定（持续爆音）会在开始演奏后的头几秒自动检测到：这个设备自动改用共享低延迟并记住，K 菜单的**重试 WASAPI**会清掉这条记录；独占采集刚开始时输入静音约 0.8 秒（避开声卡启动瞬间的噪声），之后淡入。
+- **想要独占**：在 K 菜单把声卡**明确选为"输出"**（选"默认"不会独占）。只有吉他的输出设备和 Minecraft 的声音设备**不是同一个**时才独占，游戏声音不会被抢走；两者相同时自动改用共享低延迟（约 10 ms 周期）。
+- **推荐搭配**：有线声卡 + 耳机；游戏声音输出到另一个设备（选项 → 音乐和声音 → 输出设备）。
+- **出问题不会崩游戏**：任何一步失败都退回 OpenAL。换了设备或拔插后，点 K 菜单的**重试 WASAPI**就行，不用重启。
+- 独占持续爆音会在开弹头几秒自动发现，这个设备改用共享低延迟并记住（"重试 WASAPI"会清掉记录）。独占采集刚开始时输入静音约 0.8 秒再淡入，避开声卡启动噪声。
+- 崩溃保护：如果上次在 WASAPI 里崩溃（锁文件 `config/riffcraft-wasapi.lock`），这次自动改用 OpenAL 并提示一次。
 
-## 构建与运行 / Build
+## 常见问题
+
+| 现象 | 怎么办 |
+|---|---|
+| 电平表不动 | K 菜单检查输入设备和通道；macOS / Windows 的麦克风权限是否打开 |
+| 听到两遍声音 / 有回音 | 关掉声卡的直接监听；不要同时开外部箱体模拟 |
+| 延迟大 | Windows 上用有线声卡并选为"输出"走独占；别用蓝牙耳机；K 菜单能看到延迟估算 |
+| 持续爆音 | K 菜单调大缓冲；Windows 上会自动改用共享低延迟，或点"重试 WASAPI" |
+| 联机听不到别人 | 两边都要 0.1.1；检查 K → "其他玩家"开关、音量和距离；服主是否关了 `liveAudio` |
+
+## 光影与 Fabric 说明
+
+- **光影**：NeoForge 用 Sodium + Iris 的 NeoForge 版；Fabric 用 Sodium 0.6+ 和 Iris（Sodium 0.6+ 自带 Fabric Rendering API，LED 发光不需要 Indium）。配任意 LabPBR 光影包。
+- **Fabric 的差异**：
+  - 踩钉默认键是 **G**（Fabric 没有按键冲突上下文）。改成 Space 会让跳跃或踩钉之一失效。
+  - LED 和宝石灯靠 Fabric Rendering API 发光，需要原版自带的 Indigo 或 Sodium 0.6+。
+  - 展示方块在 Fabric 上不做视锥剔除（距离限制照旧）。
+
+## 开发中
+
+下一版在做**录音台**：大家围着一台录音台一起录 loop 歌，每人一轨，每条音轨留下一个和声音同步的"投影乐手"。设计见 `docs/superpowers/specs/`。
+
+## 从源码构建
 
 ```bash
 ./gradlew :neoforge:runClient   # 开发版游戏（NeoForge）
 ./gradlew :fabric:runClient     # 开发版游戏（Fabric）
-./gradlew build                 # 产出两个加载器的 jar，放进 .minecraft/mods：
-#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar
-#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar
+./gradlew build                 # 两个加载器的 jar：neoforge/build/libs/、fabric/build/libs/
 ```
-- **NeoForge**：NeoForge 1.21.1。**Fabric**：Fabric Loader 0.16.14 以上，只需要 Fabric API。
-- 结构：`common/`（全部游戏代码与资源）+ `neoforge/` + `fabric/`，见 [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0。
-- 设置保存在 `config/riffcraft-client.json`；旧版的 `riffcraft-client.toml` 会在第一次启动时迁移一次（原文件保留不动）。
-- macOS 第一次读取声卡会请求麦克风权限（系统设置 → 隐私与安全性 → 麦克风）。
 
-### Fabric 上的已知差异
-- 踩钉默认键是 **G**（Fabric 没有按键冲突上下文）。把它改绑成 Space 会让跳跃或踩钉失效，因为一个键只有一个映射生效。
-- LED 和宝石灯通过 Fabric Rendering API 发光：需要实现该 API 的渲染器（原版自带的 Indigo，或 Sodium 0.6+）。
-- 展示方块在 Fabric 上不做视锥剔除（距离限制照旧）。
+- Java 21。结构：`common/`（全部游戏代码和资源）+ `neoforge/` + `fabric/`，见 [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0。
+- 模型、贴图、语言文件、配方由 `tools/` 下的 Python 生成器产出（Python 3 + Pillow），不手画。
+- 设置保存在 `config/riffcraft-client.json`；旧版的 `riffcraft-client.toml` 会在第一次启动时迁移一次（原文件保留）。
 
-### 光影
-- NeoForge：Sodium + Iris 的 NeoForge 版 + 任意 LabPBR 光影包。
-- Fabric：Sodium 0.6+ + Iris（Sodium 0.6+ 自带 Fabric Rendering API，LED 发光不需要 Indium）。
-
-资源（模型、贴图、语言、配方）由 `tools/` 下的 Python 生成器产出（Python 3 + Pillow）：见 [docs/EXTENDING.md](docs/EXTENDING.md)。
-
-## 文档 / Docs
+## 文档
 
 | 文档 | 内容 |
 |---|---|
 | [docs/EXTENDING.md](docs/EXTENDING.md) | 扩展接口：加吉他、效果器、音箱、新设备；Loop / 鼓机 / 机械动力联动怎么接 |
-| [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | 技术架构、音频引擎、移植到其他版本/加载器的清单、踩过的坑 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献的规则与测试命令 |
-| [CREDITS.md](CREDITS.md) | 素材来源与许可证 |
-| `docs/superpowers/` | 各期设计文档与实施计划 |
+| [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | 技术架构、音频引擎、移植到其他版本 / 加载器的清单、踩过的坑 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献的规则和测试命令 |
+| [CREDITS.md](CREDITS.md) | 素材来源和许可证 |
+| `docs/superpowers/` | 各期设计文档和实施计划 |
 
-## 许可证 / License
+## 许可证
 
-[MIT](LICENSE)。例外：琴头轮廓数据中来自 CC BY-SA 素材的部分按 CC BY-SA 发布，见 [CREDITS.md](CREDITS.md)。
-MIT, except headstock outline data derived from CC BY-SA sources (see CREDITS.md), which stays CC BY-SA.
+[MIT](LICENSE)。例外：琴头轮廓数据里来自 CC BY-SA 素材的部分按 CC BY-SA 发布，见 [CREDITS.md](CREDITS.md)。
+联机音频内置 Concentus（Opus 的纯 Java 移植，BSD-3 风格许可）。
 
-联机音频内置 Concentus（Opus 的纯 Java 移植，BSD-3 风格许可），见 [CREDITS.md](CREDITS.md)。
+作者：Kai（SoulRiff）。欢迎提 Issue 和 PR。
