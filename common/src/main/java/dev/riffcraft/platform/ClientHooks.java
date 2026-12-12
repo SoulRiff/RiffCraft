@@ -186,6 +186,8 @@ public final class ClientHooks {
         RemoteStates.tick();
         sendPlayState();
         dev.riffcraft.jam.client.DeskClient.onTick();
+        // 回放在 DeskClient 之后（过期状态已清）、LiveJam 之前（刚挂上总线的音轨马上就能开输出设备）
+        dev.riffcraft.jam.play.PlaybackClient.onTick();
         // 录音在 LiveJam 之前：同一 tick 里刚加进总线的节拍器，LiveJam 马上就会为它开输出设备
         dev.riffcraft.jam.record.RecordClient.onTick();
         LiveJam.onTick();
@@ -260,6 +262,7 @@ public final class ClientHooks {
         LiveJam.onLogin();
         dev.riffcraft.jam.clock.ClockClient.onLogin();
         dev.riffcraft.jam.client.DeskClient.onLogin();
+        dev.riffcraft.jam.play.PlaybackClient.onLogin();
         dev.riffcraft.jam.record.RecordClient.onLogin();
     }
 
@@ -269,6 +272,7 @@ public final class ClientHooks {
         LiveJam.onLogout();
         dev.riffcraft.jam.clock.ClockClient.onLogout();
         dev.riffcraft.jam.client.DeskClient.onLogout();
+        dev.riffcraft.jam.play.PlaybackClient.onLogout();
         dev.riffcraft.jam.record.RecordClient.onLogout();
     }
 }

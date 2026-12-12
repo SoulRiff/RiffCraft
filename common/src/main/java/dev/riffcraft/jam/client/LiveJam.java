@@ -112,7 +112,8 @@ public final class LiveJam {
         updateUpload(mc);
         boolean hear = ClientConfig.HEAR_OTHERS.get();
         boolean hasSources = RemoteMix.global().sources().length > 0;
-        boolean wantOutput = hear || RemoteMix.global().hasLocalSource();   // 节拍器（本机声源）不受"听见其他玩家"开关影响
+        // 节拍器（本机声源）和录音台回放（投影声源）不受"听见其他玩家"开关影响
+        boolean wantOutput = hear || RemoteMix.global().hasLocalSource() || RemoteMix.global().hasProjectionSource();
         long idle = IDLE.update(hasSources || warm, System.nanoTime());
         if (unwarmPending && !warm && !recordPending) {
             unwarmPending = false;
@@ -138,7 +139,9 @@ public final class LiveJam {
                 ClientConfig.OTHER_PLAYERS_VOLUME.get());
         Vec3 eye = me.getEyePosition();
         float local = (float) Math.max(0.0, mc.options.getSoundSourceVolume(SoundSource.MASTER));   // 节拍器：只跟主音量
-        RemoteMix.global().setListener(new RemoteMix.Listener(eye.x, eye.y, eye.z, me.getYRot(), gain, local));
+        float projection = RemoteMix.projectionGain(mc.options.getSoundSourceVolume(SoundSource.MASTER),
+                mc.options.getSoundSourceVolume(SoundSource.RECORDS));   // 录音台回放：主音量 × 唱片机，不乘"其他玩家"
+        RemoteMix.global().setListener(new RemoteMix.Listener(eye.x, eye.y, eye.z, me.getYRot(), gain, local, projection));
         VOICES.updatePositions(id -> {
             Entity e = level.getEntity(id);
             return e instanceof Player p ? p.getEyePosition() : null;

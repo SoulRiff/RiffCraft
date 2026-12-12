@@ -169,6 +169,39 @@ class TransportClockTest {
         }
     }
 
+    /**
+     * 输出线程一口气连混 3 块（同一时刻），每 30 ms 一次：每串第一块的位置一直等于此刻的服务器位置，
+     * 不会被后两块"超前"的误差往回拉（节拍器也是这样锚定的）。
+     */
+    @Test
+    void burstsOfBlocksDoNotBiasPosition() {
+        FakeNanos clk = new FakeNanos();
+        ClockSync sync = syncedClock(OFFSET);
+        TransportClock tc = new TransportClock(sync, clk);
+        long start = serverMsAt(BASE) - 500;
+        tc.setSong(start, 96_000 * 100);
+        for (int burst = 0; burst < 1000; burst++) {
+            long first = tc.nextAudioSample(FRAMES);
+            assertEquals((sync.serverNowNanos(clk.now) - start * MS) * 48_000.0 / 1e9, first, 1.0, "burst " + burst);
+            assertEquals(first + FRAMES, tc.nextAudioSample(FRAMES));
+            assertEquals(first + 2 * FRAMES, tc.nextAudioSample(FRAMES));
+            clk.now += 30 * MS;
+        }
+    }
+
+    /** 不取模的位置：开始时刻还没到时为负。 */
+    @Test
+    void rawSampleIsNegativeBeforeStart() {
+        FakeNanos clk = new FakeNanos();
+        ClockSync sync = syncedClock(OFFSET);
+        TransportClock tc = new TransportClock(sync, clk);
+        long start = serverMsAt(BASE) + 100;
+        tc.setSong(start, 96_000);
+        long raw = tc.nextAudioSample(FRAMES);
+        assertTrue(raw < -4700);
+        assertEquals((sync.serverNowNanos(clk.now) - start * MS) * 48_000.0 / 1e9, raw, 1.0);
+    }
+
     @Test
     void noSongReturnsZero() {
         TransportClock tc = new TransportClock(syncedClock(OFFSET), new FakeNanos());

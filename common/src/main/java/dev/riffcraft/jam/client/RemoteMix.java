@@ -28,6 +28,12 @@ public final class RemoteMix {
          * 和"听见其他玩家"开关，只乘 {@link Listener#localGain()}。
          */
         default boolean local() { return false; }
+
+        /**
+         * 投影声源（录音台音轨的回放）：和实时玩家一样按距离衰减、做声像，但乘 {@link Listener#projectionGain()}
+         * （主音量 × 唱片机/音符盒），不乘"其他玩家音量"，也不受"听见其他玩家"开关影响。
+         */
+        default boolean projection() { return false; }
     }
 
     /** 总线的采样率（输出设备都按 48 kHz 开）。 */
@@ -57,6 +63,12 @@ public final class RemoteMix {
         return g > 0 ? (float) g : 0f;
     }
 
+    /** 投影声源的听者增益 = 主音量 × "唱片机/音符盒"类别音量（不乘"其他玩家音量"）。 */
+    public static float projectionGain(double master, double records) {
+        double g = master * records;
+        return g > 0 ? (float) g : 0f;
+    }
+
     /**
      * 声像 −1（全左）～ +1（全右）。MC 的 yaw：0 = 面朝 +Z，90 = 面朝 −X；右手方向 = (−cos yaw, 0, −sin yaw)。
      * (dx, dz) 是声源相对听者的水平偏移；重合时为 0。
@@ -80,14 +92,20 @@ public final class RemoteMix {
 
     /**
      * 听者快照（主线程每 tick 新建一个，整体替换）。位置是眼睛位置。
-     * gain 给远程声源（见 {@link #listenerGain}）；localGain 给本机声源（{@link MixSource#local()}，客户端用主音量）。
+     * gain 给远程声源（见 {@link #listenerGain}）；localGain 给本机声源（{@link MixSource#local()}，客户端用主音量）；
+     * projectionGain 给投影声源（{@link MixSource#projection()}，见 {@link #projectionGain}）。
      */
-    public record Listener(double x, double y, double z, float yawDeg, float gain, float localGain) {
-        public static final Listener SILENT = new Listener(0, 0, 0, 0f, 0f, 0f);
+    public record Listener(double x, double y, double z, float yawDeg, float gain, float localGain, float projectionGain) {
+        public static final Listener SILENT = new Listener(0, 0, 0, 0f, 0f, 0f, 0f);
+
+        /** 没有投影增益（projectionGain = 0）的写法。 */
+        public Listener(double x, double y, double z, float yawDeg, float gain, float localGain) {
+            this(x, y, z, yawDeg, gain, localGain, 0f);
+        }
 
         /** 没有本机声源增益（localGain = 0）的写法。 */
         public Listener(double x, double y, double z, float yawDeg, float gain) {
-            this(x, y, z, yawDeg, gain, 0f);
+            this(x, y, z, yawDeg, gain, 0f, 0f);
         }
     }
 
@@ -130,6 +148,12 @@ public final class RemoteMix {
         /** 总线上有没有本机声源（主线程用：有就要开输出设备，即使关了"听见其他玩家"）。 */
         public boolean hasLocalSource() {
             for (MixSource s : sources) if (s.local()) return true;
+            return false;
+        }
+
+        /** 总线上有没有投影声源（主线程用：有就要开输出设备，即使关了"听见其他玩家"）。 */
+        public boolean hasProjectionSource() {
+            for (MixSource s : sources) if (s.projection()) return true;
             return false;
         }
 
@@ -183,12 +207,13 @@ public final class RemoteMix {
                         continue;
                     }
                     Vec3 p = s.position();
-                    if (p == null || l.gain() <= 0f) continue;
+                    float lg = s.projection() ? l.projectionGain() : l.gain();
+                    if (p == null || lg <= 0f) continue;
                     double dx = p.x - l.x(), dy = p.y - l.y(), dz = p.z - l.z();
                     double att = attenuation(Math.sqrt(dx * dx + dy * dy + dz * dz));
                     if (att <= 0) continue;
                     double pan = pan(dx, dz, l.yawDeg());
-                    float g = (float) (att * l.gain());
+                    float g = (float) (att * lg);
                     // 等功率声像，居中时左右各 ×1（与本地音箱的声像同一约定）
                     float gl = g * (float) Math.sqrt(1.0 - pan);
                     float gr = g * (float) Math.sqrt(1.0 + pan);

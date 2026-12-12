@@ -189,6 +189,46 @@ class RemoteMixTest {
         assertFalse(bus.hasLocalSource());
     }
 
+    /**
+     * 投影声源（录音台音轨）：照样按距离衰减、做声像，但乘的是 projectionGain（主音量 × 唱片机），
+     * 不乘"其他玩家音量"，关掉"听见其他玩家"也照样响。
+     */
+    @Test void projectionSourceUsesRecordsGainNotOtherPlayers() {
+        assertEquals(0.5f * 0.8f, RemoteMix.projectionGain(0.5, 0.8), 1e-6f);
+        assertEquals(0f, RemoteMix.projectionGain(0, 1), 0f);
+        RemoteMix.Bus bus = new RemoteMix.Bus(64);
+        RemoteMix.MixSource proj = new RemoteMix.MixSource() {
+            @Override public boolean read(float[] block, int frames) {
+                for (int i = 0; i < frames; i++) block[i] = 0.25f;
+                return true;
+            }
+            @Override public Vec3 position() { return new Vec3(0, 0, 24); }   // 正前方 24 格
+            @Override public boolean projection() { return true; }
+        };
+        bus.add(proj);
+        assertTrue(bus.hasProjectionSource());
+        float[] out = new float[2 * 32];
+        double att = RemoteMix.attenuation(24);
+        // 关掉"听见其他玩家"、其他玩家音量 0：远程增益为 0，投影照样按 projectionGain 响
+        bus.setListener(new RemoteMix.Listener(0, 0, 0, 0f, RemoteMix.listenerGain(false, 1, 1, 0), 0f,
+                RemoteMix.projectionGain(1, 0.5)));
+        bus.mix(out, 32);
+        for (float v : out) assertEquals((float) (0.25 * att * 0.5), v, 1e-6, "attenuated, centred, × master × records");
+        // 远程增益再大也不影响投影
+        bus.setListener(new RemoteMix.Listener(0, 0, 0, 0f, 3f, 0f, 0f));
+        bus.mix(out, 32);
+        for (float v : out) assertEquals(0f, v, 0f, "records slider at 0 silences projections");
+        // 声像：声源在听者右边 → 右声道更响
+        bus.setListener(new RemoteMix.Listener(0, 0, 24, 0f, 0f, 0f, 1f));   // 面朝 +Z，声源在原点 → 正后方
+        bus.mix(out, 32);
+        assertEquals(out[0], out[1], 1e-6, "behind = centred");
+        bus.setListener(new RemoteMix.Listener(10, 0, 24, 0f, 0f, 0f, 1f));   // 声源在 −X = 面朝 +Z 时的右边
+        bus.mix(out, 32);
+        assertTrue(out[1] > out[0], "panned right");
+        bus.remove(proj);
+        assertFalse(bus.hasProjectionSource());
+    }
+
     @Test void mixAllocatesNothing() {
         ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         LiveCaptureRingTest.assumeAllocCounting(mx);
