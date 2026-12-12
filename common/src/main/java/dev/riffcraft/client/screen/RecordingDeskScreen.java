@@ -270,13 +270,13 @@ public class RecordingDeskScreen extends Screen {
         }
     }
 
-    /** 本机还没解码好的音轨数（回放还没建时 = 全部）。 */
+    /** 本机还没解码好的音轨数（回放还没建时 = 全部；回放的音轨表和歌对不上 ID 也算没好）。 */
     private int missingTracks(SongState st) {
         SongPlayback pb = PlaybackClient.PLAYBACKS.get(pos);
         if (pb == null || !pb.songId().equals(st.song().id())) return st.song().tracks().size();
         List<WavExport.Input> in = pb.exportInputs();
         if (in == null) return Math.max(1, pb.missing().size());
-        return Math.max(0, st.song().tracks().size() - in.size());
+        return WavExport.missingInputs(st.song().tracks(), in);   // 按 ID 比，不只比条数
     }
 
     private void pressExport() {

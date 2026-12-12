@@ -165,6 +165,20 @@ class ApiEventsTest {
         assertEquals(5000, h.svc.playingSongs().get(0).startedAtServerMs());
     }
 
+    /** 例外（文档里写明）：录音中卸载区块，这条作废，为对齐录音定下的开始时刻恢复成停着，所以报一次停止。 */
+    @Test
+    void unloadingMidTakeAbandonsAndReportsStop() {
+        UUID song = h.newSong();
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));         // 停着的歌按录音：报开始
+        assertEquals(1, playback.size());
+        h.svc.unregister(DESK, song);
+        assertEquals(2, playback.size());
+        assertFalse(playback.get(1).isPlaying());
+        assertEquals(-1, playback.get(1).getStartedAtServerMs());
+        assertTrue(h.svc.register(DESK, song, 5000));
+        assertTrue(h.svc.playingSongs().isEmpty(), "take is gone, song is stopped");
+    }
+
     @Test
     void breakingAPlayingDeskFiresStop() {
         h.newSong();

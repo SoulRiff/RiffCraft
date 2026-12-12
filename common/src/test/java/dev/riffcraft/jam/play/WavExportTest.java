@@ -188,4 +188,18 @@ class WavExportTest {
             assertTrue(s.noneMatch(p -> p.toString().endsWith(".tmp")));
         }
     }
+
+    /** 导出按钮：按音轨 ID 比对，不是只比条数（回放里换了一条、条数相同也不算好）。 */
+    @Test
+    void missingInputsComparesTrackIds() {
+        TrackMeta a = meta(1f, false, false, Vec3.ZERO), b = meta(1f, false, false, Vec3.ZERO),
+                c = meta(1f, false, false, Vec3.ZERO);
+        assertEquals(0, WavExport.missingInputs(List.of(a, b), List.of(input(b, 0, 0f), input(a, 0, 0f))));
+        assertEquals(1, WavExport.missingInputs(List.of(a, b), List.of(input(a, 0, 0f))));
+        assertEquals(2, WavExport.missingInputs(List.of(a, b), List.of()));
+        // 条数相同但 ID 不同（回放还停在旧的音轨表）：缺 b
+        assertEquals(1, WavExport.missingInputs(List.of(a, b), List.of(input(a, 0, 0f), input(c, 0, 0f))));
+        // 歌里的都有，但回放多一条已删的：还没同步好，至少算 1
+        assertEquals(1, WavExport.missingInputs(List.of(a), List.of(input(a, 0, 0f), input(c, 0, 0f))));
+    }
 }

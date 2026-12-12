@@ -18,9 +18,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -71,8 +74,9 @@ public final class WavExport {
         if (loopSamples <= 0 || loopSamples > Integer.MAX_VALUE / 2) throw new IllegalArgumentException("loop " + loopSamples);
         int n = (int) loopSamples;
         float[] out = new float[n * 2];
-        boolean anySolo = false;
-        for (Input in : tracks) anySolo |= in.meta().solo();
+        List<TrackMeta> metas = new ArrayList<>(tracks.size());
+        for (Input in : tracks) metas.add(in.meta());
+        boolean anySolo = SongPlayback.anySolo(metas);
         for (Input in : tracks) {
             float g = SongPlayback.gainOf(in.meta(), anySolo);
             if (g == 0f) continue;
@@ -89,6 +93,18 @@ public final class WavExport {
             }
         }
         return out;
+    }
+
+    /**
+     * 导出前还差几条（纯函数）：歌里每条音轨按 ID 找解码好的输入，找不到的算缺；
+     * 都找到了但输入里还有歌里没有的 ID（回放还停在旧音轨表），也没同步好，至少算 1。0 = 可以导出。
+     */
+    public static int missingInputs(List<TrackMeta> songTracks, List<Input> inputs) {
+        Set<UUID> have = new HashSet<>();
+        for (Input in : inputs) have.add(in.meta().id());
+        int missing = 0;
+        for (TrackMeta t : songTracks) if (!have.remove(t.id())) missing++;
+        return missing == 0 && !have.isEmpty() ? 1 : missing;
     }
 
     /**
