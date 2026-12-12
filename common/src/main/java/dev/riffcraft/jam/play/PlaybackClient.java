@@ -9,10 +9,6 @@ import dev.riffcraft.jam.net.SongPayloads.SongState;
 import dev.riffcraft.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.level.block.HorizontalDirectionalBlock;
-import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,7 +30,7 @@ public final class PlaybackClient {
     });
     static final TrackCache CACHE = new TrackCache(TrackCache.DEFAULT_CAP_BYTES);
     public static final SongPlaybacks PLAYBACKS = new SongPlaybacks(p -> Platform.get().network().sendToServer(p),
-            DECODER, CACHE, ClockClient.SYNC, System::nanoTime, RemoteMix.global());
+            DECODER, CACHE, ClockClient.SYNC, RemoteMix.global());
 
     public static void onLogin() { PLAYBACKS.clear(); }
 
@@ -49,19 +45,12 @@ public final class PlaybackClient {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || mc.player == null) {
-            PLAYBACKS.tick(DeskClient.nowMs(), level, null, List.of(), p -> null);
+            PLAYBACKS.tick(DeskClient.nowMs(), level, null, List.of());
             return;
         }
         List<SongState> states = new ArrayList<>();
         for (DeskStates.Entry e : DeskStates.CLIENT.all()) states.add(e.state());
-        PLAYBACKS.tick(DeskClient.nowMs(), level, mc.player.position(), states, p -> facing(level, p));
-    }
-
-    /** 录音台朝向（区块没加载 / 不是录音台时为 null，回放按北摆）。 */
-    private static Direction facing(ClientLevel level, BlockPos pos) {
-        if (!level.isLoaded(pos)) return null;
-        BlockState s = level.getBlockState(pos);
-        return s.hasProperty(HorizontalDirectionalBlock.FACING) ? s.getValue(HorizontalDirectionalBlock.FACING) : null;
+        PLAYBACKS.tick(DeskClient.nowMs(), level, mc.player.position(), states);
     }
 
     public static void onRemoved(SongPayloads.SongRemoved msg) { PLAYBACKS.onRemoved(msg.pos()); }

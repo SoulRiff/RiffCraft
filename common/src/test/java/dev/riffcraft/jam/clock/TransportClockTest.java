@@ -170,22 +170,23 @@ class TransportClockTest {
     }
 
     /**
-     * 输出线程一口气连混 3 块（同一时刻），每 30 ms 一次：每串第一块的位置一直等于此刻的服务器位置，
-     * 不会被后两块"超前"的误差往回拉（节拍器也是这样锚定的）。
+     * 跟随共享时钟（RemoteMix 总线的块服务器时刻：已经平滑、按块偏移排好）：每块的位置就是那块时刻对应的位置，
+     * 不再自己调速——一口气连混的 3 块、时钟按 0.4% 快走时都精确跟上。
      */
     @Test
-    void burstsOfBlocksDoNotBiasPosition() {
-        FakeNanos clk = new FakeNanos();
-        ClockSync sync = syncedClock(OFFSET);
-        TransportClock tc = new TransportClock(sync, clk);
+    void followsSharedChunkClockExactly() {
+        long[] chunk = {BASE + OFFSET};
+        TransportClock tc = new TransportClock(() -> chunk[0]);
         long start = serverMsAt(BASE) - 500;
         tc.setSong(start, 96_000 * 100);
+        double rate = 1.0;
         for (int burst = 0; burst < 1000; burst++) {
-            long first = tc.nextAudioSample(FRAMES);
-            assertEquals((sync.serverNowNanos(clk.now) - start * MS) * 48_000.0 / 1e9, first, 1.0, "burst " + burst);
-            assertEquals(first + FRAMES, tc.nextAudioSample(FRAMES));
-            assertEquals(first + 2 * FRAMES, tc.nextAudioSample(FRAMES));
-            clk.now += 30 * MS;
+            if (burst == 500) rate = 1.004;   // 总线时间线在追漂移
+            for (int k = 0; k < 3; k++) {
+                long got = tc.nextAudioSample(FRAMES);
+                assertEquals(Math.floorDiv((chunk[0] - start * MS) * 6, 125_000L), got, "burst " + burst + " chunk " + k);
+                chunk[0] += (long) (10 * MS * rate);
+            }
         }
     }
 

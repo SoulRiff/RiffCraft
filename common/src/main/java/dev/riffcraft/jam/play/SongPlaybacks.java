@@ -15,7 +15,6 @@ import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.phys.Vec3;
 
@@ -32,8 +31,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.LongSupplier;
 
 /**
  * 客户端：所有录音台回放的总管（只在客户端主线程用）。
@@ -83,7 +80,6 @@ public final class SongPlaybacks {
     private final Executor decoder;
     private final TrackCache cache;
     private final ClockSync sync;
-    private final LongSupplier nanoClock;
     private final RemoteMix.Bus bus;
 
     private final Map<BlockPos, SongPlayback> playbacks = new HashMap<>();
@@ -95,21 +91,19 @@ public final class SongPlaybacks {
     private Object level;
 
     public SongPlaybacks(Consumer<CustomPacketPayload> send, Executor decoder, TrackCache cache, ClockSync sync,
-                         LongSupplier nanoClock, RemoteMix.Bus bus) {
+                         RemoteMix.Bus bus) {
         this.send = send;
         this.decoder = decoder;
         this.cache = cache;
         this.sync = sync;
-        this.nanoClock = nanoClock;
         this.bus = bus;
     }
 
     /**
      * 主线程每 tick。level 只比引用（换了就全部销毁）；player = 玩家位置（null = 不在世界里，全部销毁）；
-     * states = 当前所有已知且没过期的录音台状态；facing = 录音台朝向（拿不到时返回 null，按北）。
+     * states = 当前所有已知且没过期的录音台状态。
      */
-    public void tick(long nowMs, Object level, Vec3 player, Collection<SongState> states,
-                     Function<BlockPos, Direction> facing) {
+    public void tick(long nowMs, Object level, Vec3 player, Collection<SongState> states) {
         if (level != this.level) {
             this.level = level;
             destroyAll();
@@ -135,10 +129,10 @@ public final class SongPlaybacks {
             SongPlayback pb = playbacks.get(p);
             if (pb == null) {
                 if (dist(p, player) > CREATE_RANGE) continue;
-                pb = new SongPlayback(p, s.song().id(), sync, nanoClock, bus);
+                pb = new SongPlayback(p, s.song().id(), sync, bus);
                 playbacks.put(p, pb);
             }
-            pb.update(s.song(), facing.apply(p));
+            pb.update(s.song());
             fill(pb, nowMs, dist(p, player) <= CREATE_RANGE);
         }
     }

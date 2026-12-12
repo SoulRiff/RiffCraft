@@ -261,6 +261,9 @@ public final class ClientHooks {
         ClientAudio.prewarm();
         LiveJam.onLogin();
         dev.riffcraft.jam.clock.ClockClient.onLogin();
+        // 混音总线的共享时钟：输出线程每次 mix 读一次服务器时刻，节拍器和录音台音轨都按它定位
+        dev.riffcraft.jam.client.RemoteMix.global().setServerClock(
+                () -> dev.riffcraft.jam.clock.ClockClient.SYNC.serverNowNanos(System.nanoTime()));
         dev.riffcraft.jam.client.DeskClient.onLogin();
         dev.riffcraft.jam.play.PlaybackClient.onLogin();
         dev.riffcraft.jam.record.RecordClient.onLogin();

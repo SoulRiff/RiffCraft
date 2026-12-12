@@ -3,6 +3,7 @@ package dev.riffcraft.jam.client;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Arrays;
+import java.util.function.LongSupplier;
 
 /**
  * 远程声源的混音总线（J1：附近玩家的实时音频；J2：循环投影复用同一接口）。
@@ -12,6 +13,9 @@ import java.util.Arrays;
  * 听者状态是不可变的 {@link Listener}，主线程每 tick 换一个新的（双缓冲）。{@link Bus#mix} 零分配。
  * <p>位置用 {@link Vec3}：声源在主线程里换成新的不可变 Vec3 引用（volatile），音频线程只读引用、不分配，
  * 所以不需要额外的原始类型坐标。
+ * <p><b>共享时钟</b>：装了服务器时钟（{@link Bus#setServerClock}）时，每次 {@link Bus#mix} 只读一次时钟，
+ * 总线自己维护一条按样本数往前走的时间线，每块的服务器时刻 = 这次调用的基准 + 块偏移（{@link Bus#chunkServerNanos}）。
+ * 节拍器和录音台音轨都按它定位、不各自读时钟，所以输出线程的调用抖动、一口气连混几块都不会让它们彼此错开。
  */
 public final class RemoteMix {
     private RemoteMix() {}
@@ -41,6 +45,19 @@ public final class RemoteMix {
 
     /** 输出线程每次混的块大小：10 ms @ 48 kHz。 */
     public static final int BLOCK_FRAMES = 480;
+
+    static final double NANOS_PER_FRAME = 1e9 / SAMPLE_RATE;
+    /** 共享时间线和服务器时钟差超过这么多（100 ms，和节拍器的重新对齐门限一致）就直接重新锚定。 */
+    static final long CLOCK_JUMP_NANOS = 100_000_000L;
+    /** 锚定后这么多帧（0.5 秒）内，更早的读数直接往回贴（锚定那次读数可能晚了几毫秒）。 */
+    static final long CLOCK_SETTLE_FRAMES = SAMPLE_RATE / 2;
+    /** 求最小误差的窗口：两段各 1 秒。 */
+    static final long CLOCK_WINDOW_FRAMES = SAMPLE_RATE;
+    /** 最小误差在 1 ms 内不调速（抖动的最小值落不到这么大）。 */
+    static final long CLOCK_DEADBAND_NANOS = 1_000_000L;
+    /** 误差到 10 ms 用满最大调速。 */
+    static final long CLOCK_FULL_RATE_NANOS = 10_000_000L;
+    static final double CLOCK_MAX_RATE = 0.005;
 
     /** 与服务器转发范围一致（ServerConfig liveAudio.range 默认 48）。 */
     public static final double RANGE = 48.0;
@@ -118,6 +135,19 @@ public final class RemoteMix {
         private final float[] scratch;
         /** 输出线程在每次 {@link #mix} 之前写：这一块从混音到出声的真实提前量（微秒），−1 = 未知。同一线程读写，不用 volatile。 */
         private long blockLeadMicros = -1;
+        /** 服务器时钟（此刻的服务器纳秒）；null = 没装，块时刻未知。 */
+        private volatile LongSupplier serverClock;
+        // ---- 共享时间线：只在输出线程
+        private boolean clockAnchored;
+        private long timelineNanos;          // 下一次调用第 0 帧对应的服务器纳秒
+        private double timelineFrac;         // 小数部分
+        private double clockRate;            // 时间线相对样本数的速率偏差（追漂移用）
+        private long settleFrames;           // 锚定以来混了多少帧（锚定后一小段时间内允许往回贴）
+        private long winMin = Long.MAX_VALUE, prevWinMin = Long.MAX_VALUE;
+        private long winFrames;
+        private long callBaseNanos = Long.MIN_VALUE;
+        private double callRate;
+        private long chunkServerNanos = Long.MIN_VALUE;
 
         public Bus(int maxBlockFrames) { scratch = new float[Math.max(1, maxBlockFrames)]; }
 
@@ -167,6 +197,71 @@ public final class RemoteMix {
         /** 声源在 read 里读（输出线程）：当前这一块的提前量，见 {@link #setBlockLeadMicros}。 */
         public long blockLeadMicros() { return blockLeadMicros; }
 
+        /** 装上服务器时钟（返回此刻的服务器纳秒；输出线程每次 mix 调一次，必须零分配、无锁）。null = 卸下。 */
+        public void setServerClock(LongSupplier c) { serverClock = c; }
+
+        /**
+         * 声源在 read 里读（输出线程）：当前这一块第 0 帧对应的服务器纳秒（共享时间线上的值）；
+         * 没装服务器时钟时为 {@link Long#MIN_VALUE}。
+         */
+        public long chunkServerNanos() { return chunkServerNanos; }
+
+        /**
+         * 每次 mix 开头：读一次服务器时钟，更新共享时间线，返回这次调用第 0 帧的服务器纳秒。
+         * <ul>
+         * <li>第一次、或时间线和读数差超过 {@link #CLOCK_JUMP_NANOS}（输出停过、换了服务器）：直接锚定到读数；</li>
+         * <li>之后按混的样本数往前走。输出线程的调用只会比理想时刻晚（调度抖动），所以误差取一段窗口里的最小值，
+         *     抖动不会漏进时间线；</li>
+         * <li>锚定后的 {@link #CLOCK_SETTLE_FRAMES} 帧内，读数比时间线还早（说明锚定那次读数晚了）就往回贴；</li>
+         * <li>之后窗口最小误差超过 {@link #CLOCK_DEADBAND_NANOS} 时按比例调速（最多 ±0.5%，10 ms 时用满）平滑追上，不跳。</li>
+         * </ul>
+         */
+        private long advanceClock() {
+            LongSupplier c = serverClock;
+            if (c == null) { clockAnchored = false; return Long.MIN_VALUE; }
+            long raw = c.getAsLong();
+            long err = raw - timelineNanos;
+            if (!clockAnchored || Math.abs(err) > CLOCK_JUMP_NANOS) {
+                clockAnchored = true;
+                timelineNanos = raw;
+                timelineFrac = 0;
+                clockRate = 0;
+                settleFrames = 0;
+                winMin = prevWinMin = Long.MAX_VALUE;
+                winFrames = 0;
+                return raw;
+            }
+            if (settleFrames < CLOCK_SETTLE_FRAMES) {
+                if (err < 0) { timelineNanos = raw; timelineFrac = 0; err = 0; }
+                return timelineNanos;
+            }
+            if (err < winMin) winMin = err;
+            long m = Math.min(winMin, prevWinMin);
+            if (Math.abs(m) > CLOCK_DEADBAND_NANOS) {
+                double r = (double) m / CLOCK_FULL_RATE_NANOS * CLOCK_MAX_RATE;
+                clockRate = Math.max(-CLOCK_MAX_RATE, Math.min(CLOCK_MAX_RATE, r));
+            } else {
+                clockRate = 0;
+            }
+            return timelineNanos;
+        }
+
+        /** 每次 mix 结尾：时间线按混掉的帧数（× 调速）往前走。 */
+        private void advanceTimeline(int frames) {
+            if (!clockAnchored) return;
+            double adv = frames * NANOS_PER_FRAME * (1 + clockRate) + timelineFrac;
+            long whole = (long) Math.floor(adv);
+            timelineNanos += whole;
+            timelineFrac = adv - whole;
+            settleFrames += frames;
+            winFrames += frames;
+            if (winFrames >= CLOCK_WINDOW_FRAMES) {
+                prevWinMin = winMin;
+                winMin = Long.MAX_VALUE;
+                winFrames = 0;
+            }
+        }
+
         /** 装上/去掉原始 PCM 监听（null = 没有；默认没有）。 */
         public void setSourceTap(SourceTap t) { tap = t; }
 
@@ -176,6 +271,16 @@ public final class RemoteMix {
          */
         public void mix(float[] out, int frames) {
             Arrays.fill(out, 0, 2 * frames, 0f);
+            callBaseNanos = advanceClock();   // 没有声源也要走：时间线按真实输出的样本数前进
+            callRate = clockRate;
+            try {
+                mixSources(out, frames);
+            } finally {
+                advanceTimeline(frames);
+            }
+        }
+
+        private void mixSources(float[] out, int frames) {
             MixSource[] src = sources;
             if (src.length == 0) return;
             Listener l = listener;
@@ -184,6 +289,8 @@ public final class RemoteMix {
             for (int off = 0; off < frames; off += scratch.length) {
                 int n = Math.min(scratch.length, frames - off);
                 blockLeadMicros = baseLead < 0 ? -1 : baseLead + (long) off * 1_000_000L / SAMPLE_RATE;
+                chunkServerNanos = callBaseNanos == Long.MIN_VALUE ? Long.MIN_VALUE
+                        : callBaseNanos + (long) Math.floor(off * NANOS_PER_FRAME * (1 + callRate));
                 for (MixSource s : src) {
                     boolean has;
                     try {
@@ -226,6 +333,10 @@ public final class RemoteMix {
                 }
             }
             blockLeadMicros = baseLead;
+            clip(out, frames);
+        }
+
+        private static void clip(float[] out, int frames) {
             for (int i = 0, m = 2 * frames; i < m; i++) {
                 float v = out[i];
                 if (v > 1f) out[i] = 1f;

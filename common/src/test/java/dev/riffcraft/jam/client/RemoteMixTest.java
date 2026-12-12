@@ -229,6 +229,126 @@ class RemoteMixTest {
         assertFalse(bus.hasProjectionSource());
     }
 
+    // ---------------- 共享时钟：每次 mix 读一次服务器时钟，各块 = 基准 + 块偏移
+
+    private static final long NPF = 1_000_000_000L / 48_000;   // 每帧约 20833 ns（取整，测试容差够用）
+
+    /** 记下每次 read 时总线给的块服务器时刻。 */
+    private static final class ChunkClockProbe implements RemoteMix.MixSource {
+        final RemoteMix.Bus bus;
+        final java.util.List<Long> seen = new java.util.ArrayList<>();
+        ChunkClockProbe(RemoteMix.Bus bus) { this.bus = bus; }
+        @Override public boolean read(float[] block, int frames) { seen.add(bus.chunkServerNanos()); return false; }
+        @Override public Vec3 position() { return null; }
+    }
+
+    @Test void chunkServerTimeIsCallBasePlusOffset() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long[] clock = {5_000_000_000L};
+        int[] reads = {0};
+        bus.setServerClock(() -> { reads[0]++; return clock[0]; });
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        bus.mix(new float[2 * 1440], 1440);
+        assertEquals(1, reads[0], "the server clock is read once per mix call");
+        assertEquals(3, p.seen.size());
+        for (int k = 0; k < 3; k++) assertEquals(5_000_000_000L + k * 10_000_000L, p.seen.get(k), 2, "chunk " + k);
+    }
+
+    @Test void chunkServerTimeUnknownWithoutClock() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        bus.mix(new float[960], 480);
+        assertEquals(Long.MIN_VALUE, p.seen.get(0));
+    }
+
+    /**
+     * 输出线程的调用时刻抖动（每次比理想时刻晚 0～8 ms）、一次写 480 或 1440 帧：总线的时间线按样本数往前走，
+     * 不把抖动传给声源——第一秒之后每块的时刻和理想时刻差在死区（1 ms）内，相邻两块正好差一块的时长。
+     */
+    @Test void sharedClockIgnoresPacingJitter() {
+        java.util.Random rnd = new java.util.Random(7);
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long origin = 9_000_000_000L;
+        long[] clock = {0};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        long frames = 0;
+        float[] out = new float[2 * 1440];
+        java.util.List<long[]> pairs = new java.util.ArrayList<>();   // (理想时刻, 块时刻)
+        while (frames < 48_000 * 20) {
+            int n = rnd.nextBoolean() ? 480 : 1440;
+            long ideal = origin + frames * 1_000_000_000L / 48_000;
+            clock[0] = ideal + (long) (rnd.nextDouble() * 8_000_000);
+            int before = p.seen.size();
+            bus.mix(out, n);
+            for (int k = 0; before + k < p.seen.size(); k++) pairs.add(new long[]{ideal + k * 10_000_000L, p.seen.get(before + k)});
+            frames += n;
+        }
+        for (int i = 100; i < pairs.size(); i++) {   // 第 1 秒之后
+            long[] q = pairs.get(i);
+            assertEquals(q[0], q[1], RemoteMix.CLOCK_DEADBAND_NANOS, "chunk " + i);
+            assertEquals(10_000_000, pairs.get(i)[1] - pairs.get(i - 1)[1], 2, "steady step at " + i);
+        }
+    }
+
+    /** 本机声卡比服务器快 / 慢 100 ppm、调用时刻抖动 0～6 ms，放 10 分钟：时间线一直在 2 ms 内，两台之间 < 10 ms，不跳。 */
+    @Test void sharedClockFollowsDriftSmoothly() {
+        double[] fast = simulateBusDrift(+100, 1), slow = simulateBusDrift(-100, 2);
+        for (int s = 2; s < fast.length; s++) {
+            assertTrue(Math.abs(fast[s]) < 2_000_000, "fast client off by " + fast[s] / 1e6 + " ms at " + s + " s");
+            assertTrue(Math.abs(slow[s]) < 2_000_000, "slow client off by " + slow[s] / 1e6 + " ms at " + s + " s");
+            assertTrue(Math.abs(fast[s] - slow[s]) < 10_000_000);
+        }
+    }
+
+    /** 返回每秒检查点上"块时刻 − 那块真正对应的服务器时刻"（纳秒）；同时检查相邻块的步长不跳。 */
+    private static double[] simulateBusDrift(double ppm, long seed) {
+        java.util.Random rnd = new java.util.Random(seed);
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long origin = 9_000_000_000L;
+        long[] clock = {0};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        double deviceRate = 48_000.0 * (1 + ppm * 1e-6);
+        int seconds = 600;
+        double[] err = new double[seconds];
+        float[] out = new float[960];
+        long prev = Long.MIN_VALUE;
+        for (long i = 0; i < (long) (seconds * deviceRate / 480); i++) {
+            long ideal = origin + (long) (i * 480 / deviceRate * 1e9);   // 这一块真正在服务器时间的什么时候
+            clock[0] = ideal + (long) (rnd.nextDouble() * 6_000_000);
+            bus.mix(out, 480);
+            long got = p.seen.get(p.seen.size() - 1);
+            p.seen.clear();
+            if (prev != Long.MIN_VALUE && i > 100) {
+                long step = got - prev;
+                assertTrue(Math.abs(step - 10_000_000) <= 60_000, "jump of " + (step - 10_000_000) + " ns at block " + i);
+            }
+            prev = got;
+            int sec = (int) (i * 480 / deviceRate);
+            if (sec < seconds) err[sec] = got - ideal;
+        }
+        return err;
+    }
+
+    /** 输出停过一阵（或换了服务器）：时钟差超过 100 ms 直接重新锚定。 */
+    @Test void sharedClockReanchorsAfterGap() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        long[] clock = {1_000_000_000L};
+        bus.setServerClock(() -> clock[0]);
+        ChunkClockProbe p = new ChunkClockProbe(bus);
+        bus.add(p);
+        float[] out = new float[960];
+        for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
+        clock[0] += 500_000_000L;
+        bus.mix(out, 480);
+        assertEquals(clock[0], p.seen.get(p.seen.size() - 1));
+    }
+
     @Test void mixAllocatesNothing() {
         ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         LiveCaptureRingTest.assumeAllocCounting(mx);
@@ -236,6 +356,8 @@ class RemoteMixTest {
         RemoteMix.Bus bus = new RemoteMix.Bus(512);
         for (int i = 0; i < 8; i++) bus.add(new Const(0.05f, new Vec3(i * 3 - 10, 1, i)));
         bus.setListener(at(0, 0, 0, 37f, 0.8f));
+        long[] clock = {1_000_000_000L};
+        bus.setServerClock(() -> clock[0] += 10_000_000L);   // 共享时钟也不分配
         float[] out = new float[2 * 480];
         for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
         long before = mx.getThreadAllocatedBytes(tid);

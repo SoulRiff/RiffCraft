@@ -8,7 +8,6 @@ import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -16,15 +15,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.LongSupplier;
 
 /**
  * 一台录音台的客户端回放（玩家在它 64 格内时存在，见 {@link SongPlaybacks}）。
  * <ul>
  * <li>每条已解码的音轨一个 {@link RemoteMix.MixSource}（投影声源：按距离衰减、声像、× 主音量 × 唱片机），
- *     位置 = 录音台 + {@link #projectionOffset}；只在歌在放时挂在总线上。</li>
- * <li><b>定位</b>：每路自己一个 {@link TransportClock}，在混音时按服务器时钟定位（和 {@code Metronome.read} 一样，
- *     不另加输出提前量），所以录音者听到的节拍器和已有音轨对齐，录音补偿的前提成立。</li>
+ *     位置 = 录音台方块底面中心 + {@link TrackMeta#offset()}（录音者录音时站的地方）；只在歌在放时挂在总线上。</li>
+ * <li><b>定位</b>：每路一个跟随共享时钟的 {@link TransportClock}，按总线的块服务器时刻
+ *     （{@link RemoteMix.Bus#chunkServerNanos}）定位——和节拍器用同一个值、不另加输出提前量，
+ *     所以录音者听到的节拍器和已有音轨逐样本对齐，录音补偿的前提成立。</li>
  * <li><b>开始时刻</b>：照搬 SongService：startedAtServerMs &lt; 0 = 停；开始时刻在将来（录音预备拍）时到 0 才出声；
  *     REWIND 换了开始时刻，TransportClock 按值比较发现是新歌，直接跳到新的 0。</li>
  * <li><b>增益</b>：音量 × 静音 × 独奏（有人独奏时没独奏的为 0），在 {@link #RAMP_SAMPLES} 个样本（5 ms）内线性过渡，避免咔哒。</li>
@@ -33,14 +32,13 @@ import java.util.function.LongSupplier;
  * 各音轨的 read 在输出线程（零分配、无锁、无 I/O，只读 volatile 快照）。
  */
 public final class SongPlayback {
-    /** 投影离录音台中心的水平距离（格）。 */
-    public static final double ARC_RADIUS = 2.5;
-    /** 投影在录音台正前方左右各这么多度的弧上排开。 */
-    public static final double ARC_HALF_DEG = 60;
     /** 增益变化的过渡长度：5 ms。 */
     public static final int RAMP_SAMPLES = 240;
 
-    /** 给投影渲染用：音轨元数据（已并入皮肤）、当前 loop 位置的时间线帧、投影的世界坐标（脚下，不含 frame.offset）。 */
+    /**
+     * 给投影渲染用：音轨元数据（已并入皮肤；朝向见 meta.yaw）、当前 loop 位置的时间线帧（逐帧的 yaw / pitch / bodyYaw）、
+     * 投影脚下的世界坐标 = 录音台底面中心 + meta.offset + frame.offset（录音时的走动）。
+     */
     public record ProjectionState(TrackMeta meta, TimelineFrame frame, Vec3 worldPos) {}
 
     /** 在放的歌（不可变快照）：开始时刻（服务器毫秒）、一个 loop 的采样数。 */
@@ -49,19 +47,17 @@ public final class SongPlayback {
     private final BlockPos pos;
     private final UUID songId;
     private final ClockSync sync;
-    private final LongSupplier nanoClock;
     private final RemoteMix.Bus bus;
     /** 按歌里的音轨顺序（主线程）。 */
     private final Map<UUID, Track> tracks = new LinkedHashMap<>();
-    private Direction facing = Direction.NORTH;
     private volatile Play play;
     private boolean destroyed;
 
-    public SongPlayback(BlockPos pos, UUID songId, ClockSync sync, LongSupplier nanoClock, RemoteMix.Bus bus) {
+    /** sync 只用来判断时钟同步好了没有；位置按 bus 的共享时钟。 */
+    public SongPlayback(BlockPos pos, UUID songId, ClockSync sync, RemoteMix.Bus bus) {
         this.pos = pos.immutable();
         this.songId = songId;
         this.sync = sync;
-        this.nanoClock = nanoClock;
         this.bus = bus;
     }
 
@@ -69,43 +65,23 @@ public final class SongPlayback {
 
     public UUID songId() { return songId; }
 
-    /**
-     * 投影相对录音台方块底面中心的偏移（纯函数）：第 index 条（共 count 条）在录音台正前方（facing 方向）
-     * {@link #ARC_RADIUS} 格的弧上，从 −{@link #ARC_HALF_DEG}° 到 +{@link #ARC_HALF_DEG}° 均匀排开；只有一条时在正前方。
-     * 角度正方向 = 从 facing 往它的顺时针方向（俯视）转。
-     */
-    public static Vec3 projectionOffset(Direction facing, int index, int count) {
-        double deg = count <= 1 ? 0 : -ARC_HALF_DEG + 2 * ARC_HALF_DEG * index / (count - 1);
-        double a = Math.toRadians(deg);
-        double fx = facing.getStepX(), fz = facing.getStepZ();
-        Direction cw = facing.getClockWise();
-        double rx = cw.getStepX(), rz = cw.getStepZ();
-        double x = (fx * Math.cos(a) + rx * Math.sin(a)) * ARC_RADIUS;
-        double z = (fz * Math.cos(a) + rz * Math.sin(a)) * ARC_RADIUS;
-        return new Vec3(clean(x), 0, clean(z));
-    }
-
-    /** 把 1e-16 这样的浮点残渣归零（测试和坐标都更干净）。 */
-    private static double clean(double v) { return Math.abs(v) < 1e-9 ? 0 : v; }
-
-    /** 主线程：收到这台的新状态（或录音台朝向变了）。同步音轨列表、开始时刻、增益、位置和总线挂载。 */
-    public void update(Song song, Direction facing) {
+    /** 主线程：收到这台的新状态。同步音轨列表、开始时刻、增益、位置和总线挂载。 */
+    public void update(Song song) {
         if (destroyed) return;
-        this.facing = facing == null ? Direction.NORTH : facing;
         Play next = song.startedAtServerMs() < 0 ? null : new Play(song.startedAtServerMs(), song.loopSamples());
         // 音轨：按歌里的顺序重建映射，删掉没了的
         Map<UUID, Track> old = new LinkedHashMap<>(tracks);
         tracks.clear();
         boolean anySolo = false;
         for (TrackMeta t : song.tracks()) anySolo |= t.solo();
-        List<TrackMeta> list = song.tracks();
-        for (int i = 0; i < list.size(); i++) {
-            TrackMeta m = list.get(i);
+        Vec3 base = deskBase();
+        for (TrackMeta m : song.tracks()) {
             Track tr = old.remove(m.id());
             if (tr == null) tr = new Track(m.id());
             tr.setMeta(m);
             tr.target = m.muted() || (anySolo && !m.solo()) ? 0f : Math.max(0f, m.volume());
-            tr.position = deskBase().add(projectionOffset(this.facing, i, list.size()));
+            Vec3 at = base.add(m.offset());
+            if (!at.equals(tr.position)) tr.position = at;   // 录音者站的地方（声音也从这里出）
             tracks.put(m.id(), tr);
         }
         for (Track gone : old.values()) bus.remove(gone);
@@ -170,7 +146,7 @@ public final class SongPlayback {
             } else {
                 f = idle(d);
             }
-            out.add(new ProjectionState(t.metaWithSkin, f, t.position));
+            out.add(new ProjectionState(t.metaWithSkin, f, t.position.add(f.offset())));
         }
         return out;
     }
@@ -214,7 +190,7 @@ public final class SongPlayback {
 
         Track(UUID id) {
             this.id = id;
-            this.clock = new TransportClock(sync, nanoClock);
+            this.clock = new TransportClock(bus::chunkServerNanos);
         }
 
         /** 每 tick 都会调：元数据和数据都没变时不重建（并皮肤要拷贝最多 16 KB）。 */
@@ -236,7 +212,10 @@ public final class SongPlayback {
         public boolean read(float[] block, int frames) {
             Play p = play;
             TrackCache.Decoded d = data;
-            if (p == null || d == null || !sync.synced()) { live = false; return false; }
+            if (p == null || d == null || !sync.synced() || bus.chunkServerNanos() == Long.MIN_VALUE) {
+                live = false;
+                return false;
+            }
             long raw = clock.nextAudioSample(frames);
             if (raw + frames <= 0) { live = false; return false; }   // 整块都在开始时刻之前（预备拍）
             float t = target;

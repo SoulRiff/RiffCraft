@@ -18,7 +18,6 @@ import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -30,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,7 +38,6 @@ class SongPlaybackTest {
     private static final long OFFSET = 1234 * MS;          // 服务器时钟 = 本机 + 1234 ms
     private static final int BLOCK = 480;
     private static final BlockPos DESK = new BlockPos(10, 64, -20);
-    private static final Function<BlockPos, Direction> NORTH = p -> Direction.NORTH;
     private static final UUID LEADER = UUID.randomUUID();
 
     // ---------------- 夹具
@@ -65,7 +62,11 @@ class SongPlaybackTest {
     private static String sha(int n) { return String.format("%064x", n); }
 
     private static TrackMeta meta(UUID id, String sha, float volume, boolean muted, boolean solo) {
-        return new TrackMeta(id, UUID.randomUUID(), "p", sha, 100, 96_000, volume, muted, solo, Vec3.ZERO, 0f,
+        return meta(id, sha, volume, muted, solo, new Vec3(0, 0, -3));
+    }
+
+    private static TrackMeta meta(UUID id, String sha, float volume, boolean muted, boolean solo, Vec3 offset) {
+        return new TrackMeta(id, UUID.randomUUID(), "p", sha, 100, 96_000, volume, muted, solo, offset, 25f,
                 "", 0, -1, true, new byte[0], "", false);
     }
 
@@ -86,13 +87,14 @@ class SongPlaybackTest {
         final FakeNanos clk = new FakeNanos();
         final ClockSync sync = syncedClock();
         final RemoteMix.Bus bus = new RemoteMix.Bus(BLOCK);
-        final SongPlayback pb = new SongPlayback(DESK, UUID.randomUUID(), sync, clk, bus);
+        final SongPlayback pb = new SongPlayback(DESK, UUID.randomUUID(), sync, bus);
         final Map<RemoteMix.MixSource, float[]> last = new HashMap<>();
         final Map<RemoteMix.MixSource, Boolean> had = new HashMap<>();
         final float[] out = new float[2 * 4096];
 
         Rig() {
             bus.setListener(new RemoteMix.Listener(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5, 0f, 0f, 0f, 1f));
+            bus.setServerClock(() -> sync.serverNowNanos(clk.now));   // 共享时钟：每次 mix 读一次
             bus.setSourceTap((s, block, frames, has) -> {
                 float[] copy = last.computeIfAbsent(s, k -> new float[4096]);
                 System.arraycopy(block, 0, copy, 0, frames);
@@ -117,7 +119,7 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false), meta(b, sha(2), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.pb.attach(b, constant(sha(2), 0.25f, 96_000));
         assertEquals(0.5f, r.pb.trackSample(a, 100), 1e-6);
@@ -125,7 +127,7 @@ class SongPlaybackTest {
         for (int i = 0; i < 3; i++) r.block();
         assertEquals(0.25f, r.of(b)[BLOCK - 1], 1e-6);
 
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, false, true), meta(b, sha(2), 1f, false, false))), Direction.NORTH);
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, false, true), meta(b, sha(2), 1f, false, false))));
         assertEquals(0.5f, r.pb.trackSample(a, 100), 1e-6, "soloed track keeps playing");
         assertEquals(0f, r.pb.trackSample(b, 100), 0f, "others are silenced");
         r.block();   // 下一块里就生效：5 ms 过渡后归零
@@ -141,10 +143,10 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.block();
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, true, false))), Direction.NORTH);
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, true, false))));
         assertEquals(0f, r.pb.trackSample(a, 100), 0f);
         r.block();
         float[] x = r.of(a);
@@ -160,12 +162,12 @@ class SongPlaybackTest {
         r.block();
         assertFalse(r.has(a));
         // 取消静音：同样渐入
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.block();
         assertTrue(r.of(a)[0] < 0.01f, "fades in");
         assertEquals(0.5f, r.of(a)[BLOCK - 1], 1e-6);
         // 音量
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, false, false))), Direction.NORTH);
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, false, false))));
         assertEquals(0.25f, r.pb.trackSample(a, 5), 1e-6);
         r.block();
         assertEquals(0.25f, r.of(a)[BLOCK - 1], 1e-6);
@@ -177,12 +179,12 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         assertEquals(1, r.bus.sources().length);
         assertTrue(r.bus.hasProjectionSource());
         RemoteMix.MixSource src = r.pb.source(a);
-        r.pb.update(s.withStartedAt(-1), Direction.NORTH);
+        r.pb.update(s.withStartedAt(-1));
         assertEquals(0, r.bus.sources().length, "stopped songs do not hold the output device open");
         assertFalse(src.read(new float[BLOCK], BLOCK), "a read already in flight is silent too");
         // 停着时投影是空闲姿势
@@ -197,12 +199,12 @@ class SongPlaybackTest {
         float[] ramp = new float[96_000];
         for (int i = 0; i < ramp.length; i++) ramp[i] = i / 96_000f;   // 样本值 = loop 位置
         Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, ramp, List.of(), new byte[0], ""));
         r.block();
         assertEquals(48_000 / 96_000f, r.of(a)[0], 5e-4, "1 s into the loop");
         long now = r.clk.serverMs();
-        r.pb.update(s.withStartedAt(now), Direction.NORTH);   // REWIND：新的开始时刻 = 现在
+        r.pb.update(s.withStartedAt(now));   // REWIND：新的开始时刻 = 现在
         r.block();
         assertEquals(0f, r.of(a)[0], 5e-4, "back at loop position 0");
     }
@@ -213,7 +215,7 @@ class SongPlaybackTest {
         UUID a = UUID.randomUUID();
         long start = r.clk.serverMs() + 25;   // 2.5 块之后
         Song s = song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.block();
         assertFalse(r.has(a));
@@ -246,7 +248,7 @@ class SongPlaybackTest {
         for (int p = 0; p < 96_000; p += 2400) tl.add(new TimelineFrame(p, p >= onset, (byte) 0, 0f, 0f, 0f, 0f, Vec3.ZERO));
         long start = r.clk.serverMs() + 7;
         Song s = song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, tl, new byte[0], ""));
         double audioMs = -1, poseMs = -1;
         for (int i = 0; i < 200 && (audioMs < 0 || poseMs < 0); i++) {
@@ -263,55 +265,66 @@ class SongPlaybackTest {
     }
 
     /**
-     * 第一拍起音在 loop 0 的音轨，和从同一时钟开始的节拍器第 1 拍，在同一块里出来、相差 ≤ 1 ms（48 样本）：
-     * 两者都在混音时按服务器时钟定位，没有额外提前量。分别试 480 帧和 1440 帧（WASAPI 一次要 3 块）的写法。
+     * 共享时钟：音轨（起音在 loop 0）和节拍器（第 1 拍）都按总线的块服务器时刻定位。输出线程的调用时刻随机晚 0～8 ms、
+     * 一次随机写 480 或 1440 帧；音轨从一开始就在放，节拍器 4 秒后才开（两者在不同的块上锚定），
+     * 节拍器第 1 拍和音轨第 3 轮的起音仍然相差不超过 1 个样本。
      */
-    @Test void trackOnsetAlignsWithMetronomeBeatOne() {
-        for (int write : new int[]{480, 1440}) {
+    @Test void trackOnsetAlignsWithMetronomeBeatOneUnderJitter() {
+        for (long seed = 1; seed <= 4; seed++) {
+            java.util.Random rnd = new java.util.Random(seed);
             Rig r = new Rig();
-            UUID a = UUID.randomUUID();
-            float[] pcm = new float[96_000];
-            for (int i = 0; i < 2000; i++) pcm[i] = 0.5f;   // 起音在 loop 0
-            long start = r.clk.serverMs() + 333;
-            Song s = song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false)));
-            r.pb.update(s, Direction.NORTH);
-            r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, List.of(), new byte[0], ""));
-            Metronome m = new Metronome(() -> r.sync.serverNowNanos(r.clk.now));
-            m.start(new Metronome.Schedule(start, 60.0 * 48_000 / 120, 0, 4));   // 只响第 1～4 拍
-            r.bus.add(m);
-            RemoteMix.MixSource track = r.pb.source(a);
-            long[] onset = {-1, -1};   // [音轨, 节拍器]：总线上的样本序号
-            long[] mixed = {0};
-            int[] chunkOff = {0};
-            r.bus.setSourceTap((src, block, frames, has) -> {
-                int which = src == track ? 0 : src == m ? 1 : -1;
-                if (which < 0 || !has || onset[which] >= 0) return;
-                for (int k = 0; k < frames; k++) {
-                    if (Math.abs(block[k]) > 1e-4f) { onset[which] = mixed[0] + chunkOff[0] + k; break; }
-                }
-            });
-            // 切块位置：Bus 每 480 帧调一次 read；用第三个声源记下当前块偏移
-            r.bus.remove(m);
-            r.bus.remove(track);
-            r.bus.add(new RemoteMix.MixSource() {
-                int calls;
+            r.bus.setSourceTap(null);
+            long[] stream = {0}, chunkStart = {0};
+            r.bus.add(new RemoteMix.MixSource() {   // 排在最前：记下每块在总线输出流里的起点
                 @Override public boolean read(float[] block, int frames) {
-                    chunkOff[0] = (calls++ % (write / BLOCK)) * BLOCK;
+                    chunkStart[0] = stream[0];
+                    stream[0] += frames;
                     return false;
                 }
                 @Override public Vec3 position() { return null; }
             });
-            r.bus.add(track);
-            r.bus.add(m);
-            float[] out = new float[2 * write];
-            for (int i = 0; i < 200 && (onset[0] < 0 || onset[1] < 0); i++) {
-                r.bus.mix(out, write);
-                mixed[0] += write;
-                r.clk.now += write * 1_000_000_000L / 48_000;
+            UUID a = UUID.randomUUID();
+            float[] pcm = new float[96_000];
+            for (int i = 0; i < 2000; i++) pcm[i] = 0.5f;   // 起音在 loop 0
+            long start = r.clk.serverMs() + 100 + seed * 7;
+            r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false))));
+            r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, List.of(), new byte[0], ""));
+            RemoteMix.MixSource track = r.pb.source(a);
+            Metronome m = new Metronome(r.bus::chunkServerNanos, r.bus::blockLeadMicros);
+            List<Long> trackOnsets = new ArrayList<>();
+            long[] click = {-1};
+            float[] prevTrack = {0f};
+            r.bus.setSourceTap((src, block, frames, has) -> {
+                if (src == track) {
+                    for (int k = 0; k < frames; k++) {
+                        float v = has ? block[k] : 0f;
+                        if (v != 0f && prevTrack[0] == 0f) trackOnsets.add(chunkStart[0] + k);
+                        prevTrack[0] = v;
+                    }
+                } else if (src == m && has && click[0] < 0) {
+                    // 咔嗒第 0 个样本是 sin(0) = 0，第一个非零样本在拍点后 1 个样本
+                    for (int k = 0; k < frames; k++) if (block[k] != 0f) { click[0] = chunkStart[0] + k - 1; break; }
+                }
+            });
+            float[] out = new float[2 * 1440];
+            long mixed = 0;
+            boolean started = false;
+            while (click[0] < 0 && mixed < 48_000 * 12) {
+                if (!started && mixed >= 48_000 * 3) {   // 主线程在两次 mix 之间开节拍器：第 3 轮（start + 2 个 loop）
+                    m.start(new Metronome.Schedule(start + 2 * 2000, 60.0 * 48_000 / 120, 0, 4));
+                    r.bus.add(m);
+                    started = true;
+                }
+                int n = rnd.nextBoolean() ? 480 : 1440;
+                r.clk.now = BASE + mixed * 1_000_000_000L / 48_000 + (long) (rnd.nextDouble() * 8 * MS);
+                r.bus.mix(out, n);
+                mixed += n;
             }
-            assertTrue(onset[0] >= 0 && onset[1] >= 0, "both sound");
-            assertEquals(onset[0] / BLOCK, onset[1] / BLOCK, "same block (write " + write + ")");
-            assertTrue(Math.abs(onset[0] - onset[1]) <= 48, "within 1 ms: track " + onset[0] + " click " + onset[1]);
+            assertTrue(click[0] >= 0, "click sounded");
+            long nearest = Long.MAX_VALUE;
+            for (long t : trackOnsets) if (Math.abs(t - click[0]) < Math.abs(nearest)) nearest = t - click[0];
+            assertTrue(trackOnsets.size() >= 3, "track looped: " + trackOnsets);
+            assertTrue(Math.abs(nearest) <= 1, "seed " + seed + ": click " + click[0] + " vs track onsets " + trackOnsets);
         }
     }
 
@@ -325,7 +338,7 @@ class SongPlaybackTest {
         List<TrackMeta> metas = new ArrayList<>();
         for (int i = 0; i < 8; i++) metas.add(meta(UUID.randomUUID(), sha(i + 1), 0.8f, i == 3, false));
         Song s = song(r.pb.songId(), r.clk.serverMs() - 500, metas);
-        r.pb.update(s, Direction.EAST);
+        r.pb.update(s);
         for (int i = 0; i < 8; i++) r.pb.attach(metas.get(i).id(), constant(sha(i + 1), 0.1f, 96_000));
         RemoteMix.MixSource src = r.pb.source(metas.get(0).id());
         float[] block = new float[BLOCK];
@@ -338,41 +351,38 @@ class SongPlaybackTest {
 
     // ---------------- 投影
 
-    @Test void projectionOffsetsSpreadOnAnArcInFront() {
-        // 一条：正前方 2.5 格（朝北 = −Z）
-        assertEquals(new Vec3(0, 0, -2.5), SongPlayback.projectionOffset(Direction.NORTH, 0, 1));
-        assertEquals(new Vec3(2.5, 0, 0), SongPlayback.projectionOffset(Direction.EAST, 0, 1));
-        // 三条：中间正前方，两头 ±60°
-        Vec3 l = SongPlayback.projectionOffset(Direction.SOUTH, 0, 3);
-        Vec3 m = SongPlayback.projectionOffset(Direction.SOUTH, 1, 3);
-        Vec3 rr = SongPlayback.projectionOffset(Direction.SOUTH, 2, 3);
-        assertEquals(new Vec3(0, 0, 2.5), m);
-        assertEquals(2.5 * Math.sin(Math.toRadians(60)), Math.abs(l.x), 1e-9);
-        assertEquals(2.5 * Math.cos(Math.toRadians(60)), l.z, 1e-9);
-        assertEquals(-l.x, rr.x, 1e-9, "symmetric");
-        assertEquals(l.z, rr.z, 1e-9);
-        // 每条都在 2.5 格的圆上、在前方半平面里；按序号单调扫过去、两两不重合；同样的输入同样的输出
-        for (int n = 1; n <= 8; n++) {
-            double prevAngle = Double.NEGATIVE_INFINITY;
-            for (int i = 0; i < n; i++) {
-                Vec3 o = SongPlayback.projectionOffset(Direction.WEST, i, n);
-                assertEquals(2.5, Math.hypot(o.x, o.z), 1e-9);
-                assertEquals(0, o.y, 0);
-                assertTrue(-o.x > 0, "in front (west = −X)");
-                double ang = Math.atan2(-o.z, -o.x);   // 从正前方（−X）往顺时针（北，−Z）量
-                assertTrue(ang > prevAngle, "ordered by track index");
-                assertTrue(Math.abs(ang) <= Math.toRadians(60) + 1e-9);
-                prevAngle = ang;
-                assertEquals(o, SongPlayback.projectionOffset(Direction.WEST, i, n), "deterministic");
-            }
-        }
+    /** 投影站在录音者录音时站的地方：录音台底面中心 + TrackMeta.offset，再加上时间线帧里的移动；声音在 录音台 + offset 处。 */
+    @Test void projectionStandsWhereRecorderStood() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        Vec3 offA = new Vec3(1.5, 0, -2.25), offB = new Vec3(-3, 0.5, 1);
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, offA),
+                meta(b, sha(2), 1f, false, false, offB)));
+        r.pb.update(s);
+        Vec3 frameMove = new Vec3(0.25, 0, -0.125);
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000],
+                List.of(new TimelineFrame(0, true, (byte) 0, 0f, 30f, 5f, 28f, frameMove)), new byte[0], ""));
+        r.pb.attach(b, constant(sha(2), 0.5f, 96_000));
+        Vec3 desk = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
+        List<SongPlayback.ProjectionState> ps = r.pb.projections(r.clk.serverMs());
+        assertEquals(2, ps.size());
+        assertEquals(desk.add(offA).add(frameMove), ps.get(0).worldPos(), "desk + meta offset + frame movement");
+        assertEquals(desk.add(offB), ps.get(1).worldPos());
+        assertEquals(desk.add(offA), r.pb.source(a).position(), "audio at the recorder's spot");
+        assertEquals(desk.add(offB), r.pb.source(b).position());
+        assertEquals(25f, ps.get(0).meta().yaw(), 0f, "yaw from the track meta");
+        assertEquals(30f, ps.get(0).frame().yaw(), 0f, "and per-frame yaw from the timeline");
+        // 停着：空闲姿势，站在录音台 + offset（不含帧移动）
+        r.pb.update(s.withStartedAt(-1));
+        assertEquals(desk.add(offA).add(frameMove), r.pb.projections(r.clk.serverMs()).get(0).worldPos(),
+                "idle pose keeps the first frame's position");
     }
 
-    @Test void projectionsCarrySkinFrameAndPosition() {
+    @Test void projectionsCarrySkinAndFrame() {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false), meta(b, sha(2), 1f, false, false)));
-        r.pb.update(s, Direction.NORTH);
+        r.pb.update(s);
         r.pb.attach(b, constant(sha(2), 0.5f, 96_000));
         assertFalse(r.pb.attach(a, constant(sha(9), 0.5f, 96_000)), "wrong hash is not attached");
         List<SongPlayback.ProjectionState> ps = r.pb.projections(r.clk.serverMs());
@@ -382,9 +392,6 @@ class SongPlaybackTest {
         assertArrayEquals(new byte[]{1, 2, 3}, p.meta().skinPng(), "skin from TrackDataBegin is kept for rendering");
         assertEquals("tex", p.meta().skinTextures());
         assertTrue(p.frame().playing());
-        Vec3 expect = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5).add(SongPlayback.projectionOffset(Direction.NORTH, 1, 2));
-        assertEquals(expect, p.worldPos(), "track 2 of 2");
-        assertEquals(expect, r.pb.source(b).position(), "audio sits at the projection");
     }
 
     // ---------------- 下载与生命周期（SongPlaybacks）
@@ -396,11 +403,11 @@ class SongPlaybackTest {
         final RemoteMix.Bus bus = new RemoteMix.Bus(BLOCK);
         final TrackCache cache = new TrackCache(TrackCache.DEFAULT_CAP_BYTES);
         final List<CustomPacketPayload> sent = new ArrayList<>();
-        final SongPlaybacks m = new SongPlaybacks(sent::add, Runnable::run, cache, sync, clk, bus);
+        final SongPlaybacks m = new SongPlaybacks(sent::add, Runnable::run, cache, sync, bus);
         final Object level = new Object();
         long nowMs = 1_000_000;
 
-        void tick(Vec3 player, SongState... states) { m.tick(nowMs, level, player, List.of(states), NORTH); }
+        void tick(Vec3 player, SongState... states) { m.tick(nowMs, level, player, List.of(states)); }
 
         List<UUID> requested() {
             List<UUID> out = new ArrayList<>();
@@ -579,10 +586,10 @@ class SongPlaybackTest {
         assertNull(g.m.get(DESK));
         assertEquals(0, g.bus.sources().length);
         g.tick(NEAR, st);
-        g.m.tick(g.nowMs, new Object(), NEAR, List.of(), NORTH);   // 换世界
+        g.m.tick(g.nowMs, new Object(), NEAR, List.of());   // 换世界
         assertNull(g.m.get(DESK));
         assertEquals(0, g.bus.sources().length);
-        g.m.tick(g.nowMs, g.level, NEAR, List.of(st), NORTH);
+        g.m.tick(g.nowMs, g.level, NEAR, List.of(st));
         g.m.clear();           // 退出
         assertNull(g.m.get(DESK));
         assertEquals(0, g.bus.sources().length);
