@@ -14,6 +14,7 @@ import dev.riffcraft.jam.net.SongPayloads.TrackRequest;
 import dev.riffcraft.jam.record.Metronome;
 import dev.riffcraft.jam.song.OpusTrackFile;
 import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
@@ -102,8 +103,12 @@ class SongPlaybackTest {
             });
         }
 
+        /** 每块的出声提前量（微秒），−1 = 未知。 */
+        long leadUs = -1;
+
         /** 混一块并把时钟推进同样长。 */
         void block() {
+            bus.setBlockLeadMicros(leadUs);
             bus.mix(out, BLOCK);
             clk.now += 10 * MS;
         }
@@ -175,25 +180,50 @@ class SongPlaybackTest {
 
     // ---------------- 播放状态：停、回到开头、预备拍
 
-    @Test void stopSilencesImmediatelyAndRemovesFromBus() {
+    /** STOP：下一块里 5 ms 淡出到 0（不硬切），之后不出声；下一次 update 才从总线上拿掉。 */
+    @Test void stopFadesOutThenLeavesTheBus() {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
-        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false)));
         r.pb.update(s);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
-        assertEquals(1, r.bus.sources().length);
         assertTrue(r.bus.hasProjectionSource());
-        RemoteMix.MixSource src = r.pb.source(a);
+        r.block();
+        r.pb.update(s.withStartedAt(-1));
+        assertEquals(1, r.bus.sources().length, "still on the bus for the fade-out");
+        r.block();
+        assertTrue(r.has(a));
+        float[] x = r.of(a);
+        assertTrue(x[0] > 0.49f, "fade starts from the playing level");
+        for (int i = 1; i < SongPlayback.RAMP_SAMPLES; i++) {
+            assertTrue(x[i] <= x[i - 1] + 1e-7, "monotonic fade at " + i);
+            assertTrue(x[i - 1] - x[i] <= 0.5f / SongPlayback.RAMP_SAMPLES + 1e-6, "no step at " + i);
+        }
+        for (int i = SongPlayback.RAMP_SAMPLES; i < BLOCK; i++) assertEquals(0f, x[i], 0f, "silent after the fade at " + i);
+        r.block();
+        assertFalse(r.has(a), "silent after the fade");
         r.pb.update(s.withStartedAt(-1));
         assertEquals(0, r.bus.sources().length, "stopped songs do not hold the output device open");
-        assertFalse(src.read(new float[BLOCK], BLOCK), "a read already in flight is silent too");
-        // 停着时投影是空闲姿势
         List<SongPlayback.ProjectionState> ps = r.pb.projections(r.clk.serverMs());
         assertEquals(1, ps.size());
-        assertFalse(ps.get(0).frame().playing());
+        assertFalse(ps.get(0).frame().playing(), "idle pose while stopped");
     }
 
-    @Test void rewindRestartsAtLoopZero() {
+    /** 歌已经在放（PLAY 的状态晚到、走近了才建回放）：从 loop 中间开始出声时 5 ms 淡入。 */
+    @Test void startingMidLoopFadesIn() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 700, List.of(meta(a, sha(1), 1f, false, false))));
+        r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
+        r.block();
+        float[] x = r.of(a);
+        assertTrue(x[0] < 0.01f, "starts from silence: " + x[0]);
+        for (int i = 1; i < SongPlayback.RAMP_SAMPLES; i++) assertTrue(x[i] - x[i - 1] <= 0.5f / SongPlayback.RAMP_SAMPLES + 1e-6);
+        for (int i = SongPlayback.RAMP_SAMPLES; i < BLOCK; i++) assertEquals(0.5f, x[i], 1e-6);
+    }
+
+    /** REWIND：旧位置 5 ms 淡出、新位置（loop 0）5 ms 淡入，交叉过渡，没有台阶。 */
+    @Test void rewindCrossfadesToLoopZero() {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         float[] ramp = new float[96_000];
@@ -202,11 +232,15 @@ class SongPlaybackTest {
         r.pb.update(s);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, ramp, List.of(), new byte[0], ""));
         r.block();
-        assertEquals(48_000 / 96_000f, r.of(a)[0], 5e-4, "1 s into the loop");
-        long now = r.clk.serverMs();
-        r.pb.update(s.withStartedAt(now));   // REWIND：新的开始时刻 = 现在
         r.block();
-        assertEquals(0f, r.of(a)[0], 5e-4, "back at loop position 0");
+        float lastOld = r.of(a)[BLOCK - 1];
+        assertEquals(0.5f + 480 / 96_000f, r.of(a)[0], 5e-4, "1 s into the loop");
+        r.pb.update(s.withStartedAt(r.clk.serverMs()));   // REWIND：新的开始时刻 = 现在
+        r.block();
+        float[] x = r.of(a);
+        assertEquals(lastOld, x[0], 0.01f, "no step at the block boundary");
+        for (int i = 1; i < BLOCK; i++) assertTrue(Math.abs(x[i] - x[i - 1]) < 0.01f, "no step at " + i);
+        assertEquals(300 / 96_000f, x[300], 5e-4, "back at loop position 0 after the crossfade");
     }
 
     /** 录音预备拍：服务器把开始时刻定在将来，已有音轨等到 0 才出声（录音者对着它们叠录）。 */
@@ -236,11 +270,15 @@ class SongPlaybackTest {
 
     // ---------------- 时钟
 
-    /** 同一 loop 位置：声音的起音和时间线里 playing 变 true 的时刻差 < 1 帧（50 ms）。 */
+    /**
+     * 同一 loop 位置：听到起音的时刻和姿势里 playing 变 true 的时刻差 < 1 帧（50 ms）。
+     * 输出提前量 60 ms：声音混完 60 ms 后才听到，姿势也要按"此刻 − 提前量"取，不能比声音早 60 ms。
+     */
     @Test void audioAndTimelineShareClock() {
         Rig r = new Rig();
+        r.leadUs = 60_000;
         UUID a = UUID.randomUUID();
-        int onset = 24_000 + 1234;   // 不在块边界上
+        int onset = 26_400;   // 正好在时间线帧上（姿势在起音那一刻翻成 playing），不在块边界上
         float[] pcm = new float[96_000];
         for (int i = onset; i < pcm.length; i++) pcm[i] = 0.5f;
         List<TimelineFrame> tl = new ArrayList<>();
@@ -257,16 +295,17 @@ class SongPlaybackTest {
             r.block();
             if (audioMs < 0 && r.has(a)) {
                 float[] x = r.of(a);
-                for (int k = 0; k < BLOCK; k++) if (x[k] != 0f) { audioMs = (nowNanos - BASE) / 1e6 + k / 48.0; break; }
+                for (int k = 0; k < BLOCK; k++) if (x[k] != 0f) { audioMs = (nowNanos - BASE) / 1e6 + 60 + k / 48.0; break; }
             }
         }
         assertTrue(audioMs > 0 && poseMs > 0, "both happen: audio " + audioMs + " pose " + poseMs);
+        assertEquals(60_000_000L, r.bus.heardLeadNanos(), 1_000_000);
         assertEquals(audioMs, poseMs, 50.0, "audio onset and timeline playing=true within one 20 Hz frame");
     }
 
     /**
      * 共享时钟：音轨（起音在 loop 0）和节拍器（第 1 拍）都按总线的块服务器时刻定位。输出线程的调用时刻随机晚 0～8 ms、
-     * 一次随机写 480 或 1440 帧；音轨从一开始就在放，节拍器 4 秒后才开（两者在不同的块上锚定），
+     * 一次写 480 或 1440 帧、冷启动一口气排满；音轨从一开始就在放，节拍器 4 秒后才开（两者在不同的块上锚定），
      * 节拍器第 1 拍和音轨第 3 轮的起音仍然相差不超过 1 个样本。
      */
     @Test void trackOnsetAlignsWithMetronomeBeatOneUnderJitter() {
@@ -290,7 +329,7 @@ class SongPlaybackTest {
             r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false))));
             r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, List.of(), new byte[0], ""));
             RemoteMix.MixSource track = r.pb.source(a);
-            Metronome m = new Metronome(r.bus::chunkServerNanos, r.bus::blockLeadMicros);
+            Metronome m = Metronome.onBus(r.bus);   // 和 RecordClient 一样
             List<Long> trackOnsets = new ArrayList<>();
             long[] click = {-1};
             float[] prevTrack = {0f};
@@ -306,25 +345,109 @@ class SongPlaybackTest {
                     for (int k = 0; k < frames; k++) if (block[k] != 0f) { click[0] = chunkStart[0] + k - 1; break; }
                 }
             });
-            float[] out = new float[2 * 1440];
-            long mixed = 0;
+            // OpenAL / WASAPI 式输出：每 30 ms 抽一次、再晚 0～8 ms，冷启动一口气排满；单数种子一次写 480 帧，双数 1440 帧
+            dev.riffcraft.jam.client.FakeOutputDevice dev = new dev.riffcraft.jam.client.FakeOutputDevice(r.bus, 48_000.0, 20_000_000L, 6);
+            dev.writeFrames = seed % 2 == 0 ? 1440 : 480;
+            long pumpBase = r.clk.now;
             boolean started = false;
-            while (click[0] < 0 && mixed < 48_000 * 12) {
-                if (!started && mixed >= 48_000 * 3) {   // 主线程在两次 mix 之间开节拍器：第 3 轮（start + 2 个 loop）
+            while (click[0] < 0 && dev.mixedFrames() < 48_000 * 12) {
+                if (!started && dev.mixedFrames() >= 48_000 * 3) {   // 主线程在两次 pump 之间开节拍器：第 3 轮（start + 2 个 loop）
                     m.start(new Metronome.Schedule(start + 2 * 2000, 60.0 * 48_000 / 120, 0, 4));
                     r.bus.add(m);
                     started = true;
                 }
-                int n = rnd.nextBoolean() ? 480 : 1440;
-                r.clk.now = BASE + mixed * 1_000_000_000L / 48_000 + (long) (rnd.nextDouble() * 8 * MS);
-                r.bus.mix(out, n);
-                mixed += n;
+                r.clk.now = pumpBase + (long) (rnd.nextDouble() * 8 * MS);
+                dev.pump(r.clk.now);
+                pumpBase += 30 * MS;
             }
             assertTrue(click[0] >= 0, "click sounded");
             long nearest = Long.MAX_VALUE;
             for (long t : trackOnsets) if (Math.abs(t - click[0]) < Math.abs(nearest)) nearest = t - click[0];
             assertTrue(trackOnsets.size() >= 3, "track looped: " + trackOnsets);
             assertTrue(Math.abs(nearest) <= 1, "seed " + seed + ": click " + click[0] + " vs track onsets " + trackOnsets);
+        }
+    }
+
+    // ---------------- 端到端：真实的总线路径（OpenAL 式输出设备）
+
+    /** 一台客户端：设备按 ppm 偏快 / 慢，每 30 ms 抽一次（晚 0～jitter ms），冷启动一口气排满。记下每块"听到的时刻 → loop 位置"。 */
+    private static List<long[]> playThroughDevice(double ppm, long seed, int seconds, long jitterNanos) {
+        java.util.Random rnd = new java.util.Random(seed);
+        FakeNanos clk = new FakeNanos();
+        ClockSync sync = syncedClock();
+        RemoteMix.Bus bus = new RemoteMix.Bus(BLOCK);
+        bus.setServerClock(() -> sync.serverNowNanos(clk.now));
+        bus.setListener(new RemoteMix.Listener(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5, 0f, 0f, 0f, 1f));
+        dev.riffcraft.jam.client.FakeOutputDevice dev =
+                new dev.riffcraft.jam.client.FakeOutputDevice(bus, 48_000.0 * (1 + ppm * 1e-6), 20_000_000L, 5);
+        SongPlayback pb = new SongPlayback(DESK, UUID.randomUUID(), sync, bus);
+        UUID a = UUID.randomUUID();
+        float[] ramp = new float[96_000];
+        for (int i = 0; i < ramp.length; i++) ramp[i] = (i + 1) / 96_000f;   // 样本值 = loop 位置 + 1（不为 0）
+        long serverStart = Math.floorDiv(BASE + OFFSET, MS) + 100;
+        pb.update(song(pb.songId(), serverStart, List.of(meta(a, sha(1), 1f, false, false))));
+        pb.attach(a, new TrackCache.Decoded(sha(1), 0, ramp, List.of(), new byte[0], ""));
+        RemoteMix.MixSource src = pb.source(a);
+        List<long[]> heard = new ArrayList<>();   // (听到的真实纳秒, loop 位置)
+        bus.setSourceTap((s, block, frames, has) -> {
+            if (s != src || !has || block[BLOCK - 1] == 0f) return;
+            heard.add(new long[]{dev.heardAt(dev.blockFrame + BLOCK - 1), Math.round(block[BLOCK - 1] * 96_000) - 1});
+        });
+        long pumpBase = BASE;
+        for (long k = 0; k < seconds * 1000L / 30; k++) {
+            clk.now = pumpBase + (long) (rnd.nextDouble() * jitterNanos);
+            dev.pump(clk.now);
+            pumpBase += 30_000_000L;
+        }
+        return heard;
+    }
+
+    /** 某一真实时刻听到的 loop 位置（按最近一块插值，不取模）。 */
+    private static double positionHeardAt(List<long[]> heard, long t, long[] unwrapped) {
+        int lo = 0, hi = heard.size() - 1;
+        while (hi - lo > 1) { int mid = (lo + hi) >>> 1; if (heard.get(mid)[0] <= t) lo = mid; else hi = mid; }
+        return unwrapped[lo] + (t - heard.get(lo)[0]) * 48_000.0 / 1e9;
+    }
+
+    private static long[] unwrap(List<long[]> heard) {
+        long[] u = new long[heard.size()];
+        long add = 0;
+        for (int i = 0; i < u.length; i++) {
+            if (i > 0 && heard.get(i)[1] < heard.get(i - 1)[1]) add += 96_000;
+            u[i] = heard.get(i)[1] + add;
+        }
+        return u;
+    }
+
+    /**
+     * Review Focus 2（真实总线路径）：两台客户端的声卡分别比服务器快 / 慢 100 ppm、调用抖动 0～6 ms，放 10 分钟：
+     * 同一真实时刻两边听到的 loop 位置差 < 10 ms（480 样本），而且每块之间没有跳变。
+     */
+    @Test void twoDriftingClientsStayAligned() {
+        List<long[]> fast = playThroughDevice(+100, 1, 600, 6 * MS), slow = playThroughDevice(-100, 2, 600, 6 * MS);
+        long[] uf = unwrap(fast), us = unwrap(slow);
+        for (List<long[]> h : List.of(fast, slow)) {
+            long[] u = h == fast ? uf : us;
+            for (int i = 1; i < u.length; i++) {
+                long step = u[i] - u[i - 1];
+                assertTrue(Math.abs(step - BLOCK) <= 3, "jump of " + (step - BLOCK) + " samples at block " + i);
+            }
+        }
+        long t0 = Math.max(fast.get(0)[0], slow.get(0)[0]);
+        for (int s = 1; s < 600; s++) {
+            long t = t0 + s * 1_000_000_000L;
+            double d = positionHeardAt(fast, t, uf) - positionHeardAt(slow, t, us);
+            assertTrue(Math.abs(d) < 480, "clients " + d + " samples apart at " + s + " s");
+        }
+    }
+
+    /** 冷启动一口气排满 + 调用抖动 0～8 ms：音轨每块都接着上一块往下放，从不重复、不跳。 */
+    @Test void coldPrefillNeverRepeatsTrackContent() {
+        for (long seed = 1; seed <= 3; seed++) {
+            List<long[]> heard = playThroughDevice(0, seed, 5, 8 * MS);
+            long[] u = unwrap(heard);
+            assertTrue(u.length > 100);
+            for (int i = 1; i < u.length; i++) assertEquals(BLOCK, u[i] - u[i - 1], "seed " + seed + " block " + i);
         }
     }
 
@@ -403,9 +526,13 @@ class SongPlaybackTest {
         final RemoteMix.Bus bus = new RemoteMix.Bus(BLOCK);
         final TrackCache cache = new TrackCache(TrackCache.DEFAULT_CAP_BYTES);
         final List<CustomPacketPayload> sent = new ArrayList<>();
-        final SongPlaybacks m = new SongPlaybacks(sent::add, Runnable::run, cache, sync, bus);
+        final SongPlaybacks m;
         final Object level = new Object();
         long nowMs = 1_000_000;
+
+        Mgr() { this(Runnable::run); }
+
+        Mgr(java.util.concurrent.Executor decoder) { m = new SongPlaybacks(sent::add, decoder, cache, sync, bus); }
 
         void tick(Vec3 player, SongState... states) { m.tick(nowMs, level, player, List.of(states)); }
 
@@ -435,7 +562,7 @@ class SongPlaybackTest {
         assertEquals(2, g.requested().size(), "no duplicate requests while in flight");
         // 一条下载完成后，空出的名额给第 4 条
         Transfer x = Transfer.make(ts.get(1), 440);
-        TrackMeta t1 = meta(ts.get(1).id(), x.sha, 1f, false, false);
+        TrackMeta t1 = x.meta(ts.get(1).id());
         ts.set(1, t1);
         st = state(song(song, 5, ts));
         g.m.clear();
@@ -457,12 +584,14 @@ class SongPlaybackTest {
 
     /** 一条真实的传输数据：Opus 编码的正弦 ++ 时间线。 */
     private record Transfer(byte[] bytes, int timelineLength, String sha) {
-        static Transfer make(TrackMeta m, double hz) {
+        static Transfer make(TrackMeta m, double hz) { return make(m, hz, 96_000); }
+
+        static Transfer make(TrackMeta m, double hz, int samples) {
             OpusCodec.Encoder enc = OpusCodec.encoder(96_000);
             List<byte[]> frames = new ArrayList<>();
             float[] pcm = new float[OpusCodec.FRAME];
             byte[] out = new byte[OpusCodec.MAX_PACKET];
-            for (int f = 0; f < 96_000 / OpusCodec.FRAME; f++) {
+            for (int f = 0; f < samples / OpusCodec.FRAME; f++) {
                 for (int i = 0; i < pcm.length; i++) pcm[i] = (float) (0.4 * Math.sin(2 * Math.PI * hz * (f * pcm.length + i) / 48_000));
                 int n = enc.encode(pcm, out);
                 frames.add(java.util.Arrays.copyOf(out, n));
@@ -476,6 +605,14 @@ class SongPlaybackTest {
         }
 
         List<byte[]> chunks() { return SongPayloads.split(bytes, SongPayloads.CHUNK_BYTES); }
+
+        /** 和这条传输对得上的元数据（哈希、总字节、样本数）。 */
+        TrackMeta meta(UUID id) { return meta(id, bytes.length, 96_000); }
+
+        TrackMeta meta(UUID id, int totalBytes, int samples) {
+            return new TrackMeta(id, UUID.randomUUID(), "p", sha, totalBytes, samples, 1f, false, false,
+                    new Vec3(0, 0, -3), 25f, "", 0, -1, true, new byte[0], "", false);
+        }
 
         TrackDataBegin begin(UUID song, UUID track, String claimedSha) {
             return new TrackDataBegin(song, track, bytes.length, chunks().size(), claimedSha, timelineLength,
@@ -493,7 +630,7 @@ class SongPlaybackTest {
         Mgr g = new Mgr();
         UUID song = UUID.randomUUID(), id = UUID.randomUUID();
         Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
-        TrackMeta t = meta(id, x.sha, 1f, false, false);
+        TrackMeta t = x.meta(id);
         SongState st = state(song(song, g.clk.serverMs() - 100, List.of(t)));
         g.tick(NEAR, st);
         x.deliver(g.m, song, id, g.nowMs);
@@ -512,7 +649,7 @@ class SongPlaybackTest {
         Mgr g = new Mgr();
         UUID song = UUID.randomUUID(), id = UUID.randomUUID();
         Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
-        TrackMeta t = meta(id, x.sha, 1f, false, false);
+        TrackMeta t = x.meta(id);
         SongState st = state(song(song, 5, List.of(t)));
         g.tick(NEAR, st);
         assertEquals(1, g.requested().size());
@@ -558,7 +695,7 @@ class SongPlaybackTest {
         Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
         UUID id2 = UUID.randomUUID();
         Mgr h = new Mgr();
-        TrackMeta t2 = meta(id2, x.sha, 1f, false, false);
+        TrackMeta t2 = x.meta(id2);
         SongState st2 = state(song(song, 5, List.of(t2)));
         h.tick(NEAR, st2);
         h.nowMs += SongPlaybacks.TIMEOUT_MS - 1000;
@@ -567,6 +704,83 @@ class SongPlaybackTest {
         h.tick(NEAR, st2);
         assertEquals(1, h.m.inFlight(), "progress resets the timeout");
         assertEquals(1, h.requested().size());
+    }
+
+    /** TrackDataBegin 自报的总字节和 SongState 里的 meta.bytes 不一致：整条丢掉。 */
+    @Test void beginWithWrongSizeIsRejected() {
+        Mgr g = new Mgr();
+        UUID song = UUID.randomUUID(), id = UUID.randomUUID();
+        Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
+        TrackMeta t = x.meta(id, x.bytes.length + 1, 96_000);
+        SongState st = state(song(song, 5, List.of(t)));
+        g.tick(NEAR, st);
+        assertEquals(1, g.m.inFlight());
+        g.m.onDataBegin(x.begin(song, id, x.sha), g.nowMs);
+        assertEquals(0, g.m.inFlight(), "size differs from the song state");
+    }
+
+    /** 元数据的样本数超过这台的每轨上限（maxTrackSeconds × 48000）：不解码。 */
+    @Test void tooLongTrackIsNotDecoded() {
+        Mgr g = new Mgr();
+        UUID song = UUID.randomUUID(), id = UUID.randomUUID();
+        Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
+        int limit = SongLimits.SECONDS_MIN;
+        TrackMeta t = x.meta(id, x.bytes.length, limit * 48_000 + 1);   // 比上限多 1 个样本
+        SongState st = new SongState(DESK, song(song, 5, List.of(t)), null, RecPhase.IDLE, -1,
+                SongLimits.DEFAULTS.maxTracks(), limit, SongLimits.DEFAULTS.maxBytesPerSong());
+        g.tick(NEAR, st);
+        x.deliver(g.m, song, id, g.nowMs);
+        g.tick(NEAR, st);
+        assertNull(g.cache.get(song, x.sha), "not decoded");
+        assertEquals(0f, maxAbs(g.m.get(DESK), id), 0f);
+    }
+
+    /**
+     * 超时放弃后重试：旧传输迟到的 Begin / 分块不能把重试搞死（新的 Begin 重新开始；同一序号的分块只收一次，
+     * 内容相同时重复的直接丢掉，最后按元数据的哈希校验）。
+     */
+    @Test void lateChunksFromAbandonedTransferDoNotKillRetry() {
+        Mgr g = new Mgr();
+        UUID song = UUID.randomUUID(), id = UUID.randomUUID();
+        Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440, 20 * 48_000);   // 20 秒：好几块
+        TrackMeta t = x.meta(id, x.bytes.length, 20 * 48_000);
+        SongState st = state(song(song, 5, List.of(t)));
+        g.tick(NEAR, st);
+        g.nowMs += SongPlaybacks.TIMEOUT_MS;   // 第一次请求超时，重试
+        g.tick(NEAR, st);
+        assertEquals(2, g.requested().size());
+        List<byte[]> c = x.chunks();
+        assertTrue(c.size() >= 2, "needs several chunks: " + c.size());
+        int half = c.size() / 2;
+        // 旧传输的 Begin 和前一半分块这时才到
+        g.m.onDataBegin(x.begin(song, id, x.sha), g.nowMs);
+        for (int i = 0; i < half; i++) g.m.onDataChunk(new TrackDataChunk(id, i, c.get(i)), g.nowMs);
+        // 新传输的 Begin，旧传输的后一半，新传输的全部
+        g.m.onDataBegin(x.begin(song, id, x.sha), g.nowMs);
+        for (int i = half; i < c.size(); i++) g.m.onDataChunk(new TrackDataChunk(id, i, c.get(i)), g.nowMs);
+        for (int i = 0; i < c.size(); i++) g.m.onDataChunk(new TrackDataChunk(id, i, c.get(i)), g.nowMs);
+        g.tick(NEAR, st);
+        assertNotNull(g.cache.get(song, x.sha), "retry completed");
+        assertTrue(maxAbs(g.m.get(DESK), id) > 0.2f);
+    }
+
+    /** 换世界 / 退出时还在解码的结果：之后才解完也丢掉，不进缓存；也不会卡住之后的请求。 */
+    @Test void clearDiscardsInFlightDecodes() {
+        List<Runnable> jobs = new ArrayList<>();
+        Mgr g = new Mgr(jobs::add);
+        UUID song = UUID.randomUUID(), id = UUID.randomUUID();
+        Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
+        TrackMeta t = x.meta(id, x.bytes.length, 96_000);
+        SongState st = state(song(song, 5, List.of(t)));
+        g.tick(NEAR, st);
+        x.deliver(g.m, song, id, g.nowMs);
+        assertEquals(1, jobs.size(), "decode queued");
+        g.m.clear();
+        jobs.remove(0).run();   // 清掉之后才解完
+        g.sent.clear();
+        g.tick(NEAR, st);
+        assertNull(g.cache.get(song, x.sha), "stale result discarded");
+        assertEquals(List.of(id), g.requested(), "requested again in the new world");
     }
 
     @Test void destroyedWhenDeskRemovedOrStale() {

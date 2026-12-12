@@ -38,8 +38,7 @@ public final class RecordClient {
      * 按总线的共享时钟（块服务器时刻）打拍，和录音台音轨用同一个值，两者逐样本对齐；
      * 对齐时记下总线上那一块的真实提前量（= 录音者听到咔嗒比渲染晚多少）。
      */
-    static final Metronome METRONOME = new Metronome(() -> RemoteMix.global().chunkServerNanos(),
-            () -> RemoteMix.global().blockLeadMicros());
+    static final Metronome METRONOME = Metronome.onBus(RemoteMix.global());
     /** 最近一次在面板上按"录音"的本机毫秒。 */
     private static long recordRequestedMs = Long.MIN_VALUE;
     private static boolean tapAdded;

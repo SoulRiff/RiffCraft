@@ -263,90 +263,97 @@ class RemoteMixTest {
         assertEquals(Long.MIN_VALUE, p.seen.get(0));
     }
 
+    /** 记下每块的块时刻、"块时刻 → 出声"和真正的出声时刻（设备流里的位置）。 */
+    private static final class EarProbe implements RemoteMix.MixSource {
+        final RemoteMix.Bus bus;
+        final FakeOutputDevice dev;
+        /** (块时刻, 块时刻 + 出声提前量, 这次 mix 第 0 帧在设备流里的位置)；第 i 块在设备流里的位置是 i × 480。 */
+        final java.util.List<long[]> seen = new java.util.ArrayList<>();
+        EarProbe(RemoteMix.Bus bus, FakeOutputDevice dev) { this.bus = bus; this.dev = dev; }
+        @Override public boolean read(float[] block, int frames) {
+            long t = bus.chunkServerNanos();
+            seen.add(new long[]{t, t + bus.chunkEarLeadMicros() * 1000L, dev.blockFrame});
+            return false;
+        }
+        @Override public Vec3 position() { return null; }
+    }
+
     /**
-     * 输出线程的调用时刻抖动（每次比理想时刻晚 0～8 ms）、一次写 480 或 1440 帧：总线的时间线按样本数往前走，
-     * 不把抖动传给声源——第一秒之后每块的时刻和理想时刻差在死区（1 ms）内，相邻两块正好差一块的时长。
+     * 输出线程的调用时刻抖动（每 30 ms 一次、再晚 0～8 ms）、冷启动一口气排满 5 块、一次写 480 或 1440 帧：
+     * 块时刻从第一块起就严格每块 +10 ms（不往回拉、不重复），每块的"块时刻 + 出声提前量"正好是它真正出声的时刻。
      */
     @Test void sharedClockIgnoresPacingJitter() {
-        java.util.Random rnd = new java.util.Random(7);
-        RemoteMix.Bus bus = new RemoteMix.Bus(480);
-        long origin = 9_000_000_000L;
-        long[] clock = {0};
-        bus.setServerClock(() -> clock[0]);
-        ChunkClockProbe p = new ChunkClockProbe(bus);
-        bus.add(p);
-        long frames = 0;
-        float[] out = new float[2 * 1440];
-        java.util.List<long[]> pairs = new java.util.ArrayList<>();   // (理想时刻, 块时刻)
-        while (frames < 48_000 * 20) {
-            int n = rnd.nextBoolean() ? 480 : 1440;
-            long ideal = origin + frames * 1_000_000_000L / 48_000;
-            clock[0] = ideal + (long) (rnd.nextDouble() * 8_000_000);
-            int before = p.seen.size();
-            bus.mix(out, n);
-            for (int k = 0; before + k < p.seen.size(); k++) pairs.add(new long[]{ideal + k * 10_000_000L, p.seen.get(before + k)});
-            frames += n;
-        }
-        for (int i = 100; i < pairs.size(); i++) {   // 第 1 秒之后
-            long[] q = pairs.get(i);
-            assertEquals(q[0], q[1], RemoteMix.CLOCK_DEADBAND_NANOS, "chunk " + i);
-            assertEquals(10_000_000, pairs.get(i)[1] - pairs.get(i - 1)[1], 2, "steady step at " + i);
-        }
-    }
-
-    /** 本机声卡比服务器快 / 慢 100 ppm、调用时刻抖动 0～6 ms，放 10 分钟：时间线一直在 2 ms 内，两台之间 < 10 ms，不跳。 */
-    @Test void sharedClockFollowsDriftSmoothly() {
-        double[] fast = simulateBusDrift(+100, 1), slow = simulateBusDrift(-100, 2);
-        for (int s = 2; s < fast.length; s++) {
-            assertTrue(Math.abs(fast[s]) < 2_000_000, "fast client off by " + fast[s] / 1e6 + " ms at " + s + " s");
-            assertTrue(Math.abs(slow[s]) < 2_000_000, "slow client off by " + slow[s] / 1e6 + " ms at " + s + " s");
-            assertTrue(Math.abs(fast[s] - slow[s]) < 10_000_000);
-        }
-    }
-
-    /** 返回每秒检查点上"块时刻 − 那块真正对应的服务器时刻"（纳秒）；同时检查相邻块的步长不跳。 */
-    private static double[] simulateBusDrift(double ppm, long seed) {
-        java.util.Random rnd = new java.util.Random(seed);
-        RemoteMix.Bus bus = new RemoteMix.Bus(480);
-        long origin = 9_000_000_000L;
-        long[] clock = {0};
-        bus.setServerClock(() -> clock[0]);
-        ChunkClockProbe p = new ChunkClockProbe(bus);
-        bus.add(p);
-        double deviceRate = 48_000.0 * (1 + ppm * 1e-6);
-        int seconds = 600;
-        double[] err = new double[seconds];
-        float[] out = new float[960];
-        long prev = Long.MIN_VALUE;
-        for (long i = 0; i < (long) (seconds * deviceRate / 480); i++) {
-            long ideal = origin + (long) (i * 480 / deviceRate * 1e9);   // 这一块真正在服务器时间的什么时候
-            clock[0] = ideal + (long) (rnd.nextDouble() * 6_000_000);
-            bus.mix(out, 480);
-            long got = p.seen.get(p.seen.size() - 1);
-            p.seen.clear();
-            if (prev != Long.MIN_VALUE && i > 100) {
-                long step = got - prev;
-                assertTrue(Math.abs(step - 10_000_000) <= 60_000, "jump of " + (step - 10_000_000) + " ns at block " + i);
+        for (int write : new int[]{480, 1440}) {
+            java.util.Random rnd = new java.util.Random(7);
+            RemoteMix.Bus bus = new RemoteMix.Bus(480);
+            long[] clock = {9_000_000_000L};
+            long origin = clock[0];
+            bus.setServerClock(() -> clock[0]);
+            FakeOutputDevice dev = new FakeOutputDevice(bus, 48_000.0, 20_000_000L, 5);
+            dev.writeFrames = write;
+            EarProbe p = new EarProbe(bus, dev);
+            bus.add(p);
+            long pumpBase = origin;
+            for (int k = 0; k < 700; k++) {   // 约 21 秒
+                clock[0] = pumpBase + (long) (rnd.nextDouble() * 8_000_000);
+                dev.pump(clock[0]);
+                pumpBase += 30_000_000L;
             }
-            prev = got;
-            int sec = (int) (i * 480 / deviceRate);
-            if (sec < seconds) err[sec] = got - ideal;
+            for (int i = 1; i < p.seen.size(); i++) {
+                assertEquals(10_000_000L, p.seen.get(i)[0] - p.seen.get(i - 1)[0], 2, "write " + write + ": step at chunk " + i);
+            }
+            for (int i = 0; i < p.seen.size(); i++) {
+                long heard = dev.heardAt((long) i * 480);   // 第 i 块在设备流里的位置
+                assertEquals(heard, p.seen.get(i)[1], 5_000, "write " + write + ": chunk " + i + " ear lead is exact");
+            }
+            assertEquals(20_000_000L, bus.heardLeadNanos(), 1_000_000, "smoothed heard lead = device latency");
         }
-        return err;
     }
 
-    /** 输出停过一阵（或换了服务器）：时钟差超过 100 ms 直接重新锚定。 */
-    @Test void sharedClockReanchorsAfterGap() {
-        RemoteMix.Bus bus = new RemoteMix.Bus(480);
-        long[] clock = {1_000_000_000L};
-        bus.setServerClock(() -> clock[0]);
-        ChunkClockProbe p = new ChunkClockProbe(bus);
-        bus.add(p);
-        float[] out = new float[960];
-        for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
-        clock[0] += 500_000_000L;
-        bus.mix(out, 480);
-        assertEquals(clock[0], p.seen.get(p.seen.size() - 1));
+    /** 本机声卡比服务器快 / 慢 100 ppm、调用时刻抖动 0～6 ms，放 10 分钟：出声时刻和块时刻之差一直在锚定值 ±2 ms 内，步长不跳。 */
+    @Test void sharedClockFollowsDriftSmoothly() {
+        for (double ppm : new double[]{+100, -100}) {
+            java.util.Random rnd = new java.util.Random(ppm > 0 ? 1 : 2);
+            RemoteMix.Bus bus = new RemoteMix.Bus(480);
+            long[] clock = {9_000_000_000L};
+            bus.setServerClock(() -> clock[0]);
+            FakeOutputDevice dev = new FakeOutputDevice(bus, 48_000.0 * (1 + ppm * 1e-6), 20_000_000L, 5);
+            EarProbe p = new EarProbe(bus, dev);
+            bus.add(p);
+            long pumpBase = clock[0];
+            for (int k = 0; k < 20_000; k++) {   // 600 秒
+                clock[0] = pumpBase + (long) (rnd.nextDouble() * 6_000_000);
+                dev.pump(clock[0]);
+                pumpBase += 30_000_000L;
+            }
+            long k0 = dev.heardAt(0) - p.seen.get(0)[0];
+            for (int i = 1; i < p.seen.size(); i++) {
+                long[] q = p.seen.get(i);
+                long ear = dev.heardAt((long) i * 480) - q[0];
+                assertEquals(k0, ear, 2_000_000, ppm + " ppm: heard − chunk time drifted at chunk " + i);
+                long step = q[0] - p.seen.get(i - 1)[0];
+                assertEquals(10_000_000L, step, 50_000 + 2, ppm + " ppm: no jumps at chunk " + i);
+            }
+        }
+    }
+
+    /** 输出停过一阵（或换了服务器）：差 1 秒以内平滑追，超过 1 秒才直接重新锚定。 */
+    @Test void sharedClockReanchorsOnlyBeyondOneSecond() {
+        for (long gapMs : new long[]{500, 1500}) {
+            RemoteMix.Bus bus = new RemoteMix.Bus(480);
+            long[] clock = {1_000_000_000L};
+            bus.setServerClock(() -> clock[0]);
+            ChunkClockProbe p = new ChunkClockProbe(bus);
+            bus.add(p);
+            float[] out = new float[960];
+            for (int i = 0; i < 10; i++) { bus.mix(out, 480); clock[0] += 10_000_000L; }
+            long before = p.seen.get(p.seen.size() - 1);
+            clock[0] += gapMs * 1_000_000L;
+            bus.mix(out, 480);
+            long step = p.seen.get(p.seen.size() - 1) - before;
+            if (gapMs < 1000) assertEquals(10_000_000L, step, 60_000, "slews, no jump");
+            else assertEquals(clock[0], p.seen.get(p.seen.size() - 1), "jumps");
+        }
     }
 
     @Test void mixAllocatesNothing() {

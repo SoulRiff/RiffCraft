@@ -11,6 +11,7 @@ import dev.riffcraft.jam.net.SongPayloads.TrackDataBegin;
 import dev.riffcraft.jam.net.SongPayloads.TrackDataChunk;
 import dev.riffcraft.jam.net.SongPayloads.TrackRequest;
 import dev.riffcraft.jam.song.OpusTrackFile;
+import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
@@ -41,8 +42,12 @@ import java.util.function.Consumer;
  * <li><b>下载</b>：只请求回放缺、缓存里也没有的音轨；同时最多 {@value #MAX_CONCURRENT} 个请求；
  *     失败（哈希不符、数据被拒、解码失败）或 {@value #TIMEOUT_MS} ms 没有进展时放弃，
  *     距上次请求超过 {@value #RETRY_AFTER_MS} ms（服务器的重复请求窗口是 10 秒）才重试。</li>
- * <li><b>解码</b>：收齐、校验 sha256（和 SongState 里的 TrackMeta 比，不信 TrackDataBegin 自报的）后，
- *     交给后台线程整轨解码成单声道 float PCM；结果经无锁队列交回主线程，放进缓存、装进回放。</li>
+ * <li><b>校验</b>：Begin 自报的哈希、总字节都要和 SongState 里的 TrackMeta 一致；元数据的样本数不能超过这台的
+ *     每轨上限（maxTrackSeconds × 48000）；收齐后按元数据的哈希校验。</li>
+ * <li><b>重试</b>：超时放弃后重试时，旧传输的 Begin / 分块可能迟到。新的 Begin 重新开始拼；同一序号的分块只收第一次
+ *     （同一哈希的数据按同样方式分块，重复的内容相同，直接丢掉），所以迟到的旧数据不会把重试搞死。</li>
+ * <li><b>解码</b>：交给后台线程整轨解码成单声道 float PCM；结果经无锁队列交回主线程，放进缓存、装进回放。
+ *     {@link #clear} 换一代（epoch），之后才解完的旧结果直接丢掉。</li>
  * </ul>
  */
 public final class SongPlaybacks {
@@ -58,23 +63,29 @@ public final class SongPlaybacks {
     private static final class Pending {
         final UUID song;
         final String sha256;
+        final int bytes;
         final int samples;
+        final int maxSamples;
         long lastActivityMs;
         ChunkAssembler asm;
+        /** 当前这次拼装已经收过的分块序号（重复的丢掉）。 */
+        final java.util.BitSet got = new java.util.BitSet();
         int timelineLength;
         byte[] skinPng = new byte[0];
         String skinTextures = "";
 
-        Pending(UUID song, TrackMeta meta, long now) {
+        Pending(UUID song, TrackMeta meta, int maxSamples, long now) {
             this.song = song;
             this.sha256 = meta.sha256();
+            this.bytes = meta.bytes();
             this.samples = meta.samples();
+            this.maxSamples = maxSamples;
             this.lastActivityMs = now;
         }
     }
 
-    /** 解码线程交回主线程的结果：decoded 为 null = 失败。 */
-    private record Done(UUID song, UUID track, TrackCache.Decoded decoded) {}
+    /** 解码线程交回主线程的结果：decoded 为 null = 失败；epoch 不是当前这一代的丢掉。 */
+    private record Done(long epoch, UUID song, UUID track, TrackCache.Decoded decoded) {}
 
     private final Consumer<CustomPacketPayload> send;
     private final Executor decoder;
@@ -88,6 +99,8 @@ public final class SongPlaybacks {
     private final Map<UUID, Long> lastRequest = new HashMap<>();
     private final Set<UUID> decoding = new HashSet<>();
     private final ConcurrentLinkedQueue<Done> done = new ConcurrentLinkedQueue<>();
+    /** 第几代：{@link #clear} 加一，旧一代的解码结果不要。 */
+    private long epoch;
     private Object level;
 
     public SongPlaybacks(Consumer<CustomPacketPayload> send, Executor decoder, TrackCache cache, ClockSync sync,
@@ -133,14 +146,14 @@ public final class SongPlaybacks {
                 playbacks.put(p, pb);
             }
             pb.update(s.song());
-            fill(pb, nowMs, dist(p, player) <= CREATE_RANGE);
+            fill(pb, nowMs, dist(p, player) <= CREATE_RANGE, s.maxTrackSeconds() * Song.SAMPLE_RATE);
         }
     }
 
     private static double dist(BlockPos p, Vec3 player) { return Math.sqrt(p.getCenter().distanceToSqr(player)); }
 
     /** 缺的音轨：缓存里有就直接装；没有就在并发上限内请求（服务器只服务 64 格内的玩家，滞回区里不请求）。 */
-    private void fill(SongPlayback pb, long nowMs, boolean mayRequest) {
+    private void fill(SongPlayback pb, long nowMs, boolean mayRequest, int maxSamples) {
         for (TrackMeta m : pb.missing()) {
             TrackCache.Decoded hit = cache.get(pb.songId(), m.sha256());
             if (hit != null) { pb.attach(m.id(), hit); continue; }
@@ -149,7 +162,7 @@ public final class SongPlaybacks {
             Long last = lastRequest.get(m.id());
             if (last != null && nowMs - last <= RETRY_AFTER_MS) continue;
             lastRequest.put(m.id(), nowMs);
-            pending.put(m.id(), new Pending(pb.songId(), m, nowMs));
+            pending.put(m.id(), new Pending(pb.songId(), m, maxSamples, nowMs));
             send.accept(new TrackRequest(pb.songId(), m.id()));
         }
     }
@@ -177,13 +190,13 @@ public final class SongPlaybacks {
     public void onDataBegin(TrackDataBegin m, long nowMs) {
         Pending p = pending.get(m.trackId());
         if (p == null || !p.song.equals(m.songId())) return;   // 没请求过（或已放弃）：不收
-        if (p.asm != null || !p.sha256.equalsIgnoreCase(m.sha256())) {
-            fail(m.trackId(), p.asm != null ? "duplicate begin" : "sha256 differs from the song state");
-            return;
-        }
+        if (!p.sha256.equalsIgnoreCase(m.sha256())) { fail(m.trackId(), "sha256 differs from the song state"); return; }
+        if (m.totalBytes() != p.bytes) { fail(m.trackId(), "size " + m.totalBytes() + " != " + p.bytes); return; }
+        if (p.samples > p.maxSamples) { fail(m.trackId(), "track longer than the limit: " + p.samples); return; }
         try {
-            // 校验用 SongState 里元数据的哈希，不用对方自报的
+            // 又来一个 Begin = 新的一次传输（重试）：重新开始拼。校验用 SongState 里元数据的哈希，不用对方自报的
             p.asm = new ChunkAssembler(m.totalBytes(), SongPayloads.CHUNK_BYTES, p.sha256, m.chunkCount(), m.totalBytes());
+            p.got.clear();
         } catch (IllegalArgumentException e) {
             fail(m.trackId(), e.getMessage());
             return;
@@ -197,22 +210,25 @@ public final class SongPlaybacks {
     public void onDataChunk(TrackDataChunk m, long nowMs) {
         Pending p = pending.get(m.trackId());
         if (p == null || p.asm == null) return;
+        if (m.index() >= 0 && p.got.get(m.index())) return;   // 重复的（迟到的旧传输）：内容相同，丢掉
         ChunkAssembler.Result r = p.asm.accept(m.index(), m.data());
         p.lastActivityMs = nowMs;
+        if (m.index() >= 0) p.got.set(m.index());
         if (r.rejected()) { fail(m.trackId(), r.reason()); return; }
         if (r.kind() != ChunkAssembler.Kind.DONE) return;
         pending.remove(m.trackId());
         byte[] all = p.asm.result();
         UUID track = m.trackId();
         decoding.add(track);
+        long gen = epoch;
         Runnable job = () -> {
             TrackCache.Decoded d = null;
             try {
-                d = decode(all, p.timelineLength, p.sha256, p.samples, p.skinPng, p.skinTextures);
+                d = decode(all, p.timelineLength, p.sha256, p.samples, p.maxSamples, p.skinPng, p.skinTextures);
             } catch (IOException | RuntimeException e) {
                 RiffCraft.LOG.warn("Cannot decode track {}: {}", track, e.toString());
             }
-            done.add(new Done(p.song, track, d));
+            done.add(new Done(gen, p.song, track, d));
         };
         try {
             decoder.execute(job);
@@ -230,6 +246,7 @@ public final class SongPlaybacks {
     private void drainDecoded() {
         Done d;
         while ((d = done.poll()) != null) {
+            if (d.epoch() != epoch) continue;   // clear 之前开始的：不要
             decoding.remove(d.track());
             if (d.decoded() == null) continue;   // 失败：lastRequest 留着，过了重试间隔再请求
             lastRequest.remove(d.track());
@@ -242,16 +259,16 @@ public final class SongPlaybacks {
 
     /**
      * 整轨解码（后台线程）：bytes = opus 文件 ++ 时间线（后 timelineLength 字节）。
-     * PCM 长度 = 元数据里的样本数（没有就按帧数 × 960），帧不够的部分是静音。
+     * PCM 长度 = 元数据里的样本数（没有就按帧数 × 960），帧不够的部分是静音；超过 maxSamples（这台的每轨上限）不解。
      */
-    static TrackCache.Decoded decode(byte[] bytes, int timelineLength, String sha256, int samples,
+    static TrackCache.Decoded decode(byte[] bytes, int timelineLength, String sha256, int samples, int maxSamples,
                                      byte[] skinPng, String skinTextures) throws IOException {
         if (timelineLength < 0 || timelineLength > bytes.length) throw new IOException("bad timeline length");
         int opusLen = bytes.length - timelineLength;
         OpusTrackFile file = OpusTrackFile.decode(Arrays.copyOfRange(bytes, 0, opusLen));
         List<TimelineFrame> timeline = Timeline.decode(Arrays.copyOfRange(bytes, opusLen, bytes.length));
         long n = samples > 0 ? samples : (long) file.frames().size() * OpusCodec.FRAME;
-        if (n > SongPayloads.MAX_SAMPLES) throw new IOException("track too long: " + n);
+        if (n > Math.min(maxSamples, SongPayloads.MAX_SAMPLES)) throw new IOException("track too long: " + n);
         float[] pcm = new float[(int) n];
         OpusCodec.Decoder dec = OpusCodec.decoder();
         float[] frame = new float[OpusCodec.FRAME];
@@ -271,11 +288,14 @@ public final class SongPlaybacks {
         playbacks.clear();
     }
 
-    /** 换世界 / 退出：销毁全部回放、忘掉进行中的下载（之后到达的分块不收）。 */
+    /** 换世界 / 退出：销毁全部回放、忘掉进行中的下载（之后到达的分块不收）和解码（之后解完的结果丢掉）。 */
     public void clear() {
         destroyAll();
         pending.clear();
         lastRequest.clear();
+        epoch++;
+        decoding.clear();
+        done.clear();
         level = null;
     }
 

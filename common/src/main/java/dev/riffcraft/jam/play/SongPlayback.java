@@ -25,8 +25,12 @@ import java.util.UUID;
  *     （{@link RemoteMix.Bus#chunkServerNanos}）定位——和节拍器用同一个值、不另加输出提前量，
  *     所以录音者听到的节拍器和已有音轨逐样本对齐，录音补偿的前提成立。</li>
  * <li><b>开始时刻</b>：照搬 SongService：startedAtServerMs &lt; 0 = 停；开始时刻在将来（录音预备拍）时到 0 才出声；
- *     REWIND 换了开始时刻，TransportClock 按值比较发现是新歌，直接跳到新的 0。</li>
+ *     REWIND 换了开始时刻，位置直接从新的 0 算起（旧位置淡出、新位置淡入）。</li>
  * <li><b>增益</b>：音量 × 静音 × 独奏（有人独奏时没独奏的为 0），在 {@link #RAMP_SAMPLES} 个样本（5 ms）内线性过渡，避免咔哒。</li>
+ * <li><b>淡入淡出</b>（都是 {@link #RAMP_SAMPLES}）：从 loop 中间开始出声（PLAY 晚到、走近才建回放）淡入；
+ *     开始时刻落在这一块里（第一拍、预备拍结束）不淡入，起音要准；REWIND / 位置跳变时旧位置淡出、新位置淡入；
+ *     STOP 时旧位置淡出，声源留在总线上到下一次 update 再拿掉。</li>
+ * <li><b>姿势</b>：{@link #projections} 按"此刻 − 总线的出声提前量"取帧，和听到的声音对上。</li>
  * </ul>
  * <p>线程：{@link #update}、{@link #attach}、{@link #destroy}、{@link #projections} 在主线程；
  * 各音轨的 read 在输出线程（零分配、无锁、无 I/O，只读 volatile 快照）。
@@ -51,6 +55,8 @@ public final class SongPlayback {
     /** 按歌里的音轨顺序（主线程）。 */
     private final Map<UUID, Track> tracks = new LinkedHashMap<>();
     private volatile Play play;
+    /** 刚 STOP：这一次 update 先不把声源从总线拿掉（输出线程要渲染淡出）。 */
+    private boolean fadingOut;
     private boolean destroyed;
 
     /** sync 只用来判断时钟同步好了没有；位置按 bus 的共享时钟。 */
@@ -87,6 +93,7 @@ public final class SongPlayback {
         for (Track gone : old.values()) bus.remove(gone);
         // 先给各路时钟定好歌，再发布 play，音频线程看到 play 时时钟已经是新的
         if (next != null) for (Track tr : tracks.values()) tr.clock.setSong(next.startedAtServerMs(), next.loopSamples());
+        fadingOut = next == null && play != null;
         play = next;
         syncBus();
     }
@@ -119,22 +126,25 @@ public final class SongPlayback {
         tracks.clear();
     }
 
-    /** 歌在放、数据到了的音轨挂上总线；其余拿掉（停的时候不占着输出设备）。 */
+    /** 歌在放、数据到了的音轨挂上总线；其余拿掉（停的时候不占着输出设备；刚 STOP 的那一次先留着渲染淡出）。 */
     private void syncBus() {
         boolean playing = play != null;
         for (Track t : tracks.values()) {
             if (playing && t.data != null) bus.add(t);
-            else bus.remove(t);
+            else if (!fadingOut || t.data == null) bus.remove(t);
         }
     }
 
     /**
-     * 主线程：每条已有数据的音轨一个投影状态。在放且开始时刻已过：当前 loop 位置的时间线帧；
+     * 主线程：每条已有数据的音轨一个投影状态，按此刻正在听到的位置（此刻 − 总线的出声提前量）取。
+     * 在放且开始时刻已过：当前 loop 位置的时间线帧；
      * 否则（停着 / 预备拍中）：首帧改成 playing = false（空闲姿势）。
      */
     public List<ProjectionState> projections(long serverNowMs) {
         List<ProjectionState> out = new ArrayList<>();
         Play p = play;
+        long lead = bus.heardLeadNanos();   // 声音混完到听到的时间：姿势也晚这么多，和听到的对上
+        if (lead > 0) serverNowMs -= Math.round(lead / 1e6);
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
@@ -187,6 +197,14 @@ public final class SongPlayback {
         // 只在音频线程
         private float gain, rampTarget, rampStep;
         private boolean live;
+        private int fadeIn = RAMP_SAMPLES;           // 淡入进度（= RAMP_SAMPLES 表示没在淡入）
+        private Play lastPlay;                       // 上一块在放的歌、数据、loop 长度
+        private TrackCache.Decoded lastData;
+        private long lastLoop, nextRaw, nextLp;      // 下一块应该从哪儿接着放（不取模 / 取模）
+        private TrackCache.Decoded outData;          // 正在淡出的旧位置
+        private long outLp, outLoop;
+        private float outGain;
+        private int outLeft;
 
         Track(UUID id) {
             this.id = id;
@@ -208,42 +226,74 @@ public final class SongPlayback {
 
         @Override public Vec3 position() { return position; }
 
+        /** 位置不接着上一块（REWIND、换了数据、时间线大跳）的门限：1 ms。追漂移时每块最多差 2～3 个样本，不算。 */
+        private static final long JUMP_SAMPLES = Song.SAMPLE_RATE / 1000;
+
         @Override
         public boolean read(float[] block, int frames) {
             Play p = play;
             TrackCache.Decoded d = data;
-            if (p == null || d == null || !sync.synced() || bus.chunkServerNanos() == Long.MIN_VALUE) {
+            boolean ok = p != null && d != null && sync.synced() && bus.chunkServerNanos() != Long.MIN_VALUE;
+            long raw = 0;
+            if (ok) {
+                raw = clock.nextAudioSample(frames);
+                if (raw + frames <= 0) ok = false;   // 整块都在开始时刻之前（预备拍）
+            }
+            // 旧位置要淡出：停了 / 回到预备拍，或者位置不接着上一块
+            if (live && (!ok || !p.equals(lastPlay) || d != lastData || Math.abs(raw - nextRaw) > JUMP_SAMPLES)) {
+                outData = lastData;
+                outLp = nextLp;
+                outLoop = lastLoop;
+                outGain = gain;
+                outLeft = RAMP_SAMPLES;
                 live = false;
-                return false;
             }
-            long raw = clock.nextAudioSample(frames);
-            if (raw + frames <= 0) { live = false; return false; }   // 整块都在开始时刻之前（预备拍）
             float t = target;
-            if (!live) {   // 刚开始出声：直接用目标增益，不从 0 渐入（第一拍的起音要准）
-                live = true;
-                gain = rampTarget = t;
-                rampStep = 0f;
-            } else if (t != rampTarget) {
-                rampTarget = t;
-                rampStep = (t - gain) / RAMP_SAMPLES;
+            if (ok) {
+                if (!live) {   // 开始出声：开始时刻落在这一块里就不淡入（第一拍的起音要准），从 loop 中间开始就淡入
+                    live = true;
+                    gain = rampTarget = t;
+                    rampStep = 0f;
+                    fadeIn = raw > 0 ? 0 : RAMP_SAMPLES;
+                } else if (t != rampTarget) {
+                    rampTarget = t;
+                    rampStep = (t - gain) / RAMP_SAMPLES;
+                }
+                lastPlay = p;
+                lastData = d;
+                lastLoop = p.loopSamples();
+                nextRaw = raw + frames;
+                nextLp = Math.floorMod(nextRaw, lastLoop);
             }
-            if (gain == 0f && rampTarget == 0f) return false;
-            float[] pcm = d.pcm();
-            long loop = p.loopSamples();
-            long start = d.startSample();
-            long lp = raw >= 0 ? Math.floorMod(raw, loop) : 0;
+            boolean sounding = ok && !(gain == 0f && rampTarget == 0f);
+            if (!sounding && outLeft == 0) return false;
+            float[] pcm = d == null ? null : d.pcm();
+            long loop = p == null ? 1 : p.loopSamples();
+            long start = d == null ? 0 : d.startSample();
+            long lp = sounding && raw >= 0 ? Math.floorMod(raw, loop) : 0;
             for (int i = 0; i < frames; i++) {
                 float v = 0f;
-                if (raw + i >= 0) {
-                    long idx = lp - start;
-                    if (idx >= 0 && idx < pcm.length) v = pcm[(int) idx];
-                    if (++lp == loop) lp = 0;
+                if (sounding) {
+                    if (raw + i >= 0) {
+                        long idx = lp - start;
+                        if (idx >= 0 && idx < pcm.length) v = pcm[(int) idx];
+                        if (++lp == loop) lp = 0;
+                    }
+                    if (gain != rampTarget) {
+                        gain += rampStep;
+                        if ((rampStep > 0f && gain > rampTarget) || (rampStep < 0f && gain < rampTarget) || rampStep == 0f) gain = rampTarget;
+                    }
+                    v *= gain;
+                    if (fadeIn < RAMP_SAMPLES) v *= (float) ++fadeIn / RAMP_SAMPLES;
                 }
-                if (gain != rampTarget) {
-                    gain += rampStep;
-                    if ((rampStep > 0f && gain > rampTarget) || (rampStep < 0f && gain < rampTarget) || rampStep == 0f) gain = rampTarget;
+                if (outLeft > 0) {
+                    float env = (float) --outLeft / RAMP_SAMPLES;
+                    long idx = outLp - outData.startSample();
+                    float[] op = outData.pcm();
+                    if (idx >= 0 && idx < op.length) v += op[(int) idx] * outGain * env;
+                    if (++outLp == outLoop) outLp = 0;
                 }
-                block[i] = v * gain;
+                block[i] = v;
             }
             return true;
         }

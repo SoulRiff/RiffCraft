@@ -47,7 +47,14 @@ public final class Metronome implements RemoteMix.MixSource {
         long endSample() { return beatStart(endBeat - 1) + CLICK_SAMPLES; }
     }
 
+    /**
+     * 跟随总线共享时钟时的重新对齐门限：2 个样本（只容取整误差）。共享时间线追漂移时（最多 ±0.5%）会慢慢偏离样本计数，
+     * 节拍器跟着它走，和录音台音轨（每块都按它定位）始终差不到 2 个样本。
+     */
+    static final long FOLLOW_SAMPLES = 2;
+
     private final LongSupplier serverNowNanos, blockLeadMicros;
+    private final long resyncSamples;
     private volatile Schedule schedule;
     /** 对齐那一块的真实提前量（微秒），−1 = 还没对齐 / 未知。音频线程写，主线程读。 */
     private volatile long anchoredLeadMicros = -1;
@@ -60,8 +67,24 @@ public final class Metronome implements RemoteMix.MixSource {
 
     /** blockLeadMicros：当前混音块的提前量（输出线程调，如 RemoteMix.Bus::blockLeadMicros），零分配。 */
     public Metronome(LongSupplier serverNowNanos, LongSupplier blockLeadMicros) {
+        this(serverNowNanos, blockLeadMicros, RESYNC_SAMPLES);
+    }
+
+    /** resyncSamples：位置和时钟差超过这么多样本就重新对齐（并重新记下提前量）。 */
+    Metronome(LongSupplier serverNowNanos, LongSupplier blockLeadMicros, long resyncSamples) {
         this.serverNowNanos = serverNowNanos;
         this.blockLeadMicros = blockLeadMicros;
+        this.resyncSamples = resyncSamples;
+    }
+
+    /**
+     * 混音总线上的节拍器（客户端用这个）：按总线的共享时钟（块时刻）定位，对齐时记下的是这一块的
+     * "块时刻 → 出声"（{@link RemoteMix.Bus#chunkEarLeadMicros}），正好是录音补偿要的咔嗒到耳朵的延迟。
+     * 共享时间线在追漂移（调速）时会慢慢偏离样本计数：偏出 2 个样本就重新对齐（跳 2～3 个样本，听不出来）、
+     * 重新记下延迟，所以录音冻结时读到的总是当下的值。
+     */
+    public static Metronome onBus(RemoteMix.Bus bus) {
+        return new Metronome(bus::chunkServerNanos, bus::chunkEarLeadMicros, FOLLOW_SAMPLES);
     }
 
     /** 主线程：开始按 s 打拍。 */
@@ -96,7 +119,7 @@ public final class Metronome implements RemoteMix.MixSource {
         Schedule s = schedule;
         if (s == null) { anchored = null; return false; }
         long clock = Math.round((serverNowNanos.getAsLong() - s.startServerMs() * 1_000_000.0) * RATE / 1e9);
-        if (s != anchored || Math.abs(clock - pos) > RESYNC_SAMPLES) {
+        if (s != anchored || Math.abs(clock - pos) > resyncSamples) {
             anchored = s;
             pos = clock;
             anchoredLeadMicros = blockLeadMicros.getAsLong();
