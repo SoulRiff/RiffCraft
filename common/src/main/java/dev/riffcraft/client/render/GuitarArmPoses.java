@@ -24,6 +24,23 @@ import net.minecraft.world.item.ItemStack;
 public final class GuitarArmPoses {
     private GuitarArmPoses() {}
 
+    /** 冻结的动画时刻（纳秒）；Long.MIN_VALUE = 不冻结，用实时。只在渲染线程。 */
+    private static long frozenNanos = Long.MIN_VALUE;
+
+    /**
+     * 把扫弦动画的时刻冻结在 nanos：投影要用同一个姿势画两遍（先只写深度、再画颜色），两遍的手臂必须完全重合，
+     * 否则晃动的手臂在两遍之间差一点点，颜色那遍会被自己的深度挡掉、出现闪烁的缺口。用完必须 {@link #unfreezeTime}。
+     */
+    public static void freezeTime(long nanos) { frozenNanos = nanos; }
+
+    public static void unfreezeTime() { frozenNanos = Long.MIN_VALUE; }
+
+    /** 扫弦动画用的时刻：冻结时为冻结值，否则 System.nanoTime()。 */
+    public static long animNanos() {
+        long f = frozenNanos;
+        return f != Long.MIN_VALUE ? f : System.nanoTime();
+    }
+
     // 坐标约定：xRot 负 = 手臂向前抬；对左臂，yRot 负 = 指向身体外侧（左边），正 = 指向身体内侧
     public static void applyFret(ModelPart p, LivingEntity entity, HumanoidArm arm) {
         float side = arm == HumanoidArm.LEFT ? 1f : -1f;
@@ -35,7 +52,7 @@ public final class GuitarArmPoses {
 
     public static void applyStrum(ModelPart p, LivingEntity entity, HumanoidArm arm) {
         float side = arm == HumanoidArm.RIGHT ? 1f : -1f;
-        float strum = (StrumAnimator.armPitch(levelOf(entity), System.nanoTime() / 1e9) - StrumAnimator.REST)
+        float strum = (StrumAnimator.armPitch(levelOf(entity), animNanos() / 1e9) - StrumAnimator.REST)
                 * PickItem.forceOf(entity.getMainHandItem());   // 厚拨片动作更扎实
         if (entity.getOffhandItem().getItem() instanceof GuitarItem g && g.isAcoustic()) {
             // 木吉他：右肩向外抬（手肘架到琴体上沿），前臂从上往下压到音孔处拨弦
@@ -78,7 +95,7 @@ public final class GuitarArmPoses {
     public static boolean firstPersonGuitar(PoseStack pose, LocalPlayer player, HumanoidArm arm, ItemStack stack,
                                             float equipProcess) {
         boolean playing = ClientAudio.isPlaying() && player.getOffhandItem() == stack;
-        float bob = playing ? (float) Math.sin(System.nanoTime() / 1e9 * 2.0) * 0.006f * ClientAudio.localLevel() : 0f;
+        float bob = playing ? (float) Math.sin(animNanos() / 1e9 * 2.0) * 0.006f * ClientAudio.localLevel() : 0f;
         float lower = playing ? 0f : 0.16f + equipProcess * 0.6f;
         pose.translate(0.36f, -0.70f - lower + bob, -0.92f);
         pose.mulPose(Axis.ZP.rotationDegrees(72f));    // 琴颈指向左边、略微上扬
@@ -91,7 +108,7 @@ public final class GuitarArmPoses {
     public static boolean firstPersonPick(PoseStack pose, LocalPlayer player, HumanoidArm arm, ItemStack stack) {
         if (!ClientAudio.isPlaying() || player.getMainHandItem() != stack) return false;
         float side = arm == HumanoidArm.RIGHT ? 1f : -1f;
-        float strum = (StrumAnimator.armPitch(ClientAudio.localLevel(), System.nanoTime() / 1e9) - StrumAnimator.REST)
+        float strum = (StrumAnimator.armPitch(ClientAudio.localLevel(), animNanos() / 1e9) - StrumAnimator.REST)
                 * PickItem.forceOf(stack);
         pose.translate(0.26f * side, -0.34f + strum * 0.12f, -0.52f);
         pose.mulPose(Axis.ZP.rotationDegrees(-20f * side + strum * 25f));

@@ -47,6 +47,7 @@ public final class ProjectionPlayer extends RemotePlayer implements ProjectionSe
     private final PlayerSkin.Model model;
     private final int ringColor;
     private PlayerSkin cachedSkin;
+    private final ProjectionPose.Walk walk = new ProjectionPose.Walk();
 
     public ProjectionPlayer(ClientLevel level, TrackMeta meta) {
         super(level, new GameProfile(UUID.randomUUID(), meta.recorderName().isEmpty() ? "?" : meta.recorderName()));
@@ -55,11 +56,16 @@ public final class ProjectionPlayer extends RemotePlayer implements ProjectionSe
         this.ringColor = meta.color();
         ResourceLocation name = RiffCraft.id("projection_skin/" + meta.id() + "_" + NEXT_SKIN.getAndIncrement());
         this.skin = new ProjectionSkin(SKINS, name, meta.recorder(), meta.skinPng(), meta.skinTextures());
-        getEntityData().set(DATA_PLAYER_MODE_CUSTOMISATION, ALL_PARTS);
-        ItemStack guitar = GuitarLook.of(meta).toStack();
-        if (!guitar.isEmpty()) {
-            setItemSlot(EquipmentSlot.OFFHAND, guitar);
-            setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(ModRegistry.PICK.get()));
+        try {
+            getEntityData().set(DATA_PLAYER_MODE_CUSTOMISATION, ALL_PARTS);
+            ItemStack guitar = GuitarLook.of(meta).toStack();
+            if (!guitar.isEmpty()) {
+                setItemSlot(EquipmentSlot.OFFHAND, guitar);
+                setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(ModRegistry.PICK.get()));
+            }
+        } catch (RuntimeException e) {
+            skin.close();   // 构造失败：已经注册的皮肤贴图不能漏
+            throw e;
         }
     }
 
@@ -82,7 +88,11 @@ public final class ProjectionPlayer extends RemotePlayer implements ProjectionSe
         yHeadRot = yHeadRotO = p.headYaw();
         yBodyRot = yBodyRotO = p.bodyYaw();
         // 原版按 tickCount + partialTick 做手臂的轻微呼吸摆动；不 tick 的实体要自己推进
-        tickCount = (int) level().getGameTime();
+        long t = level().getGameTime();
+        tickCount = (int) t;
+        // 录音时走动了：腿照远程玩家的方式摆（每个游戏刻按水平位移推进一次），不会滑着走。
+        // 下蹲没有录（TimelineFrame 没有这个字段），投影一直站着。
+        walk.onFrame(t, p.x(), p.z(), walkAnimation);
     }
 
     @Override public void release() { skin.close(); }
@@ -116,18 +126,27 @@ public final class ProjectionPlayer extends RemotePlayer implements ProjectionSe
     static final ProjectionSkin.Backend SKINS = new ProjectionSkin.Backend() {
         @Override
         public ResourceLocation upload(ResourceLocation name, byte[] png) {
-            try (NativeImage raw = NativeImage.read(png)) {
-                int w = raw.getWidth(), h = raw.getHeight();
-                int[] px = new int[w * h];
-                for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = raw.getPixelRGBA(x, y);
-                int[] out = ProjectionSkin.toModern(px, w, h);
+            NativeImage img = null;
+            DynamicTexture tex = null;
+            try {
+                int[] out;
+                try (NativeImage raw = NativeImage.read(png)) {
+                    int w = raw.getWidth(), h = raw.getHeight();
+                    int[] px = new int[w * h];
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = raw.getPixelRGBA(x, y);
+                    out = ProjectionSkin.toModern(px, w, h);
+                }
                 if (out == null) return null;
-                NativeImage img = new NativeImage(64, 64, true);
+                img = new NativeImage(64, 64, true);
                 for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) img.setPixelRGBA(x, y, out[y * 64 + x]);
-                // 在渲染线程构造：DynamicTexture 立即上传
-                Minecraft.getInstance().getTextureManager().register(name, new DynamicTexture(img));
+                // 在渲染线程构造：DynamicTexture 立即上传；构造成功后图归它管（release 时关掉）
+                tex = new DynamicTexture(img);
+                img = null;
+                Minecraft.getInstance().getTextureManager().register(name, tex);
                 return name;
             } catch (Exception e) {
+                if (img != null) img.close();   // 失败：还没交给 DynamicTexture 的图自己关掉
+                if (tex != null) tex.close();   // 注册失败：贴图（连同它的图）也关掉
                 RiffCraft.LOG.debug("Cannot decode recorded skin for projection", e);
                 return null;
             }

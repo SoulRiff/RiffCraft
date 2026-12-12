@@ -50,6 +50,8 @@ public final class ProjectionSet<H extends ProjectionSet.Handle> {
     private final Factory<H> factory;
     private final PlayStates states;
     private final Map<UUID, Entry<H>> live = new HashMap<>();
+    /** sync 里复用的集合（每帧都调，别每帧分配）。 */
+    private final Set<UUID> seen = new HashSet<>();
 
     public ProjectionSet(Factory<H> factory, PlayStates states) {
         this.factory = factory;
@@ -58,7 +60,8 @@ public final class ProjectionSet<H extends ProjectionSet.Handle> {
 
     /** 本帧所有投影状态（所有回放的并集）。 */
     public void sync(Collection<ProjectionState> all) {
-        Set<UUID> seen = new HashSet<>();
+        if (idle(all)) return;
+        seen.clear();
         for (ProjectionState s : all) {
             UUID id = s.meta().id();
             if (!seen.add(id)) continue;
@@ -87,6 +90,9 @@ public final class ProjectionSet<H extends ProjectionSet.Handle> {
             }
         }
     }
+
+    /** 没有投影、这一帧也没有状态：什么都不用做（渲染据此直接返回）。 */
+    public boolean idle(Collection<ProjectionState> all) { return live.isEmpty() && all.isEmpty(); }
 
     public void clear() {
         for (Entry<H> e : live.values()) drop(e);

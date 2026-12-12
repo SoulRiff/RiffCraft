@@ -10,12 +10,14 @@ import dev.riffcraft.jam.play.SongPlayback;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LightTexture;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -36,8 +38,14 @@ import java.util.Map;
  *     顶点 alpha × {@value #ALPHA}；本来不混合的渲染类型（吉他物品的 cutout / solid、背带的 entityCutoutNoCull）
  *     换成同一张图集的半透明类型，于是琴和背带也一起淡。皮肤本来就是 entityTranslucent（PlayerModel 的默认），不用换。
  *     认不出的不混合类型保持原样（只会不透明，不会出错）；加载器特有的类型由加载器用 {@link #translucentAlias} 登记。</li>
+ * <li><b>两遍</b>：先用同一个姿势只写深度（模型几何：皮肤、吉他、背带；颜色不写），再画半透明颜色——
+ *     这样只有最近的那层表面参与混合，模型内部（另一侧的手臂、身体背面、外套层下的底层）不会透出来，皮肤和动作看得清（§14）。
+ *     两遍之间扫弦动画的时刻冻结（{@link GuitarArmPoses#freezeTime}），手臂两遍完全重合。</li>
  * <li><b>脚下光圈</b>：一张生成的柔和圆环贴图（tools/gen_projection.py），直径 {@value #RING_SIZE} 格、
- *     不透明度 {@value #RING_ALPHA}，按录音时吉他的颜色淡淡染色，满亮度。</li>
+ *     不透明度 {@value #RING_ALPHA}，按录音时吉他的颜色淡淡染色。用自己的渲染类型（position_tex_color：只丢弃 alpha = 0，
+ *     柔和的衰减和环内底光都留得住；半透明混合、不写深度、做深度测试、不剔背面），所以不挡后画的水和半透明方块。</li>
+ * <li><b>可以接受的原版行为</b>：F3+B 时投影也画碰撞箱（调试用，无害）；名字牌和真人玩家一样会带队伍颜色 / 计分板分数
+ *     （名字是录音者的，按录音者当前的队伍显示也说得通）。</li>
  * </ul>
  */
 public final class ProjectionRenderer {
@@ -59,6 +67,8 @@ public final class ProjectionRenderer {
                 @Override public void remove(int entityId) { RemoteStates.remove(entityId); }
             });
     private static ClientLevel level;
+    /** 每帧复用的状态列表。 */
+    private static final List<SongPlayback.ProjectionState> FRAME = new ArrayList<>();
 
     /** 不混合的渲染类型 → 同一贴图的半透明类型。 */
     private static final Map<RenderType, RenderType> TRANSLUCENT = new HashMap<>();
@@ -99,12 +109,16 @@ public final class ProjectionRenderer {
             level = lv;
         }
         if (lv == null) return;
+        var playbacks = PlaybackClient.PLAYBACKS.all();
+        if (playbacks.isEmpty() && SET.size() == 0) return;   // 附近没有录音台：什么都不做
         long nanos = System.nanoTime();
         // 没对上时钟时按"还没开始"取（空闲姿势）；这时也不会出声
         long serverNow = ClockClient.SYNC.synced() ? ClockClient.SYNC.serverNowMs(nanos) : Long.MIN_VALUE / 4;
-        List<SongPlayback.ProjectionState> all = new ArrayList<>();
-        for (SongPlayback pb : PlaybackClient.PLAYBACKS.all()) all.addAll(pb.projections(serverNow));
+        List<SongPlayback.ProjectionState> all = FRAME;
+        all.clear();
+        for (SongPlayback pb : playbacks) all.addAll(pb.projections(serverNow));
         SET.sync(all);
+        all.clear();
         if (SET.size() == 0) return;
 
         addDefaults();
@@ -113,7 +127,9 @@ public final class ProjectionRenderer {
         Vec3 look = new Vec3(camera.getLookVector());
         double maxDist = mc.options.getEffectiveRenderDistance() * 16.0;
         Fade fade = new Fade(buffers);
+        DepthOnly depth = new DepthOnly(buffers);
         dispatcher.setRenderShadow(false);   // 投影不投影子，脚下是光圈
+        GuitarArmPoses.freezeTime(nanos);    // 两遍的扫弦姿势完全一样
         try {
             SET.forEach(p -> {
                 double dx = p.getX() - cam.x, dy = p.getY() - cam.y, dz = p.getZ() - cam.z;
@@ -121,13 +137,90 @@ public final class ProjectionRenderer {
                 // 便宜的剔除：在镜头所在平面后面 2 格以外的看不见（近处不剔，免得转头时身体边缘闪）
                 if (dx * look.x + (dy + 1) * look.y + dz * look.z < -2) return;
                 int light = dispatcher.getPackedLightCoords(p, partialTick);
+                // 第一遍只写深度，并且马上画掉（深度要在颜色那遍之前就位）
+                dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, depth, light);
+                depth.flush();
                 dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, fade, light);
                 ring(poseStack, buffers, dx, dy, dz, p.ringColor());
             });
         } finally {
+            GuitarArmPoses.unfreezeTime();
             dispatcher.setRenderShadow(true);
         }
         buffers.endLastBatch();   // 共享缓冲里的（皮肤、光圈）现在就画；固定缓冲（物品图集）跟原版一起画
+    }
+
+    /** 纯函数：哪些几何参与只写深度的第一遍——模型的四边形（皮肤、吉他、背带都是 NEW_ENTITY 格式）；名字牌文字、碰撞箱线不参与。 */
+    static boolean wantsDepthPrepass(VertexFormat format, VertexFormat.Mode mode) {
+        return format == DefaultVertexFormat.NEW_ENTITY && mode == VertexFormat.Mode.QUADS;
+    }
+
+    /** 第一遍：模型几何换成"同样的状态、只写深度"的渲染类型；其余几何丢掉。 */
+    private static final class DepthOnly implements MultiBufferSource {
+        private static final VertexConsumer DISCARD = new Discard();
+        private final MultiBufferSource.BufferSource inner;
+        private final java.util.LinkedHashSet<RenderType> used = new java.util.LinkedHashSet<>();
+
+        DepthOnly(MultiBufferSource.BufferSource inner) { this.inner = inner; }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            RenderType t = type.sortOnUpload() ? type : TRANSLUCENT.getOrDefault(type, type);
+            if (!wantsDepthPrepass(t.format(), t.mode())) return DISCARD;
+            RenderType d = Types.depthOnly(t);
+            used.add(d);
+            return inner.getBuffer(d);
+        }
+
+        void flush() {
+            for (RenderType t : used) inner.endBatch(t);
+            used.clear();
+        }
+    }
+
+    /** 丢掉所有顶点。 */
+    private static final class Discard implements VertexConsumer {
+        @Override public VertexConsumer addVertex(float x, float y, float z) { return this; }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
+        @Override public VertexConsumer setUv(float u, float v) { return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
+    }
+
+    /**
+     * 自己的渲染类型。原版的 RenderType.create 在 Fabric（原版访问权限）上不可见，所以直接用 RenderType 的公开构造函数，
+     * 状态由原版的状态片段组合（这些片段是 protected，子类里能用）。不需要访问加宽。
+     */
+    private abstract static class Types extends RenderType {
+        private Types() { super("riffcraft_types", DefaultVertexFormat.POSITION, VertexFormat.Mode.QUADS, 0, false, false, () -> {}, () -> {}); }
+
+        /** 光圈：position_tex_color（只丢弃 alpha = 0）、半透明混合、只写颜色（不写深度）、深度测试 ≤、不剔背面。 */
+        static final RenderType RING_TYPE = composite("riffcraft_projection_ring", DefaultVertexFormat.POSITION_TEX_COLOR, 256,
+                new TextureStateShard(RING, false, false), new ShaderStateShard(GameRenderer::getPositionTexColorShader),
+                TRANSLUCENT_TRANSPARENCY, LEQUAL_DEPTH_TEST, NO_CULL, COLOR_WRITE);
+
+        private static final Map<RenderType, RenderType> DEPTH = new HashMap<>();
+
+        /** 与 base 同样的状态（贴图、着色器的 alpha 丢弃、剔除、深度测试），但不写颜色、写深度。 */
+        static RenderType depthOnly(RenderType base) {
+            return DEPTH.computeIfAbsent(base, b -> new RenderType("riffcraft_projection_depth", b.format(), b.mode(),
+                    b.bufferSize(), false, false, () -> {
+                        b.setupRenderState();
+                        DEPTH_WRITE.setupRenderState();
+                    }, () -> {
+                        DEPTH_WRITE.clearRenderState();
+                        b.clearRenderState();
+                    }) {});
+        }
+
+        private static RenderType composite(String name, VertexFormat format, int size, RenderStateShard... shards) {
+            return new RenderType(name, format, VertexFormat.Mode.QUADS, size, false, true, () -> {
+                for (RenderStateShard s : shards) s.setupRenderState();
+            }, () -> {
+                for (int i = shards.length - 1; i >= 0; i--) shards[i].clearRenderState();
+            }) {};
+        }
     }
 
     /** 脚下的光圈：水平的一块贴图，略高于地面免得 z-fighting。 */
@@ -140,7 +233,7 @@ public final class ProjectionRenderer {
         poseStack.pushPose();
         poseStack.translate(x, y + 0.02, z);
         PoseStack.Pose pose = poseStack.last();
-        VertexConsumer vc = buffers.getBuffer(RenderType.entityTranslucent(RING));
+        VertexConsumer vc = buffers.getBuffer(Types.RING_TYPE);
         vertex(vc, pose, -h, -h, 0, 0, r, g, b, a);
         vertex(vc, pose, -h, h, 0, 1, r, g, b, a);
         vertex(vc, pose, h, h, 1, 1, r, g, b, a);
@@ -150,8 +243,7 @@ public final class ProjectionRenderer {
 
     private static void vertex(VertexConsumer vc, PoseStack.Pose pose, float x, float z, float u, float v,
                                int r, int g, int b, int a) {
-        vc.addVertex(pose, x, 0, z).setColor(r, g, b, a).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+        vc.addVertex(pose, x, 0, z).setUv(u, v).setColor(r, g, b, a);   // POSITION_TEX_COLOR：满亮度，不受光照
     }
 
     /** 半透明包装：换渲染类型 + 顶点 alpha × ALPHA。 */

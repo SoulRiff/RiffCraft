@@ -294,6 +294,89 @@ class ProjectionStateTest {
         ProjectionSkin s = new ProjectionSkin(b, NAME, UUID.randomUUID(), new byte[0], "prop");
         s.close();
         b.loading.complete(FakeBackend.FROM_PROPERTY);
+        assertTrue(b.uploaded.isEmpty(), "属性路径不注册自己的贴图");
         assertTrue(b.released.isEmpty(), "SkinManager 的贴图归它自己管，不释放");
+        assertEquals(FakeBackend.DEFAULT, assertDoesNotThrow(s::texture), "关掉之后 texture() 安全，退回默认皮肤，不用迟到的结果");
+        // PNG 路径关掉之后也不再返回已释放的贴图
+        FakeBackend b2 = new FakeBackend();
+        ProjectionSkin p = new ProjectionSkin(b2, NAME, UUID.randomUUID(), png(64, 64, 100), "");
+        p.close();
+        assertEquals(List.of(NAME), b2.released);
+        assertEquals(FakeBackend.DEFAULT, p.texture(), "不返回已释放的贴图");
+    }
+
+    // ---------------- 空闲开销
+
+    @Test void idleSyncTouchesNothing() {
+        int[] calls = {0};
+        ProjectionSet<FakeProjection> set = new ProjectionSet<>(m -> { calls[0]++; return null; },
+                new ProjectionSet.PlayStates() {
+                    @Override public void put(int id, boolean playing, int level) { calls[0]++; }
+                    @Override public void remove(int id) { calls[0]++; }
+                });
+        assertTrue(set.idle(List.of()), "没有投影、也没有状态：渲染直接返回");
+        set.sync(List.of());
+        assertEquals(0, calls[0]);
+        assertFalse(set.idle(List.of(state(meta(UUID.randomUUID(), new byte[0], "", "", -1), false, 0, 0, 0, 0, Vec3.ZERO))));
+    }
+
+    // ---------------- 走路动画
+
+    @Test void legsFollowRecordedWalking() {
+        var walk = new net.minecraft.world.entity.WalkAnimationState();
+        ProjectionPose.Walk w = new ProjectionPose.Walk();
+        // 每 tick 走 0.2 格（和真人走路差不多），每 tick 两帧
+        double x = 0;
+        for (long t = 0; t < 20; t++) {
+            w.onFrame(t, x, 0, walk);
+            w.onFrame(t, x + 0.1, 0, walk);   // 同一 tick 的第二帧不推进
+            x += 0.2;
+        }
+        assertTrue(walk.speed() > 0.5f, "在走：腿在摆 " + walk.speed());
+        float pos = walk.position();
+        assertTrue(pos > 1f, "腿的相位在前进");
+        // 和 LivingEntity.calculateEntityAnimation(false) 同式：每 tick 一次 update(min(d × 4, 1), 0.4)
+        var ref = new net.minecraft.world.entity.WalkAnimationState();
+        for (int i = 0; i < 19; i++) ref.update(Math.min(0.2f * 4f, 1f), 0.4f);
+        assertEquals(ref.speed(), walk.speed(), 1e-4);
+        assertEquals(ref.position(), pos, 1e-3);
+        // 站住：速度衰减到几乎为 0
+        for (long t = 20; t < 60; t++) w.onFrame(t, x, 0, walk);
+        assertTrue(walk.speed() < 0.01f, "站住了 " + walk.speed());
+        // loop 回到开头的瞬移（> 1 格 / tick）不算走路
+        var jump = new net.minecraft.world.entity.WalkAnimationState();
+        ProjectionPose.Walk j = new ProjectionPose.Walk();
+        j.onFrame(0, 0, 0, jump);
+        j.onFrame(1, 5, 0, jump);
+        assertEquals(0f, jump.speed(), 1e-6);
+        // 竖直方向不算（和远程玩家一样只看水平位移）
+        var up = new net.minecraft.world.entity.WalkAnimationState();
+        ProjectionPose.Walk u = new ProjectionPose.Walk();
+        u.onFrame(0, 0, 0, up);
+        u.onFrame(1, 0, 0, up);
+        assertEquals(0f, up.speed(), 1e-6);
+    }
+
+    // ---------------- 两遍渲染
+
+    @Test void depthPrepassOnlyForModelGeometry() {
+        assertTrue(ProjectionRenderer.wantsDepthPrepass(com.mojang.blaze3d.vertex.DefaultVertexFormat.NEW_ENTITY,
+                com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS), "皮肤、吉他、背带");
+        assertFalse(ProjectionRenderer.wantsDepthPrepass(com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS), "名字牌文字不写深度");
+        assertFalse(ProjectionRenderer.wantsDepthPrepass(com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_NORMAL,
+                com.mojang.blaze3d.vertex.VertexFormat.Mode.LINES), "F3+B 碰撞箱线");
+    }
+
+    @Test void strumTimeFrozenAcrossPasses() {
+        GuitarArmPoses.freezeTime(123_000_000_000L);
+        try {
+            assertEquals(123_000_000_000L, GuitarArmPoses.animNanos());
+            assertEquals(123_000_000_000L, GuitarArmPoses.animNanos(), "两遍渲染读到同一个时刻，扫弦的手臂两遍完全重合");
+        } finally {
+            GuitarArmPoses.unfreezeTime();
+        }
+        long a = GuitarArmPoses.animNanos();
+        assertTrue(GuitarArmPoses.animNanos() >= a, "解冻后回到实时");
     }
 }
