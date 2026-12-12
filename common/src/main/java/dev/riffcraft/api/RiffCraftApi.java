@@ -44,6 +44,18 @@ public final class RiffCraftApi {
     /** 当前监听（快照数组，音频线程直接遍历，不分配）。 */
     public static AudioTap[] outputTaps() { return taps; }
 
+    // ---------------- 录音台（服务器）
+    /**
+     * 服务器上当前在放的歌（已载入的录音台里开始时刻 ≥ 0 的，含录音预备拍里开始时刻在将来的）。
+     * 返回不可变列表，元素是不可变快照；任何线程都可以调（读的是服务器主线程最近一次发布的快照）。
+     * 不在服务器上（纯客户端、服务器没在运行）时为空列表。开始 / 停止的通知见
+     * {@link dev.riffcraft.api.event.RiffEvents#SONG_PLAYBACK}。
+     */
+    public static List<PlayingSong> currentSongs() {
+        dev.riffcraft.jam.song.SongService s = dev.riffcraft.jam.song.SongService.get();
+        return s == null ? List.of() : s.playingSongs();
+    }
+
     // ---------------- 额外的箱头 / 二合一方块
     /**
      * 附属模组的箱头/二合一方块（{@code AmpHeadBlock} 或其子类）要用 RiffCraft 的箱头方块实体（存旋钮），

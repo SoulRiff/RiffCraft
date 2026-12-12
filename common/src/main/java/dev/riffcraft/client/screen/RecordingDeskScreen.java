@@ -8,6 +8,9 @@ import dev.riffcraft.jam.net.SongPayloads;
 import dev.riffcraft.jam.net.SongPayloads.Op;
 import dev.riffcraft.jam.net.SongPayloads.SongCommand;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.play.PlaybackClient;
+import dev.riffcraft.jam.play.SongPlayback;
+import dev.riffcraft.jam.play.WavExport;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.SongPermissions.Role;
@@ -23,9 +26,12 @@ import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -70,6 +76,9 @@ public class RecordingDeskScreen extends Screen {
     private final PanelKey[] delete = new PanelKey[RecordingDeskLayout.STRIPS];
     private final PanelFader[] faders = new PanelFader[RecordingDeskLayout.STRIPS];
     private EditBox nameBox;
+    private Button export;
+    /** 导出按钮上次设的提示（键 + 参数），没变就不重建 Tooltip。 */
+    private String exportTip = "";
     /** 歌名输入框里用户改过、还没提交的文字（重建控件时保留）；null = 没在改。 */
     private String nameDraft;
     private boolean nameWasFocused, syncingName;
@@ -143,9 +152,8 @@ public class RecordingDeskScreen extends Screen {
         nameBox.setResponder(t -> { if (!syncingName) nameDraft = t; });
 
         Rect ex = layout.get("export");
-        Button export = addRenderableWidget(Button.builder(tr("export"), b -> { })
-                .bounds(ex.x(), ex.y(), ex.w(), ex.h()).tooltip(Tooltip.create(tr("export_soon"))).build());
-        export.active = false;           // Task 11 接上
+        export = addRenderableWidget(Button.builder(tr("export"), b -> pressExport()).bounds(ex.x(), ex.y(), ex.w(), ex.h()).build());
+        exportTip = "";
         Rect dn = layout.get("done");
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> onClose()).bounds(dn.x(), dn.y(), dn.w(), dn.h()).build());
 
@@ -180,6 +188,7 @@ public class RecordingDeskScreen extends Screen {
     /** 按当前状态和自己的角色刷新每个控件：可用 / 压暗、点亮、推子和旋钮的值。 */
     private void refresh(long now) {
         SongState st = state();
+        refreshExport(st);
         if (st == null) {
             for (var w : List.of(rec, play, stop, rew, metro, clear, add, remove, prev, next)) w.active = false;
             tempo.active = bars.active = false;
@@ -226,6 +235,64 @@ public class RecordingDeskScreen extends Screen {
             nameBox.setValue(song.name());
             syncingName = false;
         }
+    }
+
+    /**
+     * 导出按钮：这台的每条音轨本机都解码好了才能按（谁都能导出，文件存在自己电脑上，不查权限）；
+     * 还在下载时提示还差几条；导出进行中压暗并显示"正在导出"（也防止连点开两个）。
+     */
+    private void refreshExport(SongState st) {
+        String tip;
+        Component label = tr("export");
+        if (WavExport.busy()) {
+            export.active = false;
+            label = tr("export_busy");
+            tip = "export_busy";
+        } else if (st == null) {
+            export.active = false;
+            tip = "";
+        } else if (st.song().tracks().isEmpty()) {
+            export.active = false;
+            tip = "export_empty";
+        } else {
+            int missing = missingTracks(st);
+            export.active = missing == 0;
+            tip = missing == 0 ? "export_hint" : "export_downloading:" + missing;
+        }
+        export.setMessage(label);
+        if (tip.equals(exportTip)) return;
+        exportTip = tip;
+        if (tip.isEmpty()) {
+            export.setTooltip(null);
+        } else {
+            int colon = tip.indexOf(':');
+            export.setTooltip(Tooltip.create(colon < 0 ? tr(tip) : tr(tip.substring(0, colon), tip.substring(colon + 1))));
+        }
+    }
+
+    /** 本机还没解码好的音轨数（回放还没建时 = 全部）。 */
+    private int missingTracks(SongState st) {
+        SongPlayback pb = PlaybackClient.PLAYBACKS.get(pos);
+        if (pb == null || !pb.songId().equals(st.song().id())) return st.song().tracks().size();
+        List<WavExport.Input> in = pb.exportInputs();
+        if (in == null) return Math.max(1, pb.missing().size());
+        return Math.max(0, st.song().tracks().size() - in.size());
+    }
+
+    private void pressExport() {
+        SongState st = state();
+        if (st == null || WavExport.busy() || missingTracks(st) != 0) return;
+        SongPlayback pb = PlaybackClient.PLAYBACKS.get(pos);
+        List<WavExport.Input> in = pb == null ? null : pb.exportInputs();
+        if (in == null || in.isEmpty()) return;
+        WavExport.start(st.song().name(), st.song().loopSamples(), in, deskFacing());
+        refreshExport(st);
+    }
+
+    /** 录音台朝向（导出声像用）；方块不在（不该发生）时按朝北算。 */
+    private Direction deskFacing() {
+        BlockState bs = minecraft.level == null ? null : minecraft.level.getBlockState(pos);
+        return bs != null && bs.hasProperty(HorizontalDirectionalBlock.FACING) ? bs.getValue(HorizontalDirectionalBlock.FACING) : Direction.NORTH;
     }
 
     private void showStrip(int i, boolean visible) {

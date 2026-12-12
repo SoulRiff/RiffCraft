@@ -1,6 +1,11 @@
 package dev.riffcraft.jam.song;
 
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.api.PlayingSong;
+import dev.riffcraft.api.RecordedTrack;
+import dev.riffcraft.api.event.RiffEvents;
+import dev.riffcraft.api.event.SongPlaybackEvent;
+import dev.riffcraft.api.event.TrackRecordedEvent;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.LiveAudioRelay;
 import dev.riffcraft.jam.net.SongPayloads;
@@ -29,6 +34,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -53,6 +59,9 @@ import java.util.function.UnaryOperator;
  * "载入时刻即开始时刻"：本次运行里第一次载入一首在放的歌（{@link #register}）时，把 startedAtServerMs
  * 重定为载入时刻，歌从 loop 开头继续放（不保留重启前的 loop 相位）；同一次运行里区块重载再注册不会重定。
  * 录到一半的那一条只在内存里，重启后自然丢弃（上传完成前不写任何文件）。
+ * <p><b>公开 API</b>：音轨保存成功后发 {@link RiffEvents#TRACK_RECORDED}；已登记录音台的开始时刻一变就发
+ * {@link RiffEvents#SONG_PLAYBACK}（集中在 {@link #commit}、登记、注销、转孤立里，定义见 {@link SongPlaybackEvent}），
+ * 同时重建 {@link #playingSongs()} 的快照，所以事件累积的结果和快照总是一致。
  * <p><b>阶段起点（SongState.phaseStartedAtServerMs）</b>：COUNT_IN = 预备拍开始（可能在未来，录音起点 = 它 + 1 小节）；
  * RECORDING = 录音起点；UPLOADING = 录音结束；IDLE = -1。录音长度恒为一轮（歌的 loopSamples）。
  */
@@ -158,15 +167,27 @@ public final class SongService implements SongServerSink {
     private final Map<UUID, Rates> rates = new HashMap<>();
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
     private final TrackServer tracks;
+    /** 维度 id → 世界（只给 API 事件用；测试里返回 null）。 */
+    private final Function<String, ServerLevel> levels;
     private long nextSync;
     private long nextHeartbeat = Long.MIN_VALUE;
+    /** 在放的歌的快照（主线程写，任何线程读）。 */
+    private volatile List<PlayingSong> playing = List.of();
 
     public SongService(SongStore store, Supplier<SongLimits> limits, Broadcaster out) {
+        this(store, limits, out, dim -> null);
+    }
+
+    public SongService(SongStore store, Supplier<SongLimits> limits, Broadcaster out, Function<String, ServerLevel> levels) {
         this.store = store;
         this.limits = limits;
         this.out = out;
+        this.levels = levels;
         this.tracks = new TrackServer(store, TrackServer.DEFAULT_CACHE_BYTES);
     }
+
+    /** 当前在放的歌（不可变列表；{@link dev.riffcraft.api.RiffCraftApi#currentSongs()} 读它）。任何线程可调。 */
+    public List<PlayingSong> playingSongs() { return playing; }
 
     TrackServer trackServer() { return tracks; }
 
@@ -199,6 +220,7 @@ public final class SongService implements SongServerSink {
         Desk d = new Desk(key, song);
         desks.put(key, d);
         bySong.put(songId, d);
+        playbackChanged(d, -1);   // 一首在放的歌登记进来 = 开始
         return true;
     }
 
@@ -212,6 +234,7 @@ public final class SongService implements SongServerSink {
         desks.remove(key);
         bySong.remove(d.songId);
         tracks.evictSong(d.songId);
+        playbackGone(d);
         try {
             store.orphan(d.songId);
         } catch (RuntimeException e) {
@@ -230,6 +253,7 @@ public final class SongService implements SongServerSink {
         desks.remove(key);
         bySong.remove(d.songId);
         tracks.evictSong(d.songId);
+        playbackGone(d);
     }
 
     /**
@@ -523,6 +547,9 @@ public final class SongService implements SongServerSink {
         d.song = next;
         endTake(d);   // 成功：开录时定下的开始时刻保留
         broadcast(d);
+        publishPlaying();   // 音轨数变了
+        RiffEvents.TRACK_RECORDED.post(new TrackRecordedEvent(levels.apply(d.key.dim()), d.key.pos(), d.songId,
+                new RecordedTrack(meta.id(), meta.recorder(), meta.recorderName(), meta.samples()), meta.recorder()));
         return null;
     }
 
@@ -635,8 +662,39 @@ public final class SongService implements SongServerSink {
             RiffCraft.LOG.warn("Cannot save song {}: {}", d.songId, e.toString());
             return "io error";
         }
+        long before = d.song.startedAtServerMs();
         d.song = next;
+        playbackChanged(d, before);
         return null;
+    }
+
+    /** 歌换了之后：开始时刻变了就发 SONG_PLAYBACK；重建在放快照（歌名、音轨数也可能变了）。before = 换之前的开始时刻。 */
+    private void playbackChanged(Desk d, long before) {
+        publishPlaying();
+        long now = d.song.startedAtServerMs();
+        if (now != before && (now >= 0 || before >= 0)) postPlayback(d, now >= 0, Math.max(-1, now));
+    }
+
+    /** 录音台从内存里拿掉（拆掉 / 区块卸载）：在放的话算停止。 */
+    private void playbackGone(Desk d) {
+        publishPlaying();
+        if (d.song.startedAtServerMs() >= 0) postPlayback(d, false, -1);
+    }
+
+    private void postPlayback(Desk d, boolean on, long startedAt) {
+        RiffEvents.SONG_PLAYBACK.post(new SongPlaybackEvent(levels.apply(d.key.dim()), d.key.pos(), d.songId, on, startedAt));
+    }
+
+    private void publishPlaying() {
+        List<PlayingSong> l = new ArrayList<>();
+        for (Desk d : desks.values()) {
+            Song s = d.song;
+            if (s.startedAtServerMs() < 0) continue;
+            l.add(new PlayingSong(d.key.dim(), d.key.pos(), s.id(), s.name(), s.bpm(), s.bars(), s.startedAtServerMs(),
+                    s.loopSamples(), s.tracks().size()));
+        }
+        l.sort(Comparator.comparing(PlayingSong::dimension).thenComparing(PlayingSong::pos));
+        playing = List.copyOf(l);
     }
 
     private void deleteFiles(UUID song, UUID track) {
@@ -736,7 +794,7 @@ public final class SongService implements SongServerSink {
         } catch (RuntimeException e) {
             RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
         }
-        SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server));
+        SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server), dim -> levelOf(server, dim));
         instance = s;
         SongServerSink.install(s);
     }
@@ -755,6 +813,11 @@ public final class SongService implements SongServerSink {
     public static long nowMs() { return System.nanoTime() / 1_000_000L; }
 
     static String dimOf(Level level) { return level.dimension().location().toString(); }
+
+    private static ServerLevel levelOf(MinecraftServer server, String dim) {
+        for (ServerLevel l : server.getAllLevels()) if (dimOf(l).equals(dim)) return l;
+        return null;
+    }
 
     private static PlayerView viewOf(ServerPlayer p) {
         if (p == null) return null;
@@ -790,8 +853,7 @@ public final class SongService implements SongServerSink {
     /** 真服务器的发包出口：同维度、64 格内、客户端有录音台频道的玩家。 */
     private record ServerBroadcaster(MinecraftServer server) implements Broadcaster {
         @Override public Collection<UUID> nearby(DeskKey desk) {
-            ServerLevel level = null;
-            for (ServerLevel l : server.getAllLevels()) if (dimOf(l).equals(desk.dim())) { level = l; break; }
+            ServerLevel level = levelOf(server, desk.dim());
             if (level == null) return List.of();
             Vec3 c = desk.center();
             var net = Platform.get().network();

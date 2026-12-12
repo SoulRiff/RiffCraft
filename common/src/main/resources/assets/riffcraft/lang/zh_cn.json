@@ -548,7 +548,6 @@
  "gui.riffcraft.desk.name": "歌名",
  "gui.riffcraft.desk.name_hint": "歌名（回车保存）",
  "gui.riffcraft.desk.export": "导出 WAV",
- "gui.riffcraft.desk.export_soon": "导出 WAV：下一个版本提供",
  "gui.riffcraft.desk.waiting": "正在连接录音台……",
  "gui.riffcraft.desk.playing": "▶ 播放中 · %s 条音轨",
  "gui.riffcraft.desk.stopped": "■ 已停止 · %s 条音轨",
@@ -569,5 +568,11 @@
  "gui.riffcraft.desk.add_title": "添加附近的玩家",
  "gui.riffcraft.desk.remove_title": "移除乐队成员",
  "gui.riffcraft.desk.nobody_nearby": "附近 16 格内没有其他玩家",
- "gui.riffcraft.desk.no_members": "除队长外还没有成员"
+ "gui.riffcraft.desk.no_members": "除队长外还没有成员",
+ "gui.riffcraft.desk.export_hint": "把一轮 loop 混成立体声 WAV，存到 riffcraft/exports",
+ "gui.riffcraft.desk.export_downloading": "还在下载 %s 条音轨，下载完才能导出",
+ "gui.riffcraft.desk.export_empty": "还没有音轨可以导出",
+ "gui.riffcraft.desk.export_busy": "正在导出……",
+ "gui.riffcraft.desk.export_done": "已导出 WAV：%s（点击打开）",
+ "gui.riffcraft.desk.export_failed": "导出 WAV 失败：%s"
 }

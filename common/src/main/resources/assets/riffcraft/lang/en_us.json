@@ -548,7 +548,6 @@
  "gui.riffcraft.desk.name": "Song name",
  "gui.riffcraft.desk.name_hint": "Song name (Enter to save)",
  "gui.riffcraft.desk.export": "Export WAV",
- "gui.riffcraft.desk.export_soon": "Export WAV: coming in the next update",
  "gui.riffcraft.desk.waiting": "Connecting to the desk...",
  "gui.riffcraft.desk.playing": "▶ Playing · %s tracks",
  "gui.riffcraft.desk.stopped": "■ Stopped · %s tracks",
@@ -569,5 +568,11 @@
  "gui.riffcraft.desk.add_title": "Add a nearby player",
  "gui.riffcraft.desk.remove_title": "Remove a band member",
  "gui.riffcraft.desk.nobody_nearby": "No other players within 16 blocks",
- "gui.riffcraft.desk.no_members": "No members besides the leader yet"
+ "gui.riffcraft.desk.no_members": "No members besides the leader yet",
+ "gui.riffcraft.desk.export_hint": "Mix one loop to a stereo WAV in riffcraft/exports",
+ "gui.riffcraft.desk.export_downloading": "Downloading %s tracks; export when they finish",
+ "gui.riffcraft.desk.export_empty": "No tracks to export yet",
+ "gui.riffcraft.desk.export_busy": "Exporting...",
+ "gui.riffcraft.desk.export_done": "Exported WAV: %s (click to open)",
+ "gui.riffcraft.desk.export_failed": "WAV export failed: %s"
 }

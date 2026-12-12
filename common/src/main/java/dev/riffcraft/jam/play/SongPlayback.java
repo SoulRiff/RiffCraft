@@ -26,7 +26,7 @@ import java.util.UUID;
  *     所以录音者听到的节拍器和已有音轨逐样本对齐，录音补偿的前提成立。</li>
  * <li><b>开始时刻</b>：照搬 SongService：startedAtServerMs &lt; 0 = 停；开始时刻在将来（录音预备拍）时到 0 才出声；
  *     REWIND 换了开始时刻，位置直接从新的 0 算起（旧位置淡出、新位置淡入）。</li>
- * <li><b>增益</b>：音量 × 静音 × 独奏（有人独奏时没独奏的为 0），在 {@link #RAMP_SAMPLES} 个样本（5 ms）内线性过渡，避免咔哒。</li>
+ * <li><b>增益</b>：{@link #gainOf}（音量 × 静音 × 独奏，有人独奏时没独奏的为 0；导出 WAV 也用它），在 {@link #RAMP_SAMPLES} 个样本（5 ms）内线性过渡，避免咔哒。</li>
  * <li><b>淡入淡出</b>（都是 {@link #RAMP_SAMPLES}）：从 loop 中间开始出声（PLAY 晚到、走近才建回放）淡入；
  *     开始时刻落在这一块里（第一拍、预备拍结束）不淡入，起音要准；REWIND / 位置跳变时旧位置淡出、新位置淡入；
  *     STOP 时旧位置淡出，声源留在总线上到下一次 update 再拿掉。</li>
@@ -78,14 +78,13 @@ public final class SongPlayback {
         // 音轨：按歌里的顺序重建映射，删掉没了的
         Map<UUID, Track> old = new LinkedHashMap<>(tracks);
         tracks.clear();
-        boolean anySolo = false;
-        for (TrackMeta t : song.tracks()) anySolo |= t.solo();
+        boolean anySolo = anySolo(song.tracks());
         Vec3 base = deskBase();
         for (TrackMeta m : song.tracks()) {
             Track tr = old.remove(m.id());
             if (tr == null) tr = new Track(m.id());
             tr.setMeta(m);
-            tr.target = m.muted() || (anySolo && !m.solo()) ? 0f : Math.max(0f, m.volume());
+            tr.target = gainOf(m, anySolo);
             Vec3 at = base.add(m.offset());
             if (!at.equals(tr.position)) tr.position = at;   // 录音者站的地方（声音也从这里出）
             tracks.put(m.id(), tr);
@@ -98,6 +97,31 @@ public final class SongPlayback {
         fadingOut = next == null && play != null;
         play = next;
         syncBus();
+    }
+
+    /** 有没有哪条在独奏（有就只放独奏的）。 */
+    public static boolean anySolo(List<TrackMeta> tracks) {
+        for (TrackMeta t : tracks) if (t.solo()) return true;
+        return false;
+    }
+
+    /** 一条音轨的增益：静音为 0；有人独奏时没独奏的为 0；否则是音量（不小于 0）。回放和导出 WAV 共用这一条规则。 */
+    public static float gainOf(TrackMeta m, boolean anySolo) {
+        return m.muted() || (anySolo && !m.solo()) ? 0f : Math.max(0f, m.volume());
+    }
+
+    /**
+     * 主线程：导出 WAV 用的快照——每条音轨的元数据和解码好的数据，按歌里的顺序；有任何一条还没有数据时为 null。
+     * 解码数据不可变，可以交给后台线程。
+     */
+    public List<WavExport.Input> exportInputs() {
+        List<WavExport.Input> out = new ArrayList<>();
+        for (Track t : tracks.values()) {
+            TrackCache.Decoded d = t.data;
+            if (d == null) return null;
+            out.add(new WavExport.Input(t.meta, d));
+        }
+        return out;
     }
 
     /** 录音台方块底面中心。 */

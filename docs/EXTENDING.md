@@ -55,6 +55,9 @@ RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 | 新拨片 | `new PickItem(props, 厚度mm)` | 拨弦姿势自动生效；厚度影响拨弦动作 |
 | 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（`RiffEvents.STRING_WEAR.register(...)`，服务器） | 可取消、可改磨损量 |
 | 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（`RiffEvents.PLAY_STATE.register(...)`，服务器） | 开始/停止、电平 0–15，已限速 |
+| 录音台录好一条音轨 | 事件 `TrackRecordedEvent`（`RiffEvents.TRACK_RECORDED.register(...)`，服务器） | 音轨文件和 song.json 都写好后每条触发一次；被拒、写盘失败、作废不触发；带世界、录音台坐标、歌 UUID、`RecordedTrack`（id、录音者、名字、采样数）、录音者 UUID |
+| 录音台的歌开始/停止 | 事件 `SongPlaybackEvent`（`RiffEvents.SONG_PLAYBACK.register(...)`，服务器） | 开始时刻一变就触发，定义见下；带世界、坐标、歌 UUID、`isPlaying()`、`getStartedAtServerMs()`（停止为 −1） |
+| 现在在放哪些歌 | `RiffCraftApi.currentSongs()`（服务器） | 不可变 `List<PlayingSong>`（维度 id、坐标、歌 UUID、歌名、BPM、小节数、开始时刻、loop 采样数、轨数）；任何线程可调；没有服务器时为空 |
 | 读/写物品状态 | 数据组件（§8）：`ModRegistry.STRINGS`、`STRAP`、`PEDAL_SETTINGS`、`GUITAR_SPEC`… | 用 `StringsItem.restring(stack)` 上满弦 |
 
 示例（附属模组里的效果器）：
@@ -72,6 +75,18 @@ public static final DeferredItem<PedalItem> FLANGER_ITEM =
 示例（输出监听，做游戏内录音）：
 ```java
 RiffCraftApi.addOutputTap((mono, n, gl, gr, sr) -> myRingBuffer.write(mono, n));   // 音频线程：只拷贝
+```
+
+**录音台事件的细节**（J2 新增，API 版本仍是 2：只加不改）：
+- 三个录音台接口都只在服务器上有意义，事件在服务器主线程同步触发。和其他 `RiffEvents` 一样，监听器抛异常只记日志，不影响后面的监听器，也不影响录音台本身（上传照样成功、播放照样开始）。
+- **"在放"的定义**：每首歌存一个开始时刻（loop 位置 0 对应的服务器单调时钟毫秒，`System.nanoTime() / 1_000_000`，不是墙钟），≥ 0 = 在放，−1 = 停。已载入的录音台开始时刻一变就发一次 `SONG_PLAYBACK`，所以按 (维度, 坐标) 累积事件，结果总和 `currentSongs()` 一致：
+  - `playing = true`：播放键 / 红石上升沿让停着的歌开始；"回到开头"（新的开始时刻）；停着的歌按"录音"时为了让 loop 0 对齐录音起点定下的开始时刻（可能在将来，预备拍后才出声）；区块载入时登记一首在放的歌（服务器重启后从头接着放）。已经在放时再按播放、红石再给信号，不发。
+  - `playing = false`：停止键 / 红石下降沿；录音作废时恢复成原来停着的状态；拆掉录音台或区块卸载时这首歌正在放。
+  - 写盘失败（命令被拒）时状态没变，不发。
+```java
+RiffEvents.TRACK_RECORDED.register(e -> LOGGER.info("{} recorded {} samples at {}", e.getRecorder(), e.getTrack().samples(), e.getPos()));
+RiffEvents.SONG_PLAYBACK.register(e -> { if (e.isPlaying()) startLights(e.getLevel(), e.getPos()); else stopLights(e.getPos()); });
+for (PlayingSong s : RiffCraftApi.currentSongs()) { /* s.bpm()、s.startedAtServerMs()…… */ }
 ```
 
 **把别的声音混进玩家听到的世界声（`RemoteMix`，客户端）**：联机演奏声就是走这条路。附属模组（比如以后的 Loop 投影、鼓机）实现 `dev.riffcraft.jam.client.RemoteMix.MixSource`，用 `RemoteMix.addSource(src)` 加入、`RemoteMix.removeSource(src)` 移除。混音器按 `position()` 做距离衰减（线性平方、范围 48 格）和左右声像，再输出到独立的 OpenAL 设备，不需要声卡。
@@ -370,7 +385,7 @@ public interface JackHost {
 
 ## 11. 附属模组 API：已有与后续
 
-已有（API 版本 2）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
+已有（API 版本 2）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块、`currentSongs()`）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`/`TrackRecordedEvent`/`SongPlaybackEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
 
 后续可考虑（需要时再做，欢迎 PR）：
 1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
