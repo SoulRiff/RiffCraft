@@ -1,80 +1,127 @@
 # RiffCraft
 
-**Plug your real electric guitar into Minecraft.** Play live through your audio interface — pedals, amps and cabinets included — and hear your tone right there in the world.
+**Plug your real guitar into Minecraft.** Play live through your audio interface: your signal runs through in-game pedals, amp heads and cabinets, comes out of the speakers in the world, and in multiplayer your friends nearby hear it live too.
 
-NeoForge 1.21.1 / Fabric 1.21.1 · Java 21 · v0.1.1 · [中文说明](README.md)
+[![Release](https://img.shields.io/github/v/release/SoulRiff/RiffCraft?label=download)](https://github.com/SoulRiff/RiffCraft/releases/latest)
+![Minecraft 1.21.1](https://img.shields.io/badge/Minecraft-1.21.1-62B47A)
+![NeoForge | Fabric](https://img.shields.io/badge/loader-NeoForge%20%7C%20Fabric-informational)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## Features
+[中文](README.md) · English
 
-- **77 guitars** (23 models in their factory finishes), electric and acoustic. Every brand and model is a tribute name, and the shapes are measured from real photos and openly licensed outlines. Hover for a quick summary, hold Shift for the full spec sheet.
-- **Playing**: guitar in your off hand, pick in your main hand, right-click to play. Proper playing poses and strumming in first and third person; press the footswitch key to stomp a pedal (Space on NeoForge, G on Fabric); press **K** for audio settings (device, channel, buffer, level meter, latency estimate and "My guitar's pickup").
-- **12 pedals**: overdrive, two distortions, fuzz, compressor, chorus, phaser, auto-wah, delay, reverb, noise gate and a tuner (mutes your output and shows the note on screen).
-- **5 amps**: a British head in the JCM800 spirit, an American clean combo (Twin-style), a class-A combo (AC30-style), a high-gain head (Rectifier-style) and a thick British head (Rockerverb-style), plus 4x12 cabinets. The tube modelling runs 4x oversampled for a smooth, non-digital breakup.
-- **Pickup matching**: tell the game what pickups your real guitar has, and each in-game model gets its own pickup character.
-- **Acoustic body simulation**: acoustic models add a body voicing for their shape (dreadnought, jumbo or cutaway GA): air resonance, top resonance, high-end sparkle and short in-body reflections, so your electric DI sounds like an acoustic.
-- **Real cabling**: instrument, patch and speaker cables are sagging cable entities; three pedalboard sizes; a wireless receiver; and if the signal breaks, the game tells you where.
-- **Strings & straps**: guitars need strings to play, and the strings wear out with use, so restring whenever you like. Sixteen strap colours, visible on the guitar.
-- **Display**: guitar stand, wall hanger and glass display case.
-- **Hardware-style UIs**: amp and pedal screens are the actual front panels, with knobs you drag.
-- **Shaders**: every texture ships LabPBR normal and specular maps; works with shader packs and vanilla-style PBR resource packs.
-- **Live multiplayer audio**: when another player strums, you hear their *processed* guitar in real time if you are nearby (48 blocks by default), with distance fade and left/right panning. Listeners **don't need an audio interface**; ordinary headphones or speakers are enough. The "Other players" group in the **K** menu lets you switch it on or off, set the volume (0-200%), mute individual players, and shows the output status.
-  - Nearby players hear you too while you play. The first time your playing is sent on a server, a chat message tells you once; to stop it, turn off "Let nearby players hear me" under **K** → Other players (nothing is encoded or uploaded then). A singleplayer world that isn't open to LAN never encodes or uploads.
-  - Server owners can switch it off or tune it in `config/riffcraft-server.json` (`liveAudio`: `enabled`, `range`, `maxBytesPerSecond`). `range` is 8-48 blocks (values outside are clamped, because the client's distance fade reaches zero at 48). Each player receives at most the 8 nearest players at once.
-  - 0.1.0 and 0.1.1 can join each other (on both NeoForge and Fabric); live audio only works when both have 0.1.1.
-  - Bluetooth tip: don't use a headset's own microphone as the input. That puts it in hands-free "call mode" with poor sound and high latency. Use your interface or the built-in mic as input and keep the headset for output only; the K menu shows a warning when it detects this.
-- Six pick gauges, survival recipes and block drops.
-- **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to the output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
+| Head + 4x12 cabinets | Pedalboard | Guitars |
+|:---:|:---:|:---:|
+| ![Full stack](docs/preview/full_stack.png) | ![Pedalboard](docs/preview/pedalboard.png) | ![Guitars](docs/acoustic_preview.png) |
 
-## What you need
+---
 
-- An audio interface (or any input your computer sees) and a guitar.
-- **Avoid echo**: turn off Direct Monitor on your interface, don't run external amp sims or IRs, send a clean DI signal, and use headphones if you can.
-- macOS asks for microphone permission the first time (System Settings → Privacy & Security → Microphone). On Windows, turn on "Let desktop apps access your microphone".
-- For shaders: Sodium + Iris and any LabPBR shader pack (use the NeoForge builds on NeoForge; on Fabric, Sodium 0.6+ already implements the Fabric Rendering API, so the LEDs glow without Indium).
+## Quick start
 
-## Windows low-latency audio (WASAPI)
+1. Download the jar for your loader from [Releases](https://github.com/SoulRiff/RiffCraft/releases/latest) and drop it into `.minecraft/mods`:
+   | File | Loader | Also needs |
+   |---|---|---|
+   | `riffcraft-neoforge-1.21.1-<version>.jar` | NeoForge 1.21.1 | — |
+   | `riffcraft-fabric-1.21.1-<version>.jar` | Fabric Loader ≥ 0.16.14 | Fabric API |
+2. Plug your guitar into your audio interface, start the game and press **K**: pick the input device and channel, and check that the level meter moves.
+3. **Guitar in your off hand, pick in your main hand, right-click to play.** Cable the guitar into pedals and an amp, and the sound comes out of the cabinet.
 
-On Windows the native WASAPI backend is the default ("Backend: auto"). On a USB interface with exclusive mode the round trip is about **22 ms**, against roughly 100 ms on the old OpenAL path.
+> You need a guitar and an input your computer can see (an audio interface is best). Headphones beat speakers, since they avoid feedback.
+> To avoid hearing yourself twice, turn off your interface's Direct Monitor, don't run an external amp sim or IR, and send a clean DI signal.
+> macOS asks for microphone permission the first time; on Windows, turn on "Let desktop apps access your microphone".
 
-- For exclusive output, pick the interface **explicitly as Output** in the K menu (leaving Output on Default never goes exclusive). Exclusive mode is used only when your guitar output device is **not** the one Minecraft plays its own sound through, so game audio is never taken away or muted. When they are the same device, output falls back to shared low-latency (about a 10 ms period). You can switch exclusive mode off in the K menu at any time.
-- Recommended setup: a wired interface plus headphones, game sound on a different device (Options → Music & Sounds → Output Device), Direct Monitor off on the interface, and no Bluetooth headset microphone.
-- Crash protection: before WASAPI starts, a lock file (`config/riffcraft-wasapi.lock`) is written and removed after a few stable seconds. If the previous run crashed inside WASAPI, this launch uses OpenAL instead and tells you once in chat.
-- Any failure falls back to OpenAL rather than crashing the game. The K menu has a **Retry WASAPI** button, so after changing or replugging a device you don't need to restart.
-- Unstable exclusive mode (constant crackle) is detected automatically in the first seconds of playing: that device falls back to shared low-latency and is remembered until you press **Retry WASAPI** in the K menu. When exclusive capture starts, the input is muted for about 0.8 s (to skip the interface's start-up noise) and then fades in.
+## What's inside
 
-## Build
+**Instruments**
+- **77 guitars** (23 models in their factory finishes), electric and acoustic. Every brand and model is a tribute name, and the shapes are measured from real photos and openly licensed outlines. Hover for a summary, hold Shift for the full spec sheet.
+- Playing poses and strumming in first and third person; six pick gauges.
+- **Strings wear out**: a guitar needs strings to play, and they wear with use, so restring now and then. **Sixteen strap colours**, visible on the guitar.
+- **Pickup matching**: tell the game in the K menu what pickups your real guitar has, and each in-game model gets its own pickup character.
+- **Acoustic body simulation**: acoustic models add a voicing for their body shape (dreadnought, jumbo or cutaway GA), with air resonance, top resonance, high-end sparkle and short in-body reflections, so an electric DI sounds like an acoustic.
+
+**Pedals and amps**
+- **12 pedals**: overdrive, two distortions, fuzz, compressor, chorus, phaser, auto-wah, delay, reverb, noise gate and a tuner (mutes the output and shows the note on screen). Stomp them with the footswitch key (Space on NeoForge, G on Fabric).
+- **5 amps**: a British head in the JCM800 spirit, an American clean combo (Twin-style), a class-A combo (AC30-style), a high-gain head (Rectifier-style) and a thick British head (Rockerverb-style), plus 4x12 cabinets. The tube modelling runs 4x oversampled, so the breakup doesn't sound digital.
+- **Hardware-style screens**: amp and pedal screens are the actual front panels, with knobs you drag.
+
+**Cables and display**
+- Instrument, patch and speaker cables hang and sag; three pedalboard sizes; a wireless receiver; and if the signal breaks, the game tells you which link is broken.
+- Guitar stand, wall hanger and glass display case.
+- Survival recipes and block drops.
+
+**Graphics**
+- Every texture ships LabPBR normal and specular maps, so shader packs and vanilla-style PBR resource packs work.
+
+**Multiplayer and addons**
+- **Live multiplayer audio**: hear nearby players' processed guitars in real time (see below).
+- **Open API** (v2, shared by both loaders): addons can add pedals, amps and guitars, insert processing into the signal chain (loopers, recording), and listen to output and play events. See [docs/EXTENDING.md](docs/EXTENDING.md) §0.
+
+## Live multiplayer audio
+
+- When another player strums, you hear their **processed** guitar live if you're nearby (48 blocks by default), with distance fade and left/right panning. **Listeners don't need an audio interface**; ordinary headphones or speakers are enough.
+- **K** → "Other players": an on/off switch, volume (0–200%), per-player mute, and the output status.
+- **Privacy**: nearby players hear you too while you play. The first time your playing is sent on a server, chat tells you once. Turn off "Let nearby players hear me" and nothing is encoded or uploaded. A singleplayer world that isn't open to LAN never uploads.
+- **Server owners**: switch it off or tune it in `config/riffcraft-server.json` under `liveAudio` (`enabled`, `range` 8–48 blocks, `maxBytesPerSecond`). Each player hears at most the 8 nearest players at once.
+- **Versions**: 0.1.0 and 0.1.1 can join each other; live audio needs 0.1.1 on both sides.
+- **Bluetooth headsets**: don't use the headset's own microphone as the input. That switches it to hands-free "call mode", with poor sound and high latency. The K menu warns you when it spots this.
+
+## Low-latency audio on Windows (WASAPI)
+
+On Windows the native WASAPI backend is the default ("Backend: Auto"). With a USB interface in exclusive mode the round trip is about **22 ms**, against roughly 100 ms on the old OpenAL path.
+
+- **For exclusive mode**, pick your interface **explicitly as Output** in the K menu (leaving Output on Default never goes exclusive). Exclusive mode is only used when the guitar output is **not** the device Minecraft plays through, so game sound is never taken away. When they're the same device, output switches to shared low-latency (about a 10 ms period).
+- **Recommended setup**: a wired interface and headphones, with game sound on a different device (Options → Music & Sounds → Output Device).
+- **Failures never crash the game**: any failure falls back to OpenAL. After changing or replugging a device, press **Retry WASAPI** in the K menu instead of restarting.
+- If exclusive mode crackles constantly, this is detected in the first seconds of playing: that device switches to shared low-latency and is remembered until you press "Retry WASAPI". When exclusive capture starts, the input stays muted for about 0.8 s and then fades in, to skip the interface's start-up noise.
+- Crash guard: if the previous run crashed inside WASAPI (lock file `config/riffcraft-wasapi.lock`), this launch uses OpenAL and tells you once.
+
+## Troubleshooting
+
+| Symptom | Try this |
+|---|---|
+| The level meter doesn't move | Check the input device and channel in the K menu, and the macOS / Windows microphone permission |
+| You hear yourself twice / echo | Turn off Direct Monitor on the interface; don't also run an external amp sim |
+| High latency | On Windows, use a wired interface picked as Output for exclusive mode; avoid Bluetooth; the K menu shows a latency estimate |
+| Constant crackle | Raise the buffer in the K menu; on Windows it falls back to shared low-latency automatically, or press "Retry WASAPI" |
+| Can't hear other players | Both sides need 0.1.1; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
+
+## Shaders and Fabric notes
+
+- **Shaders**: on NeoForge, use Sodium + the NeoForge build of Iris. On Fabric, use Sodium 0.6+ and Iris; Sodium 0.6+ implements the Fabric Rendering API, so LEDs glow without Indium. Any LabPBR shader pack works.
+- **Differences on Fabric**:
+  - The footswitch key defaults to **G**, because Fabric has no key-conflict context. Rebinding it to Space breaks either jumping or the footswitch.
+  - LEDs and gem lights glow through the Fabric Rendering API, which needs vanilla's Indigo or Sodium 0.6+.
+  - Guitar displays skip frustum culling on Fabric (the distance limit still applies).
+
+## In development
+
+The next version adds a **recording desk**: gather around one desk and record a loop song together, one track each. Every track leaves behind a "projected player" that replays the take in sync with its sound. The design is in `docs/superpowers/specs/`.
+
+## Building from source
 
 ```bash
 ./gradlew :neoforge:runClient   # dev client (NeoForge)
 ./gradlew :fabric:runClient     # dev client (Fabric)
-./gradlew build                 # builds both jars; drop the one for your loader into .minecraft/mods:
-#   neoforge/build/libs/riffcraft-neoforge-1.21.1-0.1.1.jar
-#   fabric/build/libs/riffcraft-fabric-1.21.1-0.1.1.jar
+./gradlew build                 # both jars: neoforge/build/libs/, fabric/build/libs/
 ```
-- **NeoForge**: NeoForge 1.21.1. **Fabric**: Fabric Loader 0.16.14 or newer, and Fabric API (nothing else is required).
-- Layout: `common/` (all game code and assets) plus `neoforge/` and `fabric/`; see [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0.
-- Settings live in `config/riffcraft-client.json`. An old `riffcraft-client.toml` is migrated once on first launch and left untouched.
 
-### Known differences on Fabric
-- The footswitch key defaults to **G**, because Fabric has no key-conflict context. If you rebind it to Space, either jumping or the footswitch will stop working, since only one mapping per key fires.
-- LEDs and gem lights glow through the Fabric Rendering API. This needs a renderer that implements the Fabric Rendering API: vanilla's Indigo, or Sodium 0.6+.
-- Guitar displays skip frustum culling on Fabric (the distance limit still applies).
-
-Assets (models, textures, language files, recipes) are produced by the Python generators in `tools/` (Python 3 + Pillow).
+- Java 21. Layout: `common/` (all game code and assets) plus `neoforge/` and `fabric/`; see [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) §0.
+- Models, textures, language files and recipes are produced by the Python generators in `tools/` (Python 3 + Pillow), never hand-painted.
+- Settings live in `config/riffcraft-client.json`. An old `riffcraft-client.toml` is migrated once on first launch and left in place.
 
 ## Docs
 
 | Document | What's inside |
 |---|---|
-| [docs/EXTENDING.md](docs/EXTENDING.md) | Addon API and how to add guitars, pedals, amps and new devices; where a looper, drum machine or Create integration would plug in |
-| [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | Architecture, the audio engine, a porting checklist for other versions/loaders, lessons learned |
+| [docs/EXTENDING.md](docs/EXTENDING.md) | Addon API; adding guitars, pedals, amps and new devices; where a looper, drum machine or Create integration would plug in |
+| [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | Architecture, the audio engine, a porting checklist for other versions and loaders, lessons learned |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Rules and test commands for contributors |
 | [CREDITS.md](CREDITS.md) | Asset sources and licences |
 
-(Most docs are written in Chinese with English headings; English contributions to the docs are very welcome.)
+Most docs are written in Chinese with English headings; English contributions to the docs are very welcome.
 
 ## License
 
 [MIT](LICENSE), except headstock outline data derived from CC BY-SA sources (see [CREDITS.md](CREDITS.md)), which stays CC BY-SA.
+Live audio bundles Concentus (a pure-Java Opus port, BSD-3-style licence).
 
-Live jam audio bundles Concentus (a pure-Java Opus port, BSD-3-style licence); see [CREDITS.md](CREDITS.md).
+Made by Kai (SoulRiff). Issues and pull requests welcome.
