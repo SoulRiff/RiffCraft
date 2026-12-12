@@ -1,12 +1,10 @@
 package dev.riffcraft.jam.record;
 
-import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.api.RiffCraftApi;
 import dev.riffcraft.client.ClientAudio;
 import dev.riffcraft.client.play.StrumAnimator;
 import dev.riffcraft.client.render.GuitarPose;
-import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.jam.client.DeskClient;
 import dev.riffcraft.jam.client.DeskStates;
 import dev.riffcraft.jam.client.LiveJam;
@@ -16,9 +14,7 @@ import dev.riffcraft.jam.net.SongPayloads.SongState;
 import dev.riffcraft.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 
 /**
  * 客户端录音总装（仅客户端；由 {@code ClientHooks} 在登录 / 登出 / 每 tick 调用）。
@@ -134,16 +130,9 @@ public final class RecordClient {
 
     /** 录音开始时的吉他外观与皮肤。 */
     private static TrackRecorder.Look look(Minecraft mc, Player me) {
-        ItemStack g = GuitarPose.guitarStack(me);
-        String id = g.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(g.getItem()).toString();
-        int color = 0;
-        boolean strung = false;
-        if (g.getItem() instanceof GuitarItem gi) {
-            if (gi.entry() != null && gi.entry().colors().length > 0) color = gi.entry().colors()[0];
-            strung = gi.isLegacy() || g.has(ModRegistry.STRINGS.get());
-        }
-        var strap = g.get(ModRegistry.STRAP.get());
+        // 外观映射与投影构造手里的琴互为逆映射，见 GuitarLook
+        dev.riffcraft.jam.song.GuitarLook g = dev.riffcraft.jam.song.GuitarLook.of(GuitarPose.guitarStack(me));
         RecorderSkin.Skin skin = RecorderSkin.capture(mc);
-        return new TrackRecorder.Look(id, color, strap == null ? -1 : strap.getId(), strung, skin.png(), skin.textures(), skin.slim());
+        return new TrackRecorder.Look(g.guitarId(), g.color(), g.strapColor(), g.strung(), skin.png(), skin.textures(), skin.slim());
     }
 }

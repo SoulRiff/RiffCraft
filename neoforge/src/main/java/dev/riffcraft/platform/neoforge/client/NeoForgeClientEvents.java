@@ -28,7 +28,14 @@ public final class NeoForgeClientEvents {
     public static final class ModBus {
         @SubscribeEvent
         public static void setup(FMLClientSetupEvent e) {
-            e.enqueueWork(() -> ClientHooks.registerItemProperties(ItemProperties::register));
+            e.enqueueWork(() -> {
+                ClientHooks.registerItemProperties(ItemProperties::register);
+                // 模型 JSON 的 render_type cutout 在 NeoForge 上画成 layered cutout：投影的琴要换成半透明才能跟着淡
+                var translucent = net.minecraft.client.renderer.Sheets.translucentItemSheet();
+                ClientHooks.projectionTranslucentAlias(net.neoforged.neoforge.client.NeoForgeRenderTypes.ITEM_LAYERED_CUTOUT.get(), translucent);
+                ClientHooks.projectionTranslucentAlias(net.neoforged.neoforge.client.NeoForgeRenderTypes.ITEM_LAYERED_CUTOUT_MIPPED.get(), translucent);
+                ClientHooks.projectionTranslucentAlias(net.neoforged.neoforge.client.NeoForgeRenderTypes.ITEM_LAYERED_SOLID.get(), translucent);
+            });
         }
 
         @SubscribeEvent
@@ -99,6 +106,13 @@ public final class NeoForgeClientEvents {
         @SubscribeEvent
         public static void tick(ClientTickEvent.Post e) {
             ClientHooks.onClientTick();
+        }
+
+        @SubscribeEvent
+        public static void renderStage(net.neoforged.neoforge.client.event.RenderLevelStageEvent e) {
+            if (e.getStage() == net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+                ClientHooks.renderAfterEntities(e.getPoseStack(), e.getCamera(), e.getPartialTick().getGameTimeDeltaPartialTick(false));
+            }
         }
 
         @SubscribeEvent

@@ -57,6 +57,9 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer instanceof PlayerRenderer r) helper.register(new GuitarBodyLayer(r));
         });
+        // RenderLevelStageEvent.Stage.AFTER_ENTITIES → WorldRenderEvents.AFTER_ENTITIES（投影乐手）
+        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(ctx -> ClientHooks.renderAfterEntities(
+                ctx.matrixStack(), ctx.camera(), ctx.tickCounter().getGameTimeDeltaPartialTick(false)));
         // RegisterColorHandlersEvent.Item
         ColorProviderRegistry.ITEM.register(ClientHooks::itemColor, ClientHooks.guitars());
         // RegisterGuiLayersEvent.registerAboveAll → HudRenderCallback（在原版 HUD 之后画）

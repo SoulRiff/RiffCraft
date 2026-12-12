@@ -173,6 +173,22 @@ public final class ClientHooks {
         CreativeSections.afterRender(screen, g);
     }
 
+    // ---------------- 世界渲染
+
+    /** 世界渲染的 AFTER_ENTITIES 阶段（NeoForge RenderLevelStageEvent / Fabric WorldRenderEvents）：画投影乐手。 */
+    public static void renderAfterEntities(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.Camera camera,
+                                           float partialTick) {
+        if (pose == null) pose = new com.mojang.blaze3d.vertex.PoseStack();   // 阶段给的是以镜头为原点的单位矩阵
+        dev.riffcraft.client.render.ProjectionRenderer.render(pose, camera, partialTick,
+                Minecraft.getInstance().renderBuffers().bufferSource());
+    }
+
+    /** 加载器特有的不混合物品渲染类型 → 半透明类型（投影的琴跟着淡）。 */
+    public static void projectionTranslucentAlias(net.minecraft.client.renderer.RenderType from,
+                                                  net.minecraft.client.renderer.RenderType to) {
+        dev.riffcraft.client.render.ProjectionRenderer.translucentAlias(from, to);
+    }
+
     // ---------------- 生命周期
 
     public static void onClientTick() {
@@ -271,6 +287,7 @@ public final class ClientHooks {
 
     public static void onLogout() {
         ClientAudio.shutdown();
+        dev.riffcraft.client.render.ProjectionRenderer.clear();   // 先拿掉投影（释放皮肤贴图），再清演奏状态
         RemoteStates.clear();
         LiveJam.onLogout();
         dev.riffcraft.jam.clock.ClockClient.onLogout();

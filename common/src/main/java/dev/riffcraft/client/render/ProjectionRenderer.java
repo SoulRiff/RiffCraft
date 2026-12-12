@@ -1,0 +1,187 @@
+package dev.riffcraft.client.render;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.riffcraft.RiffCraft;
+import dev.riffcraft.client.play.RemoteStates;
+import dev.riffcraft.jam.clock.ClockClient;
+import dev.riffcraft.jam.play.PlaybackClient;
+import dev.riffcraft.jam.play.SongPlayback;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.Sheets;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 投影乐手的渲染（世界渲染的 AFTER_ENTITIES 阶段，两个加载器经 ClientHooks 转发到 {@link #render}；只在渲染线程）。
+ * <ul>
+ * <li><b>更新</b>：每帧从所有回放取 {@link SongPlayback#projections}（已按"听到的时刻"取帧，姿势和声音对上），
+ *     交给 {@link ProjectionSet}：建 / 拆 {@link ProjectionPlayer}、跟姿势、在 {@link RemoteStates} 里登记演奏状态和电平。</li>
+ * <li><b>画</b>：EntityRenderDispatcher 照画真人玩家一样画（PlayerRenderer + GuitarBodyLayer + 手臂姿势），不画影子；
+ *     只画渲染距离内的、不在镜头正后方的投影。</li>
+ * <li><b>半透明</b>：原版玩家渲染不收透明度，这里用最不侵入的办法——包一层 {@link MultiBufferSource}（{@link Fade}）：
+ *     顶点 alpha × {@value #ALPHA}；本来不混合的渲染类型（吉他物品的 cutout / solid、背带的 entityCutoutNoCull）
+ *     换成同一张图集的半透明类型，于是琴和背带也一起淡。皮肤本来就是 entityTranslucent（PlayerModel 的默认），不用换。
+ *     认不出的不混合类型保持原样（只会不透明，不会出错）；加载器特有的类型由加载器用 {@link #translucentAlias} 登记。</li>
+ * <li><b>脚下光圈</b>：一张生成的柔和圆环贴图（tools/gen_projection.py），直径 {@value #RING_SIZE} 格、
+ *     不透明度 {@value #RING_ALPHA}，按录音时吉他的颜色淡淡染色，满亮度。</li>
+ * </ul>
+ */
+public final class ProjectionRenderer {
+    private ProjectionRenderer() {}
+
+    /** 投影的不透明度。 */
+    public static final float ALPHA = 0.7f;
+    /** 光圈直径（格）与不透明度。 */
+    public static final float RING_SIZE = 0.9f;
+    public static final float RING_ALPHA = 0.25f;
+    /** 没有颜色（旧式吉他 / 没拿琴）时光圈的颜色：偏冷的淡白。 */
+    static final int RING_DEFAULT = 0xD8E4FF;
+    private static final ResourceLocation RING = RiffCraft.id("textures/misc/projection_ring.png");
+
+    private static final ProjectionSet<ProjectionPlayer> SET = new ProjectionSet<>(ProjectionRenderer::create,
+            new ProjectionSet.PlayStates() {
+                @Override public void put(int entityId, boolean playing, int level) { RemoteStates.update(entityId, playing, level); }
+
+                @Override public void remove(int entityId) { RemoteStates.remove(entityId); }
+            });
+    private static ClientLevel level;
+
+    /** 不混合的渲染类型 → 同一贴图的半透明类型。 */
+    private static final Map<RenderType, RenderType> TRANSLUCENT = new HashMap<>();
+    private static boolean defaultsAdded;
+
+    private static ProjectionPlayer create(dev.riffcraft.jam.song.TrackMeta meta) {
+        return new ProjectionPlayer(level, meta);
+    }
+
+    /** 加载器登记它自己的物品渲染类型（如 NeoForge 按模型 render_type 用的 layered cutout）对应的半透明类型。 */
+    public static void translucentAlias(RenderType from, RenderType to) { TRANSLUCENT.put(from, to); }
+
+    private static void addDefaults() {
+        if (defaultsAdded) return;
+        defaultsAdded = true;
+        ResourceLocation blocks = TextureAtlas.LOCATION_BLOCKS;
+        RenderType itemTranslucent = Sheets.translucentItemSheet();
+        TRANSLUCENT.putIfAbsent(Sheets.cutoutBlockSheet(), itemTranslucent);
+        TRANSLUCENT.putIfAbsent(Sheets.solidBlockSheet(), itemTranslucent);
+        TRANSLUCENT.putIfAbsent(RenderType.entityCutout(blocks), itemTranslucent);
+        TRANSLUCENT.putIfAbsent(RenderType.entitySolid(blocks), itemTranslucent);
+        TRANSLUCENT.putIfAbsent(RenderType.entitySmoothCutout(blocks), itemTranslucent);
+        TRANSLUCENT.putIfAbsent(RenderType.entityCutoutNoCull(blocks), RenderType.entityTranslucent(blocks));   // 背带
+    }
+
+    /** 换世界 / 退出：拿掉全部投影（注销演奏状态、释放皮肤贴图）。 */
+    public static void clear() {
+        SET.clear();
+        level = null;
+    }
+
+    /** AFTER_ENTITIES：poseStack 是阶段给的（以镜头为原点），buffers 是世界渲染的主缓冲。 */
+    public static void render(PoseStack poseStack, Camera camera, float partialTick, MultiBufferSource.BufferSource buffers) {
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel lv = mc.level;
+        if (lv != level) {
+            SET.clear();
+            level = lv;
+        }
+        if (lv == null) return;
+        long nanos = System.nanoTime();
+        // 没对上时钟时按"还没开始"取（空闲姿势）；这时也不会出声
+        long serverNow = ClockClient.SYNC.synced() ? ClockClient.SYNC.serverNowMs(nanos) : Long.MIN_VALUE / 4;
+        List<SongPlayback.ProjectionState> all = new ArrayList<>();
+        for (SongPlayback pb : PlaybackClient.PLAYBACKS.all()) all.addAll(pb.projections(serverNow));
+        SET.sync(all);
+        if (SET.size() == 0) return;
+
+        addDefaults();
+        EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+        Vec3 cam = camera.getPosition();
+        Vec3 look = new Vec3(camera.getLookVector());
+        double maxDist = mc.options.getEffectiveRenderDistance() * 16.0;
+        Fade fade = new Fade(buffers);
+        dispatcher.setRenderShadow(false);   // 投影不投影子，脚下是光圈
+        try {
+            SET.forEach(p -> {
+                double dx = p.getX() - cam.x, dy = p.getY() - cam.y, dz = p.getZ() - cam.z;
+                if (dx * dx + dy * dy + dz * dz > maxDist * maxDist) return;
+                // 便宜的剔除：在镜头所在平面后面 2 格以外的看不见（近处不剔，免得转头时身体边缘闪）
+                if (dx * look.x + (dy + 1) * look.y + dz * look.z < -2) return;
+                int light = dispatcher.getPackedLightCoords(p, partialTick);
+                dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, fade, light);
+                ring(poseStack, buffers, dx, dy, dz, p.ringColor());
+            });
+        } finally {
+            dispatcher.setRenderShadow(true);
+        }
+        buffers.endLastBatch();   // 共享缓冲里的（皮肤、光圈）现在就画；固定缓冲（物品图集）跟原版一起画
+    }
+
+    /** 脚下的光圈：水平的一块贴图，略高于地面免得 z-fighting。 */
+    private static void ring(PoseStack poseStack, MultiBufferSource buffers, double x, double y, double z, int color) {
+        int c = color == 0 ? RING_DEFAULT : color;
+        // 克制：吉他颜色和白色各一半，别太艳
+        int r = (((c >> 16) & 0xFF) + 255) / 2, g = (((c >> 8) & 0xFF) + 255) / 2, b = ((c & 0xFF) + 255) / 2;
+        int a = Math.round(255 * RING_ALPHA);
+        float h = RING_SIZE / 2;
+        poseStack.pushPose();
+        poseStack.translate(x, y + 0.02, z);
+        PoseStack.Pose pose = poseStack.last();
+        VertexConsumer vc = buffers.getBuffer(RenderType.entityTranslucent(RING));
+        vertex(vc, pose, -h, -h, 0, 0, r, g, b, a);
+        vertex(vc, pose, -h, h, 0, 1, r, g, b, a);
+        vertex(vc, pose, h, h, 1, 1, r, g, b, a);
+        vertex(vc, pose, h, -h, 1, 0, r, g, b, a);
+        poseStack.popPose();
+    }
+
+    private static void vertex(VertexConsumer vc, PoseStack.Pose pose, float x, float z, float u, float v,
+                               int r, int g, int b, int a) {
+        vc.addVertex(pose, x, 0, z).setColor(r, g, b, a).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+    }
+
+    /** 半透明包装：换渲染类型 + 顶点 alpha × ALPHA。 */
+    private static final class Fade implements MultiBufferSource {
+        private final MultiBufferSource inner;
+
+        Fade(MultiBufferSource inner) { this.inner = inner; }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            RenderType t = type.sortOnUpload() ? type : TRANSLUCENT.getOrDefault(type, type);
+            return new AlphaConsumer(inner.getBuffer(t));
+        }
+    }
+
+    /** 只改颜色的 alpha，其余原样转发。 */
+    private record AlphaConsumer(VertexConsumer out) implements VertexConsumer {
+        @Override public VertexConsumer addVertex(float x, float y, float z) { out.addVertex(x, y, z); return this; }
+
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) {
+            out.setColor(r, g, b, Math.round(a * ALPHA));
+            return this;
+        }
+
+        @Override public VertexConsumer setUv(float u, float v) { out.setUv(u, v); return this; }
+
+        @Override public VertexConsumer setUv1(int u, int v) { out.setUv1(u, v); return this; }
+
+        @Override public VertexConsumer setUv2(int u, int v) { out.setUv2(u, v); return this; }
+
+        @Override public VertexConsumer setNormal(float x, float y, float z) { out.setNormal(x, y, z); return this; }
+    }
+}
