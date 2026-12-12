@@ -68,8 +68,9 @@ class LiveJamOutputTest {
         assertEquals(STOP, LiveJam.outputAction(false, true, false, true, false, 0, true), "logout still closes");
         assertEquals(NONE, LiveJam.outputAction(true, true, false, false, false, 0, false));
         // 面板关了：总线上没别的声源就立刻关；有（附近有人在弹 / 在录音）就留着
-        assertTrue(LiveJam.closeWhenUnwarmed(true, false));
-        assertFalse(LiveJam.closeWhenUnwarmed(true, true));
-        assertFalse(LiveJam.closeWhenUnwarmed(false, false));
+        assertTrue(LiveJam.closeWhenUnwarmed(true, false, false));
+        assertFalse(LiveJam.closeWhenUnwarmed(true, true, false));
+        assertFalse(LiveJam.closeWhenUnwarmed(false, false, false));
+        assertFalse(LiveJam.closeWhenUnwarmed(true, false, true), "a record is pending: keep the warmed device");
     }
 }

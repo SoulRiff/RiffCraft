@@ -135,6 +135,8 @@ public final class WasapiRemoteStream {
     private PeriodPlan plan;
     private int buffer, left, right;
     private long streamLatHns, latMicros;
+    /** 渲染线程：正在混的这一块到出声的提前量（微秒），renderWake 在混音前写。 */
+    private long leadMicros = -1;
     /** GetStreamLatency 成功了（失败时估计里不含流延迟）。 */
     private boolean latencyKnown = true;
     private String deviceName = "", deviceId, lowLatencyWhy;
@@ -430,9 +432,10 @@ public final class WasapiRemoteStream {
         if (pad <= 0 && wasAtCap) starvesAtCap++;
         if (n <= 0) return S_OK;
         if (n > buffer) n = buffer;
+        leadMicros = latMicros + (long) pad * 1_000_000L / fmt.rate();   // 这一块到出声：已排的 padding + 设备延迟
         Hook h = hook;   // 在 GetBuffer 之前：钩子出什么事都不会夹在 GetBuffer / ReleaseBuffer 中间
         if (h != null) {
-            try { h.beforeMix(latMicros + (long) pad * 1_000_000L / fmt.rate()); } catch (Throwable ignored) { /* 只是诊断 */ }
+            try { h.beforeMix(leadMicros); } catch (Throwable ignored) { /* 只是诊断 */ }
         }
         hr = render.getBuffer(n);
         if (hr == AUDCLNT_E_BUFFER_TOO_LARGE) {   // 唤醒和引擎差了一点：这次不写，下次补上
@@ -498,16 +501,8 @@ public final class WasapiRemoteStream {
     /** 最近的统计快照（打开前为 null）。任意线程。 */
     public Stats stats() { return stats; }
 
-    /**
-     * 新写进去的一块到出声的估计（微秒）= max(流延迟, 设备周期) + 水位（与 {@link Stats#latencyMs()} 同一算法）；
-     * 没打开为 −1。渲染线程调，零分配。
-     */
-    public long outputLatencyMicros() {
-        SharedFillTarget f = fill;
-        WasapiFormat.Format ft = fmt;
-        if (f == null || ft == null || ft.rate() <= 0) return -1;
-        return latMicros + (long) f.target() * 1_000_000L / ft.rate();
-    }
+    /** 渲染线程（混音回调里）：正在混的这一块到出声的提前量（微秒）= max(流延迟, 周期) + 当前 padding；还没算过为 −1。 */
+    public long leadMicros() { return leadMicros; }
 
     public WasapiMode mode() { return mode; }
 

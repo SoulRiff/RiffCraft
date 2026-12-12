@@ -148,6 +148,75 @@ class MetronomeTest {
 
     private static float guitarAt(long i) { return (float) (0.5 * Math.sin(i * 0.013) * Math.cos(i * 0.0007)); }
 
+    /**
+     * 假输出设备（与 RemoteMixOutput 的 OpenAL 路径同一模型）：每块 10 ms，设备自身延迟 D，排满 target 块才开始播；
+     * 每块混音前把"这一块真实的提前量"（前面排着的块 + 设备延迟 − 当前块已播部分）写到总线上。
+     * 块 i 实际出声时刻 = 开播时刻 + i × 10 ms + D。
+     */
+    static final class FakeOutput {
+        static final long BLOCK_US = 10_000;
+        final RemoteMix.Bus bus;
+        final long deviceUs;
+        final int target;
+        final float[] out = new float[2 * 480];
+        long playStart = -1;
+        int mixed;
+        /** 每块：混音时刻、出声时刻（开播后才知道）。 */
+        final java.util.List<long[]> blocks = new java.util.ArrayList<>();
+
+        FakeOutput(RemoteMix.Bus bus, long deviceUs, int target) { this.bus = bus; this.deviceUs = deviceUs; this.target = target; }
+
+        void pump(long nowUs) {
+            int played = 0;
+            long partial = 0;
+            if (playStart >= 0) {
+                long el = nowUs - playStart;
+                played = (int) Math.min(mixed, el / BLOCK_US);
+                partial = played < mixed ? el % BLOCK_US : 0;
+            }
+            int queued = mixed - played;
+            while (queued < target) {
+                long ahead = deviceUs - partial;
+                bus.setBlockLeadMicros(ahead + queued * BLOCK_US);
+                bus.mix(out, 480);
+                blocks.add(new long[]{nowUs, playStart >= 0 ? playStart + mixed * BLOCK_US + deviceUs : -1});
+                mixed++;
+                queued++;
+            }
+            if (playStart < 0) {   // 冷启动：一口气排满后才开播
+                playStart = nowUs;
+                for (int i = 0; i < blocks.size(); i++) blocks.get(i)[1] = playStart + i * BLOCK_US + deviceUs;
+            }
+        }
+    }
+
+    /** 冷启动（一口气排满）和热设备两种情况下，录音用的"咔嗒到耳朵"延迟都等于节拍器对齐那一块真正的出声延迟。 */
+    @Test void clickToEarIsTheAnchoredBlocksRealLead() {
+        for (boolean warm : new boolean[]{false, true}) {
+            long[] nowUs = {1_000_000};
+            RemoteMix.Bus bus = new RemoteMix.Bus(480);
+            Metronome m = new Metronome(() -> nowUs[0] * 1000L, bus::blockLeadMicros);
+            bus.add(m);
+            bus.setListener(new RemoteMix.Listener(0, 0, 0, 0f, 0f, 1f));
+            FakeOutput dev = new FakeOutput(bus, 20_000, 4);
+            assertEquals(-1, m.clickToEarMs(), "unknown before anchoring");
+            if (warm) {
+                for (int i = 0; i < 50; i++) { dev.pump(nowUs[0]); nowUs[0] += 2_345; }   // 跑一阵、相位随意
+            }
+            int anchorBlock = dev.mixed;
+            m.start(Metronome.Schedule.of(SONG, nowUs[0] / 1000 + 2000));
+            for (int i = 0; i < 20; i++) { dev.pump(nowUs[0]); nowUs[0] += 2_345; }
+            long[] b = dev.blocks.get(anchorBlock);
+            double realMs = (b[1] - b[0]) / 1000.0;
+            assertEquals(realMs, m.clickToEarMs(), 1e-9, (warm ? "warm" : "cold") + " device");
+            if (!warm) {
+                assertEquals(20.0, realMs, 1e-9, "cold: first block of the burst is heard after the device latency only");
+                double steadyStateMs = (dev.target - 1) * 10 + 20;
+                assertNotEquals(steadyStateMs, m.clickToEarMs(), "the old steady-state estimate overcompensates");
+            }
+        }
+    }
+
     @Test void readAllocatesZero() {
         ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         org.junit.jupiter.api.Assumptions.assumeTrue(mx.isThreadAllocatedMemorySupported());

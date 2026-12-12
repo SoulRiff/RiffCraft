@@ -229,7 +229,11 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
             if (delegate != null) return delegate.pump(bus);
             if (bound != bus) {   // 只在第一次（或换了总线）创建：热路径不分配
                 bound = bus;
-                mixer = bus::mix;
+                WasapiRemoteStream st = stream;
+                mixer = (out, n) -> {   // 只在绑定时建一次：先把这一块的真实提前量交给总线（节拍器对齐时记下）
+                    bus.setBlockLeadMicros(st.leadMicros());
+                    bus.mix(out, n);
+                };
                 if (TestConfig.ACTIVE) stream.hook(new WasapiRemoteStream.Hook() {
                     @Override public void beforeMix(long aheadMicros) { TestHooks.beginMixBlock(bus, aheadMicros); }
                     @Override public void stats(String d) { TestHooks.outputQueue(d); }
@@ -263,13 +267,6 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
 
         @Override
         public boolean blocking() { return delegate == null; }
-
-        @Override
-        public long latencyMicros() {
-            if (delegate != null) return delegate.latencyMicros();
-            WasapiRemoteStream st = stream;
-            return st == null ? -1 : st.outputLatencyMicros();
-        }
 
         @Override
         public void close() {

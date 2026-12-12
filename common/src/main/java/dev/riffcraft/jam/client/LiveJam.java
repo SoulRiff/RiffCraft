@@ -45,8 +45,10 @@ public final class LiveJam {
     private static ClientLevel lastLevel;
     /** 录音台面板开着：预热远程输出设备（不放东西），免得开录时设备才打开、吞掉预备拍的第一下。主线程。 */
     private static boolean warm;
-    /** 面板刚关：下一 tick 看总线上还有没有别的声源，没有就关设备。 */
+    /** 面板刚关：等到没有待录的一条，再看总线上还有没有别的声源，没有就关设备。 */
     private static boolean unwarmPending;
+    /** 本机有一条待录（刚按录音 / 预备拍 / 在录）：由 RecordClient 每 tick（在本类之前）设置。 */
+    private static boolean recordPending;
 
     /** 主线程：实体 id → 远程玩家 UUID（不是玩家、是自己、没有世界都返回 null）。 */
     private static UUID resolvePlayer(int entityId) {
@@ -85,6 +87,7 @@ public final class LiveJam {
         session = false;
         warm = false;
         unwarmPending = false;
+        recordPending = false;
         sentPlaying = false;
         uploadOk = false;
         ServerLiveAudio.reset();
@@ -111,9 +114,9 @@ public final class LiveJam {
         boolean hasSources = RemoteMix.global().sources().length > 0;
         boolean wantOutput = hear || RemoteMix.global().hasLocalSource();   // 节拍器（本机声源）不受"听见其他玩家"开关影响
         long idle = IDLE.update(hasSources || warm, System.nanoTime());
-        if (unwarmPending) {
+        if (unwarmPending && !warm && !recordPending) {
             unwarmPending = false;
-            if (!warm && closeWhenUnwarmed(OUTPUT.running(), hasSources)) OUTPUT.stop();
+            if (closeWhenUnwarmed(OUTPUT.running(), hasSources, recordPending)) OUTPUT.stop();
         }
         OUTPUT.tick(System.nanoTime());   // WASAPI 远程输出稳定后删崩溃哨兵锁（文件 I/O 在主线程）
         switch (outputAction(session, level != null, wantOutput, OUTPUT.running(), hasSources, idle, warm)) {
@@ -148,11 +151,13 @@ public final class LiveJam {
         warm = on;
     }
 
-    /** 远程输出（节拍器）从渲染到出声的延迟估计（微秒）；未知为 −1。任意线程可读。 */
-    public static long remoteOutputLatencyMicros() { return OUTPUT.outLatencyMicros(); }
+    /** RecordClient 每 tick 调：本机有没有待录的一条（有就不关预热的设备）。 */
+    public static void setRecordPending(boolean pending) { recordPending = pending; }
 
-    /** 面板关了以后要不要立刻关设备：开着、并且总线上没有别的声源（附近没人在弹、没在录音）。 */
-    public static boolean closeWhenUnwarmed(boolean running, boolean hasSources) { return running && !hasSources; }
+    /** 面板关了以后要不要关设备：开着、总线上没有别的声源（附近没人在弹），并且没有待录的一条。 */
+    public static boolean closeWhenUnwarmed(boolean running, boolean hasSources, boolean recordPending) {
+        return running && !hasSources && !recordPending;
+    }
 
     /** K 菜单"重试 WASAPI"：远程输出也重新试 WASAPI（正在播放就立刻重开）。 */
     public static void retryWasapiOutput() { OUTPUT.retryWasapi(); }

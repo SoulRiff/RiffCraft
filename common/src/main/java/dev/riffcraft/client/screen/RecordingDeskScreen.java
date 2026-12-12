@@ -249,7 +249,11 @@ public class RecordingDeskScreen extends Screen {
 
     private void pressRecord() {
         SongState st = state();
-        if (st != null) send(new DeskControls(st, me()).recordOp());
+        if (st != null) {
+            Op op = new DeskControls(st, me()).recordOp();
+            if (op == Op.RECORD) dev.riffcraft.jam.record.RecordClient.noteRecordRequested();
+            send(op);
+        }
     }
 
     private void toggleMetronome() {

@@ -34,21 +34,22 @@ public final class RecordClient {
     static final TrackRecorder RECORDER = new TrackRecorder(System::nanoTime, n -> ClockClient.SYNC.serverNowNanos(n),
             RecordClient::pluckToTapMs, RecordClient::clickToEarMs, TrackRecorder.opusEncoders(),
             p -> Platform.get().network().sendToServer(p), true);
-    static final Metronome METRONOME = new Metronome(() -> ClockClient.SYNC.serverNowNanos(System.nanoTime()));
+    /** 对齐时记下总线上那一块的真实提前量（= 录音者听到咔嗒比渲染晚多少）。 */
+    static final Metronome METRONOME = new Metronome(() -> ClockClient.SYNC.serverNowNanos(System.nanoTime()),
+            () -> RemoteMix.global().blockLeadMicros());
+    /** 最近一次在面板上按"录音"的本机毫秒。 */
+    private static long recordRequestedMs = Long.MIN_VALUE;
     private static boolean tapAdded;
     /** 最近一次开录对应的 (录音台, 阶段开始)：同一次预备拍取消后不再重开。 */
     private static BlockPos lastPos;
     private static long lastPhaseStart = Long.MIN_VALUE;
 
-    private static double pluckToTapMs() {
-        var l = ClientAudio.ENGINE.latency();
-        return l.inputMs() + l.blockMs();
-    }
+    private static double pluckToTapMs() { return TrackRecorder.pluckToTapMs(ClientAudio.ENGINE.latency()); }
 
-    private static double clickToEarMs() {
-        long us = LiveJam.remoteOutputLatencyMicros();
-        return us < 0 ? -1 : us / 1000.0;
-    }
+    private static double clickToEarMs() { return METRONOME.clickToEarMs(); }
+
+    /** 面板发出"录音"命令时调：状态回来之前也别关预热的输出设备。 */
+    public static void noteRecordRequested() { recordRequestedMs = DeskClient.nowMs(); }
 
     public static void onLogin() {
         if (!tapAdded) {
@@ -65,6 +66,8 @@ public final class RecordClient {
         stopMetronome();
         lastPos = null;
         lastPhaseStart = Long.MIN_VALUE;
+        recordRequestedMs = Long.MIN_VALUE;
+        LiveJam.setRecordPending(false);
     }
 
     /** 面板用：本机正在为这台录音台上传时的进度（0～1），否则 −1。 */
@@ -112,6 +115,13 @@ public final class RecordClient {
             RECORDER.tick(DeskClient.nowMs(), serverNanos);
         }
         if (!RECORDER.active() || METRONOME.finished(Math.floorDiv(serverNanos, 1_000_000L))) stopMetronome();
+        boolean countIn = false;
+        for (DeskStates.Entry e : DeskStates.CLIENT.all()) {
+            SongState st = e.state();
+            if (me.getUUID().equals(st.recorder()) && st.phase() == dev.riffcraft.jam.net.SongPayloads.RecPhase.COUNT_IN) countIn = true;
+        }
+        long since = recordRequestedMs == Long.MIN_VALUE ? -1 : DeskClient.nowMs() - recordRequestedMs;
+        LiveJam.setRecordPending(TrackRecorder.recordPending(RECORDER.active(), countIn, since));
     }
 
     private static void stopMetronome() {

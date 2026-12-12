@@ -13,6 +13,9 @@ import java.util.function.LongSupplier;
  * 所以录不进音轨。两种咔嗒在类加载时预先渲染好，音频线程只做拷贝（零分配、无锁）。
  * <p>位置：第一次 read 时按服务器时钟（{@code serverNowNanos}）定下"当前块对应的录音位置"，之后按样本数往前走；
  * 和时钟差超过 {@link #RESYNC_SAMPLES}（输出设备卡顿或重开）才重新对齐。
+ * <p>对齐（含重新对齐）时顺手记下总线上"这一块到出声的真实提前量"（输出线程在混音前写的），
+ * 这就是录音者听到咔嗒比它的渲染时刻晚多少（{@link #clickToEarMs}），录音补偿用它，而不是设备的稳态估计
+ * （冷启动一口气排满时，第一块只晚设备延迟，稳态估计会多算一整个队列）。
  */
 public final class Metronome implements RemoteMix.MixSource {
     public static final int RATE = Song.SAMPLE_RATE;
@@ -44,17 +47,34 @@ public final class Metronome implements RemoteMix.MixSource {
         long endSample() { return beatStart(endBeat - 1) + CLICK_SAMPLES; }
     }
 
-    private final LongSupplier serverNowNanos;
+    private final LongSupplier serverNowNanos, blockLeadMicros;
     private volatile Schedule schedule;
+    /** 对齐那一块的真实提前量（微秒），−1 = 还没对齐 / 未知。音频线程写，主线程读。 */
+    private volatile long anchoredLeadMicros = -1;
     // ---- 只在音频线程里用
     private Schedule anchored;
     private long pos;
 
     /** serverNowNanos：此刻的服务器纳秒（音频线程调用，必须零分配、无锁，如 ClockSync.serverNowNanos(System.nanoTime())）。 */
-    public Metronome(LongSupplier serverNowNanos) { this.serverNowNanos = serverNowNanos; }
+    public Metronome(LongSupplier serverNowNanos) { this(serverNowNanos, () -> -1L); }
+
+    /** blockLeadMicros：当前混音块的提前量（输出线程调，如 RemoteMix.Bus::blockLeadMicros），零分配。 */
+    public Metronome(LongSupplier serverNowNanos, LongSupplier blockLeadMicros) {
+        this.serverNowNanos = serverNowNanos;
+        this.blockLeadMicros = blockLeadMicros;
+    }
 
     /** 主线程：开始按 s 打拍。 */
-    public void start(Schedule s) { schedule = s; }
+    public void start(Schedule s) {
+        anchoredLeadMicros = -1;
+        schedule = s;
+    }
+
+    /** 咔嗒从渲染到被录音者听到的毫秒数（对齐那一块的真实提前量）；还没对齐或未知为 −1。 */
+    public double clickToEarMs() {
+        long us = anchoredLeadMicros;
+        return us < 0 ? -1 : us / 1000.0;
+    }
 
     /** 主线程：停。 */
     public void stop() { schedule = null; }
@@ -79,6 +99,7 @@ public final class Metronome implements RemoteMix.MixSource {
         if (s != anchored || Math.abs(clock - pos) > RESYNC_SAMPLES) {
             anchored = s;
             pos = clock;
+            anchoredLeadMicros = blockLeadMicros.getAsLong();
         }
         boolean any = render(s, pos, block, frames);
         pos += frames;

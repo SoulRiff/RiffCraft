@@ -60,12 +60,6 @@ public final class RemoteMixOutput {
 
         /** pump 自己等设备事件（WASAPI 事件驱动）：循环里不再额外睡 2 ms。 */
         default boolean blocking() { return false; }
-
-        /**
-         * 刚渲染的一块从 bus.mix 到出声的估计（微秒）：排在它前面的队列 + 设备自身延迟；未知为 −1。
-         * 每次 pump 之后在输出线程里调，必须零分配。
-         */
-        default long latencyMicros() { return -1; }
     }
 
     private final RemoteMix.Bus bus;
@@ -81,8 +75,6 @@ public final class RemoteMixOutput {
     /** 不可恢复的错误（缺 ALC_EXT_thread_local_context）后不再重试，直到换设备或下次登录（{@link #resetForSession}）。 */
     private volatile boolean gaveUp;
     private final OutputStatus status = new OutputStatus();
-    /** 最近一次 pump 后设备报告的"渲染到出声"延迟（微秒），−1 = 未知 / 没开。录音节拍器补偿用（任意线程可读）。 */
-    private volatile long outLatencyMicros = -1;
 
     /** Windows + WASAPI 路径：WASAPI 共享模式（失败回退 OpenAL）；其他系统：OpenAL Soft。 */
     public RemoteMixOutput(RemoteMix.Bus bus) { this(bus, standardSelector()); }
@@ -141,9 +133,6 @@ public final class RemoteMixOutput {
 
     public boolean running() { return thread != null; }
 
-    /** 远程输出（节拍器、投影声音）从渲染到出声的延迟估计（微秒）；未知为 −1。 */
-    public long outLatencyMicros() { return outLatencyMicros; }
-
     /** 登录时调：上一会话的"放弃"不带进新会话，也重新允许提示一次。 */
     public synchronized void resetForSession() {
         gaveUp = false;
@@ -197,7 +186,6 @@ public final class RemoteMixOutput {
             try { t.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             if (t.isAlive()) retiring = t;
         }
-        outLatencyMicros = -1;
         status.stopped();
     }
 
@@ -258,12 +246,9 @@ public final class RemoteMixOutput {
                     LOG.debug("Remote player audio output closed by the device; reopening");   // 原因由设备自己记
                     return;
                 }
-                long lat = dev.latencyMicros();
-                if (lat != outLatencyMicros && alive(me)) outLatencyMicros = lat;
                 if (!dev.blocking()) LockSupport.parkNanos(2_000_000L);
             }
         } finally {
-            if (alive(me)) outLatencyMicros = -1;
             dev.close();
         }
     }
@@ -284,10 +269,6 @@ public final class RemoteMixOutput {
         private long playedFrames, lastPos;
         private boolean playing;
         private long lastPumpNanos = System.nanoTime();
-        /** 最近一次 pump 算出的"渲染到出声"延迟（微秒），−1 = 还没在播。 */
-        private long latency = -1;
-
-        @Override public long latencyMicros() { return latency; }
 
         @Override
         public String open(String name) {
@@ -388,7 +369,9 @@ public final class RemoteMixOutput {
             int target = sizer.target();
             long aheadMicros = aheadMicros(queued);
             while (freeCount > 0 && queued < target) {
-                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
+                long lead = aheadMicros + (long) queued * FRAMES * 1_000_000L / SR;   // 这一块到出声：前面排着的块 + 设备延迟
+                bus.setBlockLeadMicros(lead);   // 节拍器对齐时记下它（录音补偿用）
+                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, lead);
                 bus.mix(mix, FRAMES);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
                 int b = free[--freeCount];
@@ -401,8 +384,6 @@ public final class RemoteMixOutput {
                 playing = true;
                 lastPos = playedFrames;
             }
-            // 稳态下新块渲染时前面排着 queued − 1 块：它到出声 = 设备延迟 − 当前块已播 + (queued − 1) × 10 ms
-            latency = playing && queued > 0 ? Math.max(0, aheadMicros(queued) + (long) (queued - 1) * FRAMES * 1_000_000L / SR) : -1;
             if (disconnectExt && (++loops % 500) == 0 && alcGetInteger(dev, EXTDisconnect.ALC_CONNECTED) == 0) {
                 LOG.warn("Remote player audio device disconnected; reopening");
                 return false;
@@ -442,7 +423,6 @@ public final class RemoteMixOutput {
             }
             if (ctx != 0) { alcDestroyContext(ctx); ctx = 0; }
             if (dev != 0) { alcCloseDevice(dev); dev = 0; }
-            latency = -1;
             if (pcm != null) { MemoryUtil.memFree(pcm); pcm = null; }
         }
     }

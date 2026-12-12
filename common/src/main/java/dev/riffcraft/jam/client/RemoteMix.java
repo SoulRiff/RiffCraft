@@ -95,6 +95,8 @@ public final class RemoteMix {
         private volatile Listener listener = Listener.SILENT;
         private volatile SourceTap tap;
         private final float[] scratch;
+        /** 输出线程在每次 {@link #mix} 之前写：这一块从混音到出声的真实提前量（微秒），−1 = 未知。同一线程读写，不用 volatile。 */
+        private long blockLeadMicros = -1;
 
         public Bus(int maxBlockFrames) { scratch = new float[Math.max(1, maxBlockFrames)]; }
 
@@ -131,6 +133,12 @@ public final class RemoteMix {
         public void setListener(Listener l) { listener = l == null ? Listener.SILENT : l; }
 
         public Listener listener() { return listener; }
+
+        /** 输出线程：下一次 {@link #mix} 的这一块要多久后出声（微秒；排在前面的块 + 设备延迟 − 当前块已播部分）。 */
+        public void setBlockLeadMicros(long us) { blockLeadMicros = us; }
+
+        /** 声源在 read 里读（输出线程）：当前这一块的提前量，见 {@link #setBlockLeadMicros}。 */
+        public long blockLeadMicros() { return blockLeadMicros; }
 
         /** 装上/去掉原始 PCM 监听（null = 没有；默认没有）。 */
         public void setSourceTap(SourceTap t) { tap = t; }

@@ -121,6 +121,19 @@ public final class TrackRecorder {
 
     // ───────────── 纯函数 ─────────────
 
+    /** 拨弦到进 tap（毫秒）= 引擎的输入缓冲 + 处理块；引擎自己的输出排队和设备延迟不算（咔嗒不走那条路）。 */
+    public static double pluckToTapMs(dev.riffcraft.audio.io.LatencyEstimate e) {
+        return e == null ? 0 : e.inputMs() + e.blockMs();
+    }
+
+    /** 按了录音以后这么久内还没收到预备拍状态，也算"待录"（不关预热的输出设备）。 */
+    public static final long RECORD_REQUEST_HOLD_MS = 3000;
+
+    /** 本机有没有待录的一条：在录 / 状态说我在预备拍 / 刚按了录音。 */
+    public static boolean recordPending(boolean recorderActive, boolean countInForMe, long sinceRequestMs) {
+        return recorderActive || countInForMe || (sinceRequestMs >= 0 && sinceRequestMs <= RECORD_REQUEST_HOLD_MS);
+    }
+
     /** 补偿量（毫秒）= 拨弦到 tap + 咔嗒渲染到出声；未知（负数 / 非数）的一项按 0。 */
     public static double roundTripMs(double pluckToTapMs, double clickToEarMs) {
         return (pluckToTapMs > 0 && Double.isFinite(pluckToTapMs) ? pluckToTapMs : 0)

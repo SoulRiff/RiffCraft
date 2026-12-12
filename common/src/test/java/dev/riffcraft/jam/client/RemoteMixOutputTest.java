@@ -22,12 +22,8 @@ class RemoteMixOutputTest {
     private final Map<String, Runnable> onPump = new ConcurrentHashMap<>();
     private final RemoteMixOutput out = new RemoteMixOutput(new RemoteMix.Bus(RemoteMix.BLOCK_FRAMES), Fake::new);
 
-    /** 设备名 → 假设备报告的输出延迟（微秒）。 */
-    private final Map<String, Long> latency = new ConcurrentHashMap<>();
-
     private final class Fake implements RemoteMixOutput.Device {
         private String name = "";
-        @Override public long latencyMicros() { return latency.getOrDefault(name, -1L); }
         @Override public String open(String name) {
             this.name = name;
             log("open:" + name);
@@ -68,18 +64,6 @@ class RemoteMixOutputTest {
         out.stop();
         assertEquals(List.of("open:Speakers", "close"), events());
         assertEquals(OutputStatus.State.OFF, out.status().state());
-    }
-
-    /** 每次 pump 后把设备的"渲染到出声"延迟发布出来（录音节拍器补偿用）；停了回到 −1（未知）。 */
-    @Test void publishesOutputLatency() throws Exception {
-        assertEquals(-1, out.outLatencyMicros());
-        latency.put("L", 45_000L);
-        out.start("L");
-        waitFor(() -> out.outLatencyMicros() == 45_000L);
-        latency.put("L", 52_000L);
-        waitFor(() -> out.outLatencyMicros() == 52_000L);
-        out.stop();
-        assertEquals(-1, out.outLatencyMicros());
     }
 
     @Test void realDeviceChangeClosesOnceAndReopensOnce() throws Exception {

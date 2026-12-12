@@ -114,7 +114,7 @@ class RecorderAlignmentTest {
      * 正确的 L = 12 + 60（DAW 惯例：输入延迟 + 回放输出延迟），第一个起音落在 0 ± 240 样本。
      */
     @Test void compensatesClickOutputPlusInputLatency() {
-        double clickMs = 60, inputMs = 12, engineOutMs = 3;
+        double clickMs = 60, inputMs = 12;
         assertEquals(72.0, TrackRecorder.roundTripMs(inputMs, clickMs), 1e-9);
         AtomicLong nanos = new AtomicLong(2_000_000_000L);
         Harness h = new Harness(nanos, inputMs, clickMs);
@@ -122,7 +122,22 @@ class RecorderAlignmentTest {
         int onset = firstOnset(take);
         assertTrue(Math.abs(onset) <= 240, "first onset at " + onset);
         assertEquals(TrackRecorder.latencySamples(72), h.recorder.lastLatencySamples());
-        assertTrue(engineOutMs > 0);
+    }
+
+    /** 拨弦到 tap 只算引擎的输入缓冲 + 处理块；引擎自己的输出排队和设备延迟不算（咔嗒不走那条路）。 */
+    @Test void pluckToTapExcludesEngineOutput() {
+        var est = new dev.riffcraft.audio.io.LatencyEstimate(5, 7, 30, 40);
+        assertEquals(12.0, TrackRecorder.pluckToTapMs(est), 1e-9);
+        assertEquals(12.0, TrackRecorder.pluckToTapMs(new dev.riffcraft.audio.io.LatencyEstimate(5, 7, 0, 0)), 1e-9);
+        assertEquals(0.0, TrackRecorder.pluckToTapMs(null), 1e-9);
+    }
+
+    /** 面板关了也不关预热的设备：在录 / 预备拍里 / 刚按了录音还没收到状态（3 秒内）。 */
+    @Test void recordPendingKeepsWarmDevice() {
+        assertTrue(TrackRecorder.recordPending(true, false, Long.MAX_VALUE));
+        assertTrue(TrackRecorder.recordPending(false, true, Long.MAX_VALUE));
+        assertTrue(TrackRecorder.recordPending(false, false, 500));
+        assertFalse(TrackRecorder.recordPending(false, false, TrackRecorder.RECORD_REQUEST_HOLD_MS + 1));
     }
 
     /** 旧公式（引擎往返 = 输入 + 处理块 + 引擎输出排队 + 设备 = 15 ms）在同一条链路上差 57 ms，远超 5 ms。 */
