@@ -41,6 +41,8 @@ import java.util.Map;
  * <li><b>两遍</b>：先用同一个姿势只写深度（模型几何：皮肤、吉他、背带；颜色不写），再画半透明颜色——
  *     这样只有最近的那层表面参与混合，模型内部（另一侧的手臂、身体背面、外套层下的底层）不会透出来，皮肤和动作看得清（§14）。
  *     两遍之间扫弦动画的时刻冻结（{@link GuitarArmPoses#freezeTime}），手臂两遍完全重合。</li>
+ * <li><b>靠近淡出</b>：每个投影的不透明度按镜头到它包围盒的距离算（{@link #alphaAt}：0.3 格内为 0，0.9 格外为 ALPHA）；
+ *     为 0 时两遍都不画，没到 0.95 × ALPHA 时不写深度（淡出的身体写深度会挖洞）。刚录完投影就站在录音者身上，不淡掉就糊满屏幕。</li>
  * <li><b>脚下光圈</b>：一张生成的柔和圆环贴图（tools/gen_projection.py），直径 {@value #RING_SIZE} 格、
  *     不透明度 {@value #RING_ALPHA}，按录音时吉他的颜色淡淡染色。用自己的渲染类型（position_tex_color：只丢弃 alpha = 0，
  *     柔和的衰减和环内底光都留得住；半透明混合、不写深度、做深度测试、不剔背面），所以不挡后画的水和半透明方块。</li>
@@ -139,11 +141,18 @@ public final class ProjectionRenderer {
                 if (dx * dx + dy * dy + dz * dz > maxDist * maxDist) return;
                 // 便宜的剔除：在镜头所在平面后面 2 格以外的看不见（近处不剔，免得转头时身体边缘闪）
                 if (dx * look.x + (dy + 1) * look.y + dz * look.z < -2) return;
-                int light = dispatcher.getPackedLightCoords(p, partialTick);
-                // 第一遍只写深度，并且马上画掉（深度要在颜色那遍之前就位）
-                dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, depth, light);
-                depth.flush();
-                dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, fade, light);
+                // 镜头靠近 / 在投影里面时淡掉（刚录完投影就站在录音者身上）
+                float alpha = alphaAt(distanceToBox(cam, p.getBoundingBox()));
+                if (drawsColor(alpha)) {
+                    int light = dispatcher.getPackedLightCoords(p, partialTick);
+                    if (drawsDepth(alpha)) {
+                        // 第一遍只写深度，并且马上画掉（深度要在颜色那遍之前就位）
+                        dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, depth, light);
+                        depth.flush();
+                    }
+                    fade.alpha = alpha;
+                    dispatcher.render(p, dx, dy, dz, p.getYRot(), partialTick, poseStack, fade, light);
+                }
                 ring(poseStack, buffers, dx, dy, dz, p.ringColor());
             });
         } finally {
@@ -152,6 +161,35 @@ public final class ProjectionRenderer {
         }
         buffers.endLastBatch();   // 共享缓冲里的（皮肤、光圈）现在就画；固定缓冲（物品图集）跟原版一起画
     }
+
+    /** 镜头离投影包围盒这么近（格）以内完全看不见；再往外 {@link #FADE_SPAN} 格内淡入到 {@link #ALPHA}。 */
+    static final double FADE_NEAR = 0.3, FADE_SPAN = 0.6;
+
+    /**
+     * 纯函数：镜头离投影包围盒 d 格时的不透明度 = ALPHA × clamp((d − 0.3) / 0.6, 0, 1)。
+     * 刚录完时投影就站在录音者身上（镜头在它肚子里），不淡掉的话半透明的头会糊满屏幕。
+     */
+    static float alphaAt(double d) {
+        double k = (d - FADE_NEAR) / FADE_SPAN;
+        return k >= 1 ? ALPHA : k <= 0 ? 0f : (float) (ALPHA * k);
+    }
+
+    /** 纯函数：点到轴对齐包围盒的距离（在盒子里为 0）。 */
+    static double distanceToBox(Vec3 p, net.minecraft.world.phys.AABB b) {
+        double dx = Math.max(Math.max(b.minX - p.x, 0), p.x - b.maxX);
+        double dy = Math.max(Math.max(b.minY - p.y, 0), p.y - b.maxY);
+        double dz = Math.max(Math.max(b.minZ - p.z, 0), p.z - b.maxZ);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /** 纯函数：要不要画颜色那遍（完全透明就两遍都不画）。 */
+    static boolean drawsColor(float alpha) { return alpha > 0f; }
+
+    /**
+     * 纯函数：要不要画只写深度的第一遍——只有差不多不透明（≥ 0.95 × ALPHA）时才画；
+     * 淡出中的身体写了深度却画得很淡，会在后面的东西上挖出一个洞。
+     */
+    static boolean drawsDepth(float alpha) { return alpha >= 0.95f * ALPHA; }
 
     /** 纯函数：哪些几何参与只写深度的第一遍——模型的四边形（皮肤、吉他、背带都是 NEW_ENTITY 格式）；名字牌文字、碰撞箱线不参与。 */
     static boolean wantsDepthPrepass(VertexFormat format, VertexFormat.Mode mode) {
@@ -249,25 +287,26 @@ public final class ProjectionRenderer {
         vc.addVertex(pose, x, 0, z).setUv(u, v).setColor(r, g, b, a);   // POSITION_TEX_COLOR：满亮度，不受光照
     }
 
-    /** 半透明包装：换渲染类型 + 顶点 alpha × ALPHA。 */
+    /** 半透明包装：换渲染类型 + 顶点 alpha × 这个投影的不透明度（{@link #alphaAt}，最多 ALPHA）。 */
     private static final class Fade implements MultiBufferSource {
         private final MultiBufferSource inner;
+        float alpha = ALPHA;
 
         Fade(MultiBufferSource inner) { this.inner = inner; }
 
         @Override
         public VertexConsumer getBuffer(RenderType type) {
             RenderType t = type.sortOnUpload() ? type : TRANSLUCENT.getOrDefault(type, type);
-            return new AlphaConsumer(inner.getBuffer(t));
+            return new AlphaConsumer(inner.getBuffer(t), alpha);
         }
     }
 
     /** 只改颜色的 alpha，其余原样转发。 */
-    private record AlphaConsumer(VertexConsumer out) implements VertexConsumer {
+    private record AlphaConsumer(VertexConsumer out, float alpha) implements VertexConsumer {
         @Override public VertexConsumer addVertex(float x, float y, float z) { out.addVertex(x, y, z); return this; }
 
         @Override public VertexConsumer setColor(int r, int g, int b, int a) {
-            out.setColor(r, g, b, Math.round(a * ALPHA));
+            out.setColor(r, g, b, Math.round(a * alpha));
             return this;
         }
 

@@ -368,6 +368,27 @@ class ProjectionStateTest {
                 com.mojang.blaze3d.vertex.VertexFormat.Mode.LINES), "F3+B 碰撞箱线");
     }
 
+    /** 镜头靠近 / 钻进投影时淡掉：alpha = ALPHA × clamp((d − 0.3) / 0.6, 0, 1)，d = 镜头到包围盒的距离（在里面为 0）。 */
+    @Test void fadesOutAsCameraEntersProjection() {
+        float a = ProjectionRenderer.ALPHA;
+        assertEquals(0f, ProjectionRenderer.alphaAt(0), 1e-6, "camera inside: invisible");
+        assertEquals(0f, ProjectionRenderer.alphaAt(0.3), 1e-6);
+        assertEquals(a * 0.5f, ProjectionRenderer.alphaAt(0.6), 1e-6);
+        assertEquals(a, ProjectionRenderer.alphaAt(0.9), 1e-6);
+        assertEquals(a, ProjectionRenderer.alphaAt(20), 1e-6);
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(0, 0, 0, 0.6, 1.8, 0.6);
+        assertEquals(0, ProjectionRenderer.distanceToBox(new Vec3(0.3, 1.62, 0.3), box), 1e-9, "eye inside the body");
+        assertEquals(0.5, ProjectionRenderer.distanceToBox(new Vec3(1.1, 1.0, 0.3), box), 1e-9);
+        assertEquals(Math.sqrt(0.5), ProjectionRenderer.distanceToBox(new Vec3(-0.5, 2.3, 0.3), box), 1e-9);
+        // 两遍：alpha 为 0 时都不画；只有差不多不透明时才写深度（淡出的身体写深度会挖出一个洞）
+        assertFalse(ProjectionRenderer.drawsColor(0f));
+        assertTrue(ProjectionRenderer.drawsColor(0.01f));
+        assertFalse(ProjectionRenderer.drawsDepth(0f));
+        assertFalse(ProjectionRenderer.drawsDepth(a * 0.9f));
+        assertTrue(ProjectionRenderer.drawsDepth(a * 0.95f));
+        assertTrue(ProjectionRenderer.drawsDepth(a));
+    }
+
     @Test void strumTimeFrozenAcrossPasses() {
         GuitarArmPoses.freezeTime(123_000_000_000L);
         try {
