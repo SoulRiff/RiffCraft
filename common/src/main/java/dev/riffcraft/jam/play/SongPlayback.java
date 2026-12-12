@@ -18,6 +18,7 @@ import java.util.UUID;
 
 /**
  * 一台录音台的客户端回放（玩家在它 64 格内时存在，见 {@link SongPlaybacks}）。
+ * 只有"热"的（最近的几台，{@link #setHot}）拿着解码数据、出声、有投影；冷的只留元数据。
  * <ul>
  * <li>每条已解码的音轨一个 {@link RemoteMix.MixSource}（投影声源：按距离衰减、声像、× 主音量 × 唱片机），
  *     位置 = 录音台方块底面中心 + {@link TrackMeta#offset()}（录音者录音时站的地方）；只在歌在放时挂在总线上。</li>
@@ -58,6 +59,8 @@ public final class SongPlayback {
     /** 刚 STOP：这一次 update 先不把声源从总线拿掉（输出线程要渲染淡出）。 */
     private boolean fadingOut;
     private boolean destroyed;
+    /** 热 = 可以拿解码好的数据、挂总线（{@link SongPlaybacks} 只让最近的几台热）；冷的只留元数据。 */
+    private boolean hot = true;
 
     /** sync 只用来判断时钟同步好了没有；位置按 bus 的共享时钟。 */
     public SongPlayback(BlockPos pos, UUID songId, ClockSync sync, RemoteMix.Bus bus) {
@@ -127,9 +130,40 @@ public final class SongPlayback {
     /** 录音台方块底面中心。 */
     private Vec3 deskBase() { return new Vec3(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5); }
 
+    /**
+     * 主线程：设成热 / 冷。变冷时把每路声源从总线拿掉并整个换成没有数据的新对象——旧对象里音频线程那份
+     * （lastData / outData）也跟着丢掉，解码数据只剩 {@link TrackCache} 引用，由它的 LRU 管住内存。
+     * 冷的录音台不下载、不出声、也没有投影（投影要时间线和皮肤，它们在音轨文件里）。
+     */
+    public void setHot(boolean hot) {
+        if (this.hot == hot || destroyed) return;
+        this.hot = hot;
+        if (hot) return;   // 变热：数据由 SongPlaybacks 下一次 fill 从缓存装上
+        for (Map.Entry<UUID, Track> e : tracks.entrySet()) {
+            Track old = e.getValue();
+            bus.remove(old);
+            Track fresh = new Track(old.id);
+            fresh.setMeta(old.meta);
+            fresh.target = old.target;
+            fresh.position = old.position;
+            Play p = play;
+            if (p != null) fresh.clock.setSong(p.startedAtServerMs(), p.loopSamples());
+            e.setValue(fresh);
+        }
+    }
+
+    public boolean hot() { return hot; }
+
+    /** 主线程：有没有哪条音轨拿着解码好的数据。 */
+    public boolean hasDecoded() {
+        for (Track t : tracks.values()) if (t.data != null) return true;
+        return false;
+    }
+
     /** 主线程：这条音轨还没有数据（要从缓存拿或下载）。 */
     public List<TrackMeta> missing() {
         List<TrackMeta> out = new ArrayList<>();
+        if (!hot) return out;
         for (Track t : tracks.values()) if (t.data == null) out.add(t.meta);
         return out;
     }
@@ -137,7 +171,7 @@ public final class SongPlayback {
     /** 主线程：装上解码好的数据（sha 必须和这条音轨的元数据一致，否则忽略）。返回是否装上。 */
     public boolean attach(UUID trackId, TrackCache.Decoded d) {
         Track t = tracks.get(trackId);
-        if (destroyed || t == null || !t.meta.sha256().equalsIgnoreCase(d.sha256())) return false;
+        if (destroyed || !hot || t == null || !t.meta.sha256().equalsIgnoreCase(d.sha256())) return false;
         t.data = d;
         t.setMeta(t.meta);   // 数据变了：并入皮肤
         syncBus();

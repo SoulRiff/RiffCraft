@@ -831,6 +831,49 @@ class SongPlaybackTest {
         assertEquals(1, g.bus.sources().length);
     }
 
+    /**
+     * 解码好的 PCM 只给最近的 {@value SongPlaybacks#MAX_HOT} 台（"热"）：5 台都在 64 格内，只有 2 台拿着 Decoded、挂在总线上；
+     * 走近别的录音台就换热；换热有 {@value SongPlaybacks#HOT_SWAP_MARGIN} 格滞回，免得在两台中间来回换。
+     */
+    @Test void onlyNearestDesksHoldDecodedPcm() {
+        Mgr g = new Mgr();
+        List<SongState> states = new ArrayList<>();
+        List<BlockPos> desks = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            BlockPos p = DESK.offset(i * 10, 0, 0);
+            UUID song = UUID.randomUUID();
+            g.cache.put(song, constant(sha(i + 1), 0.5f, 96_000));
+            desks.add(p);
+            states.add(new SongState(p, song(song, g.clk.serverMs(), List.of(meta(UUID.randomUUID(), sha(i + 1), 1f, false, false))),
+                    null, RecPhase.IDLE, -1));
+        }
+        SongState[] all = states.toArray(new SongState[0]);
+        java.util.function.DoubleFunction<Vec3> at = x -> DESK.getCenter().add(x, 0, 0);
+        java.util.function.Supplier<Set<BlockPos>> hot = () -> {
+            Set<BlockPos> out = new java.util.HashSet<>();
+            for (BlockPos p : desks) {
+                SongPlayback pb = g.m.get(p);
+                assertNotNull(pb, "every desk in range keeps its metadata playback");
+                if (pb.hasDecoded()) out.add(p);
+                else assertTrue(pb.projections(g.clk.serverMs()).isEmpty(), "cold desks show no projections");
+            }
+            return out;
+        };
+        g.tick(at.apply(0), all);
+        assertEquals(Set.of(desks.get(0), desks.get(1)), hot.get());
+        assertEquals(2, g.bus.sources().length, "only hot desks are on the bus");
+        g.tick(at.apply(12), all);   // 2 号更近了，但没超过滞回
+        assertEquals(Set.of(desks.get(0), desks.get(1)), hot.get(), "no flapping inside the margin");
+        g.tick(at.apply(13), all);
+        assertEquals(Set.of(desks.get(1), desks.get(2)), hot.get(), "closer desk becomes hot past the margin");
+        g.tick(at.apply(12), all);
+        assertEquals(Set.of(desks.get(1), desks.get(2)), hot.get(), "walking back a bit does not swap again");
+        g.tick(at.apply(35), all);   // 3 号、4 号都在 5 格；2 号 15 格 > 5 + 滞回，换掉
+        assertEquals(Set.of(desks.get(3), desks.get(4)), hot.get());
+        assertEquals(2, g.bus.sources().length);
+        assertEquals(0, g.requested().size(), "everything came from the cache; cold desks never download");
+    }
+
     @Test void newSongAtSamePosRecreatesPlayback() {
         Mgr g = new Mgr();
         SongState a = state(song(UUID.randomUUID(), -1, List.of()));

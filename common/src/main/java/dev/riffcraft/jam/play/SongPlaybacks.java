@@ -20,6 +20,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -36,6 +37,9 @@ import java.util.function.Consumer;
 /**
  * 客户端：所有录音台回放的总管（只在客户端主线程用）。
  * <ul>
+ * <li><b>冷热</b>：64 格内的录音台都留元数据，但只有最近的 {@value #MAX_HOT} 台"热"（下载、解码、出声、有投影），
+ *     换热带 {@value #HOT_SWAP_MARGIN} 格滞回；冷台放掉解码数据，内存由 {@link TrackCache} 的 LRU 管住（spec §11：
+ *     混"当前所在歌"的全部音轨）。冷台不显示投影：投影要的时间线和皮肤都在音轨文件里，显示就得下载。</li>
  * <li><b>生命周期</b>：状态已知且在 {@value #CREATE_RANGE} 格内的录音台建一个 {@link SongPlayback}；
  *     录音台被拆（{@link #onRemoved}）、状态过期被清掉（不在传入的状态里了）、换世界 / 退出（{@link #clear}）、
  *     走出 {@value #DESTROY_RANGE} 格（滞回，免得在边界上反复建拆）时销毁。解码数据留在 {@link TrackCache}。</li>
@@ -54,6 +58,10 @@ public final class SongPlaybacks {
     public static final double CREATE_RANGE = 64;
     public static final double DESTROY_RANGE = 72;
     public static final int MAX_CONCURRENT = 2;
+    /** 同时"热"（拿着解码好的 PCM、挂在总线上）的录音台最多几台。 */
+    public static final int MAX_HOT = 2;
+    /** 换热的滞回（格）：冷的那台要比最远的热台近这么多才换。 */
+    public static final double HOT_SWAP_MARGIN = 4;
     /** 比服务器的重复请求窗口（10 秒）多留半秒，免得两边计时的误差让重试正好被当成重复。 */
     public static final long RETRY_AFTER_MS = 10_500;
     /** 请求后（或最后一块到达后）这么久没有新数据就算超时。 */
@@ -94,6 +102,8 @@ public final class SongPlaybacks {
     private final RemoteMix.Bus bus;
 
     private final Map<BlockPos, SongPlayback> playbacks = new HashMap<>();
+    /** 当前热的录音台（见 {@link #chooseHot}）。 */
+    private final Set<BlockPos> hot = new HashSet<>();
     private final Map<UUID, Pending> pending = new HashMap<>();
     /** 音轨 → 最近一次请求的本机毫秒（成功后删掉；失败后留着卡住重试时间）。 */
     private final Map<UUID, Long> lastRequest = new HashMap<>();
@@ -146,8 +156,38 @@ public final class SongPlaybacks {
                 playbacks.put(p, pb);
             }
             pb.update(s.song());
+        }
+        chooseHot(player);
+        for (SongState s : byPos.values()) {
+            BlockPos p = s.pos().immutable();
+            SongPlayback pb = playbacks.get(p);
+            if (pb == null || !pb.hot()) continue;
             fill(pb, nowMs, dist(p, player) <= CREATE_RANGE, s.maxTrackSeconds() * Song.SAMPLE_RATE);
         }
+    }
+
+    /**
+     * 选热台（最多 {@value #MAX_HOT} 台）：原来热的留着（走进滞回区的也留着）；有空位就补上 {@value #CREATE_RANGE} 格内最近的冷台；
+     * 冷台比最远的热台近 {@value #HOT_SWAP_MARGIN} 格以上才换，免得站在两台中间来回换（每次换都要重新从缓存装、可能重新下载）。
+     * 选完把结果告诉每台回放（变冷的立刻放掉解码数据）。
+     */
+    private void chooseHot(Vec3 player) {
+        hot.retainAll(playbacks.keySet());
+        List<BlockPos> cold = new ArrayList<>();
+        for (BlockPos p : playbacks.keySet()) if (!hot.contains(p) && dist(p, player) <= CREATE_RANGE) cold.add(p);
+        cold.sort(java.util.Comparator.comparingDouble(p -> dist(p, player)));
+        int next = 0;
+        while (hot.size() < MAX_HOT && next < cold.size()) hot.add(cold.get(next++));
+        while (next < cold.size()) {
+            BlockPos far = null;
+            for (BlockPos h : hot) if (far == null || dist(h, player) > dist(far, player)) far = h;
+            BlockPos near = cold.get(next);
+            if (far == null || dist(near, player) + HOT_SWAP_MARGIN >= dist(far, player)) break;
+            hot.remove(far);
+            hot.add(near);
+            next++;
+        }
+        for (Map.Entry<BlockPos, SongPlayback> e : playbacks.entrySet()) e.getValue().setHot(hot.contains(e.getKey()));
     }
 
     private static double dist(BlockPos p, Vec3 player) { return Math.sqrt(p.getCenter().distanceToSqr(player)); }
@@ -290,6 +330,7 @@ public final class SongPlaybacks {
     private void destroyAll() {
         for (SongPlayback pb : playbacks.values()) pb.destroy();
         playbacks.clear();
+        hot.clear();
     }
 
     /** 换世界 / 退出：销毁全部回放、忘掉进行中的下载（之后到达的分块不收）和解码（之后解完的结果丢掉）。 */
