@@ -88,7 +88,7 @@ class RecordingDeskBlockTest {
         songs.unregister(DESK, id);
         assertTrue(songs.songAt(DESK).isEmpty());
         assertFalse(Files.exists(dir.resolve("orphaned").resolve(id.toString())));
-        assertTrue(songs.register(DESK, id, 0), "the song can be registered again when the chunk reloads");
+        assertTrue(songs.register(DESK, id, 0).ok(), "the song can be registered again when the chunk reloads");
         assertEquals(PLACER, song().leader());
     }
 }

@@ -472,7 +472,7 @@ class SongServiceTest {
         assertEquals(8, full.tracks().size());
         new SongStore(dir).save(full);
         svc = newService();
-        assertTrue(svc.register(DESK, full.id(), 0));
+        assertTrue(svc.register(DESK, full.id(), 0).ok());
         assertEquals("track limit", cmd(MEMBER, Op.RECORD, 500_000));
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
     }
@@ -596,7 +596,7 @@ class SongServiceTest {
         assertNull(svc.uploadChunk(MEMBER, new TrackUploadChunk(b.uploadId(), 0, SongPayloads.split(p.all(), 30720).get(0)), end + 2));
 
         svc = newService();   // 服务器重启：内存状态全丢
-        assertTrue(svc.register(DESK, id, 50));
+        assertTrue(svc.register(DESK, id, 50).ok());
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
         assertNull(svc.recorder(DESK));
         assertTrue(song().tracks().isEmpty());
@@ -610,15 +610,15 @@ class SongServiceTest {
         assertNull(cmd(MEMBER, Op.PLAY, 123_456_789));
         svc = newService();
         // 新进程的单调时钟从别的值开始：按“载入时刻 = 开始时刻”重定基准，歌继续在放
-        assertTrue(svc.register(DESK, id, 42));
+        assertTrue(svc.register(DESK, id, 42).ok());
         assertEquals(42, song().startedAtServerMs());
-        assertTrue(svc.register(DESK, id, 9999), "re-register in the same session is a no-op");
+        assertTrue(svc.register(DESK, id, 9999).ok(), "re-register in the same session is a no-op");
         assertEquals(42, song().startedAtServerMs(), "no re-base within a session (chunk reload)");
 
         // 停着的歌重启后仍是停着
         assertNull(cmd(MEMBER, Op.STOP, 10_000));
         svc = newService();
-        assertTrue(svc.register(DESK, id, 7));
+        assertTrue(svc.register(DESK, id, 7).ok());
         assertEquals(-1, song().startedAtServerMs());
     }
 
@@ -634,8 +634,54 @@ class SongServiceTest {
     @Test
     void sameSongCannotBeRegisteredAtTwoDesks() {
         UUID id = newSong();
-        assertFalse(svc.register(new DeskKey(OW, new BlockPos(5, 64, 5)), id, 0));
-        assertFalse(svc.register(new DeskKey("minecraft:the_nether", DESK.pos()), id, 0), "dimension is part of the key");
+        assertFalse(svc.register(new DeskKey(OW, new BlockPos(5, 64, 5)), id, 0).ok());
+        assertFalse(svc.register(new DeskKey("minecraft:the_nether", DESK.pos()), id, 0).ok(), "dimension is part of the key");
+    }
+
+    // ---------- 终审修复：读歌出错不丢歌 ----------
+
+    @Test
+    void transientLoadErrorKeepsSongForRetry() throws IOException {
+        UUID id = newSong();
+        Path json = dir.resolve(id.toString()).resolve("song.json");
+        byte[] before = Files.readAllBytes(json);
+        int[] failures = {1};
+        SongStore flaky = new SongStore(dir, SongStore.ATOMIC_MOVE, p -> {
+            if (failures[0]-- > 0) throw new IOException("disk busy");
+            return Files.readString(p);
+        });
+        svc = new SongService(flaky, () -> limits, capture);   // 重启后第一次读盘失败
+        SongService.Registration r = svc.register(DESK, id, 0);
+        assertEquals(SongService.Registration.RETRY, r);
+        assertFalse(r.dropsSong(), "transient error: the desk keeps its song id");
+        assertTrue(svc.songAt(DESK).isEmpty());
+        assertArrayEquals(before, Files.readAllBytes(json), "song file untouched");
+        assertEquals(SongService.Registration.OK, svc.register(DESK, id, 0), "retry succeeds");
+        assertEquals(id, song().id());
+    }
+
+    @Test
+    void corruptSongJsonIsRetriedNotDropped() throws IOException {
+        UUID id = newSong();
+        Path json = dir.resolve(id.toString()).resolve("song.json");
+        Files.writeString(json, "{ not json");
+        svc = newService();
+        SongService.Registration r = svc.register(DESK, id, 0);
+        assertEquals(SongService.Registration.RETRY, r);
+        assertFalse(r.dropsSong());
+        assertEquals("{ not json", Files.readString(json), "never overwritten");
+    }
+
+    @Test
+    void missingOrClaimedSongIsDropped() {
+        svc = newService();
+        SongService.Registration absent = svc.register(DESK, UUID.randomUUID(), 0);
+        assertEquals(SongService.Registration.ABSENT, absent);
+        assertTrue(absent.dropsSong());
+        UUID id = newSong();
+        SongService.Registration claimed = svc.register(new DeskKey(OW, new BlockPos(5, 64, 5)), id, 0);
+        assertEquals(SongService.Registration.CLAIMED, claimed);
+        assertTrue(claimed.dropsSong());
     }
 
     // ---------- 复审第 1 轮 ----------

@@ -159,7 +159,7 @@ class ApiEventsTest {
         h.svc.unregister(DESK, song);                     // 区块卸载：不是走带变化，不发
         assertTrue(playback.isEmpty());
         assertTrue(h.svc.playingSongs().isEmpty(), "presence comes from currentSongs()");
-        assertTrue(h.svc.register(DESK, song, 5000));     // 重新载入：也不发
+        assertTrue(h.svc.register(DESK, song, 5000).ok());     // 重新载入：也不发
         assertTrue(playback.isEmpty());
         assertEquals(1, h.svc.playingSongs().size());
         assertEquals(5000, h.svc.playingSongs().get(0).startedAtServerMs());
@@ -175,7 +175,7 @@ class ApiEventsTest {
         assertEquals(2, playback.size());
         assertFalse(playback.get(1).isPlaying());
         assertEquals(-1, playback.get(1).getStartedAtServerMs());
-        assertTrue(h.svc.register(DESK, song, 5000));
+        assertTrue(h.svc.register(DESK, song, 5000).ok());
         assertTrue(h.svc.playingSongs().isEmpty(), "take is gone, song is stopped");
     }
 

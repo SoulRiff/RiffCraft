@@ -41,16 +41,29 @@ public final class SongStore {
     @FunctionalInterface
     public interface Mover { void move(Path from, Path to) throws IOException; }
 
+    /** 读 song.json 的文本。可注入，测试用它模拟"读盘偶发失败"。 */
+    @FunctionalInterface
+    public interface Reader { String read(Path file) throws IOException; }
+
+    static final Mover ATOMIC_MOVE =
+            (from, to) -> Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+
     private final Path root;
     private final Mover mover;
+    private final Reader reader;
 
     public SongStore(Path root) {
-        this(root, (from, to) -> Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING));
+        this(root, ATOMIC_MOVE);
     }
 
     SongStore(Path root, Mover mover) {
+        this(root, mover, f -> Files.readString(f, StandardCharsets.UTF_8));
+    }
+
+    SongStore(Path root, Mover mover, Reader reader) {
         this.root = root;
         this.mover = mover;
+        this.reader = reader;
     }
 
     /** 严格解析 UUID：长度必须是 36 且是标准格式，防止 "1-1-1-1-1" 之类宽松写法和路径片段。 */
@@ -64,16 +77,31 @@ public final class SongStore {
 
     // ---------- song.json ----------
 
+    /** 读歌；读不出（损坏 / 篡改 / 读盘出错）记日志并当作没有。要区分"确实没有"和"暂时读不出"用 {@link #read}。 */
     public Optional<Song> load(UUID id) {
-        Path file = songDir(id).resolve(SONG_JSON);
-        if (!Files.isRegularFile(file)) return Optional.empty();
         try {
-            Song s = fromJson(JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject());
-            if (!s.id().equals(id)) throw new IllegalArgumentException("song id mismatch");
-            return Optional.of(s);
-        } catch (Exception e) {   // 损坏 / 篡改的歌：记日志，当作不存在
+            return read(id);
+        } catch (IOException e) {
             RiffCraft.LOG.warn("Cannot read song {}: {}", id, e.toString());
             return Optional.empty();
+        }
+    }
+
+    /**
+     * 读歌：空 = song.json 确实不存在；文件在但读盘出错、解析失败、id 不符都抛 IOException（调用方别把它当成"没有"，
+     * 更不能在这个 id 上另建新歌）。
+     */
+    public Optional<Song> read(UUID id) throws IOException {
+        Path file = songDir(id).resolve(SONG_JSON);
+        if (!Files.exists(file)) return Optional.empty();
+        try {
+            Song s = fromJson(JsonParser.parseString(reader.read(file)).getAsJsonObject());
+            if (!s.id().equals(id)) throw new IOException("song id mismatch");
+            return Optional.of(s);
+        } catch (IOException e) {
+            throw e;
+        } catch (RuntimeException e) {   // JSON 语法错、字段缺失、畸形 UUID
+            throw new IOException("bad song.json: " + e, e);
         }
     }
 

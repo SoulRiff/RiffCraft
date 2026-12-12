@@ -208,21 +208,45 @@ public final class SongService implements SongServerSink {
 
     /**
      * 方块实体载入时登记它的歌。本次运行里第一次载入时按类注释重定开始时刻；已登记过（区块重载）则什么也不做。
-     * @return false = 歌不存在 / 读不出，或这首歌已挂在另一台录音台上（例如被 /clone 复制了方块实体）。
+     * @return 见 {@link Registration}：只有 ABSENT（文件确实不在）和 CLAIMED（已挂在别的录音台）才让方块实体放弃引用；
+     *         读盘 / 解析出错是 RETRY。
      */
-    public boolean register(DeskKey key, UUID songId, long nowMs) {
+    public Registration register(DeskKey key, UUID songId, long nowMs) {
         Desk existing = desks.get(key);
-        if (existing != null) return existing.songId.equals(songId);
-        if (bySong.containsKey(songId)) return false;
-        Optional<Song> loaded = store.load(songId);
-        if (loaded.isEmpty()) return false;
+        if (existing != null) return existing.songId.equals(songId) ? Registration.OK : Registration.CLAIMED;
+        if (bySong.containsKey(songId)) return Registration.CLAIMED;
+        Optional<Song> loaded;
+        try {
+            loaded = store.read(songId);
+        } catch (IOException e) {   // 文件在但这次读不出：留着引用，下次再试
+            RiffCraft.LOG.warn("Cannot load song {} for desk {} (will retry): {}", songId, key.pos(), e.toString());
+            return Registration.RETRY;
+        }
+        if (loaded.isEmpty()) return Registration.ABSENT;
         Song song = loaded.get();
         if (song.startedAtServerMs() >= 0) song = song.withStartedAt(nowMs);   // 不落盘：下次改动时一起保存
         Desk d = new Desk(key, song);
         desks.put(key, d);
         bySong.put(songId, d);
         publishPlaying();   // 区块载入不是走带变化：只更新快照，不发事件
-        return true;
+        return Registration.OK;
+    }
+
+    /** {@link #register} 的结果。 */
+    public enum Registration {
+        /** 登记好了（或这台本来就挂着这首歌）。 */
+        OK,
+        /** 歌文件确实不在了：方块实体可以放弃这个引用。 */
+        ABSENT,
+        /** 这首歌已挂在另一台录音台上（例如 /clone 复制了方块实体）：放弃引用。 */
+        CLAIMED,
+        /** 读盘或解析出错（文件还在）：保留引用，下次使用 / 下次登记时重试，绝不在这个 id 上另建新歌。 */
+        RETRY;
+
+        /** 方块实体该不该丢掉手里的歌 UUID。 */
+        public boolean dropsSong() { return this == ABSENT || this == CLAIMED; }
+
+        public boolean ok() { return this == OK; }
     }
 
     /** 拆掉录音台：放弃进行中的录音，告诉附近玩家录音台没了，歌移到 orphaned/。 */

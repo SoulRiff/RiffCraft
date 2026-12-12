@@ -40,13 +40,16 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    /** 没有歌（例如用指令放出来的，或原来的歌丢了）就新建一首，leader 当队长。 */
+    /**
+     * 没有歌（例如用指令放出来的，或原来的歌确实丢了）就新建一首，leader 当队长。
+     * 有歌 UUID 但还没登记上（服务晚就绪 / 上次读盘出错）就先重试登记；读盘还是出错就保持原样，绝不另建新歌。
+     */
     void ensureSong(UUID leader) {
         if (songId != null && registered) return;
         SongService songs = SongService.get();
         if (songs == null || !(level instanceof ServerLevel)) return;
-        if (songId != null) register(songs);                 // 服务晚于方块实体就绪的少见情况：先试着登记
-        if (!registered) setSong(RecordingDeskBlock.placed(songs, key(), leader));
+        if (songId != null) register(songs);
+        if (songId == null) setSong(RecordingDeskBlock.placed(songs, key(), leader));
     }
 
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
@@ -60,13 +63,17 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     }
 
     private void register(SongService songs) {
-        registered = songs.register(key(), songId, SongService.nowMs());
-        if (!registered) {
-            // 歌文件不见了，或这首歌已挂在另一台录音台上（例如 /clone 复制了方块实体）：放弃这个引用
-            RiffCraft.LOG.warn("Recording desk at {} cannot use song {} (missing or already on another desk); "
-                    + "a new song will be created on next use", worldPosition, songId);
+        SongService.Registration r = songs.register(key(), songId, SongService.nowMs());
+        registered = r.ok();
+        if (r.dropsSong()) {
+            // 歌文件确实不在了，或这首歌已挂在另一台录音台上（例如 /clone 复制了方块实体）：放弃这个引用
+            RiffCraft.LOG.warn("Recording desk at {} cannot use song {} ({}); a new song will be created on next use",
+                    worldPosition, songId, r);
             songId = null;
             setChanged();
+        } else if (r == SongService.Registration.RETRY) {
+            // 读盘 / 解析出错但文件还在：留着 UUID，下次使用（ensureSong）或下次区块载入时再试
+            RiffCraft.LOG.warn("Recording desk at {} could not load song {} yet; will retry", worldPosition, songId);
         }
     }
 
