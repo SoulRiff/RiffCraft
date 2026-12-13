@@ -501,6 +501,25 @@ class SongPlaybackTest {
                 "idle pose keeps the first frame's position");
     }
 
+    /** 投影边弹边走：声源位置跟着当前帧的世界坐标（和投影用的同一个），由主线程每 tick 更新。 */
+    @Test void soundFollowsWalkingProjection() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Vec3 off = new Vec3(1, 0, -2);
+        long start = r.clk.serverMs();
+        r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false, off))));
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(
+                new TimelineFrame(0, true, (byte) 0, 0f, 0f, 0f, 0f, Vec3.ZERO),
+                new TimelineFrame(48_000, true, (byte) 0, 0f, 0f, 0f, 0f, new Vec3(4, 0, 0))), new byte[0], ""));
+        Vec3 desk = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
+        r.pb.updateSoundPositions(start + 500);   // 走到一半
+        Vec3 heard = r.pb.source(a).position();
+        assertEquals(desk.add(off).add(2, 0, 0), heard, "sound at the walking projection");
+        assertEquals(r.pb.projections(start + 500).get(0).worldPos(), heard, "same position the projection uses");
+        r.pb.updateSoundPositions(start + 1000);
+        assertEquals(desk.add(off).add(4, 0, 0), r.pb.source(a).position());
+    }
+
     @Test void projectionsCarrySkinAndFrame() {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();

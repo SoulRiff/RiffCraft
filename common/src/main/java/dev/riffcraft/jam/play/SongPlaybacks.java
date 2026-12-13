@@ -158,6 +158,9 @@ public final class SongPlaybacks {
             pb.update(s.song());
         }
         chooseHot(player);
+        // 声源跟着投影走：按此刻的服务器时刻更新各热台的声源位置（没对上时钟时按"还没开始"取）
+        long serverNow = sync.synced() ? sync.serverNowMs(System.nanoTime()) : Long.MIN_VALUE / 4;
+        for (SongPlayback pb : playbacks.values()) if (pb.hot()) pb.updateSoundPositions(serverNow);
         for (SongState s : byPos.values()) {
             BlockPos p = s.pos().immutable();
             SongPlayback pb = playbacks.get(p);

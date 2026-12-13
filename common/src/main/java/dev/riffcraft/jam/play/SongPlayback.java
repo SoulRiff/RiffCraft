@@ -21,7 +21,8 @@ import java.util.UUID;
  * 只有"热"的（最近的几台，{@link #setHot}）拿着解码数据、出声、有投影；冷的只留元数据。
  * <ul>
  * <li>每条已解码的音轨一个 {@link RemoteMix.MixSource}（投影声源：按距离衰减、声像、× 主音量 × 唱片机），
- *     位置 = 录音台方块底面中心 + {@link TrackMeta#offset()}（录音者录音时站的地方）；只在歌在放时挂在总线上。</li>
+ *     位置 = 录音台方块底面中心 + {@link TrackMeta#offset()}（录音者录音时站的地方）+ 当前帧的走动
+ *     （{@link #updateSoundPositions}，和投影同一个坐标）；只在歌在放时挂在总线上。</li>
  * <li><b>定位</b>：每路一个跟随共享时钟的 {@link TransportClock}，按总线的块服务器时刻
  *     （{@link RemoteMix.Bus#chunkServerNanos}）定位——和节拍器用同一个值、不另加输出提前量，
  *     所以录音者听到的节拍器和已有音轨逐样本对齐，录音补偿的前提成立。</li>
@@ -89,7 +90,10 @@ public final class SongPlayback {
             tr.setMeta(m);
             tr.target = gainOf(m, anySolo);
             Vec3 at = base.add(m.offset());
-            if (!at.equals(tr.position)) tr.position = at;   // 录音者站的地方（声音也从这里出）
+            if (!at.equals(tr.base)) {   // 录音者站的地方；声源先放这里，之后由 updateSoundPositions 跟着帧走
+                tr.base = at;
+                tr.position = at;
+            }
             tracks.put(m.id(), tr);
         }
         for (Track gone : old.values()) bus.remove(gone);
@@ -145,6 +149,7 @@ public final class SongPlayback {
             Track fresh = new Track(old.id);
             fresh.setMeta(old.meta);
             fresh.target = old.target;
+            fresh.base = old.base;
             fresh.position = old.position;
             Play p = play;
             if (p != null) fresh.clock.setSong(p.startedAtServerMs(), p.loopSamples());
@@ -203,22 +208,43 @@ public final class SongPlayback {
     public List<ProjectionState> projections(long serverNowMs) {
         List<ProjectionState> out = new ArrayList<>();
         Play p = play;
-        long lead = bus.heardLeadNanos();   // 声音混完到听到的时间：姿势也晚这么多，和听到的对上
-        if (lead > 0) serverNowMs -= Math.round(lead / 1e6);
+        long heard = heardMs(serverNowMs);
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
-            TimelineFrame f;
-            if (p != null && serverNowMs >= p.startedAtServerMs()) {
-                long lp = Math.floorMod((serverNowMs - p.startedAtServerMs()) * (Song.SAMPLE_RATE / 1000), p.loopSamples());
-                f = Timeline.sample(d.timeline(), (int) (lp - d.startSample()));
-                if (f == null) f = idle(d);
-            } else {
-                f = idle(d);
-            }
-            out.add(new ProjectionState(t.metaWithSkin, f, t.position.add(f.offset())));
+            TimelineFrame f = frameAt(d, p, heard);
+            out.add(new ProjectionState(t.metaWithSkin, f, t.base.add(f.offset())));
         }
         return out;
+    }
+
+    /**
+     * 主线程每 tick：声源位置 = 此刻听到的那一帧的世界坐标（和 {@link #projections} 同一个算法），投影边弹边走时声音跟着走。
+     * 写进 volatile，输出线程只读。
+     */
+    public void updateSoundPositions(long serverNowMs) {
+        Play p = play;
+        long heard = heardMs(serverNowMs);
+        for (Track t : tracks.values()) {
+            TrackCache.Decoded d = t.data;
+            if (d == null) continue;
+            Vec3 at = t.base.add(frameAt(d, p, heard).offset());
+            if (!at.equals(t.position)) t.position = at;
+        }
+    }
+
+    /** 此刻正在听到的服务器时刻 = 此刻 − 总线的出声提前量（声音混完到听到的时间）。 */
+    private long heardMs(long serverNowMs) {
+        long lead = bus.heardLeadNanos();
+        return lead > 0 ? serverNowMs - Math.round(lead / 1e6) : serverNowMs;
+    }
+
+    /** 在放且开始时刻已过：当前 loop 位置的时间线帧；否则（停着 / 预备拍中）空闲姿势。 */
+    private static TimelineFrame frameAt(TrackCache.Decoded d, Play p, long heardMs) {
+        if (p == null || heardMs < p.startedAtServerMs()) return idle(d);
+        long lp = Math.floorMod((heardMs - p.startedAtServerMs()) * (Song.SAMPLE_RATE / 1000), p.loopSamples());
+        TimelineFrame f = Timeline.sample(d.timeline(), (int) (lp - d.startSample()));
+        return f == null ? idle(d) : f;
     }
 
     private static TimelineFrame idle(TrackCache.Decoded d) {
@@ -252,6 +278,9 @@ public final class SongPlayback {
         private TrackCache.Decoded skinFrom;
         // 主线程写、音频线程读
         volatile TrackCache.Decoded data;
+        /** 录音台底面中心 + meta.offset（主线程）。 */
+        Vec3 base;
+        /** 声源位置：跟着当前帧走（主线程写、音频线程读）。 */
         volatile Vec3 position;
         volatile float target;
         // 只在音频线程
