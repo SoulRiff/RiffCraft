@@ -45,7 +45,8 @@ public final class SongStore {
     @FunctionalInterface
     public interface Reader { String read(Path file) throws IOException; }
 
-    static final Mover ATOMIC_MOVE =
+    /** 默认的原子改名；公开是为了让 jam.disc 的唱片库在暂存目录里复用同一套写法。 */
+    public static final Mover ATOMIC_MOVE =
             (from, to) -> Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 
     private final Path root;
@@ -56,7 +57,8 @@ public final class SongStore {
         this(root, ATOMIC_MOVE);
     }
 
-    SongStore(Path root, Mover mover) {
+    /** 注入改名实现的构造器；公开是因为 jam.disc.DiscStore 在别的包里用它建暂存库（测试也用它模拟改名前崩溃）。 */
+    public SongStore(Path root, Mover mover) {
         this(root, mover, f -> Files.readString(f, StandardCharsets.UTF_8));
     }
 
