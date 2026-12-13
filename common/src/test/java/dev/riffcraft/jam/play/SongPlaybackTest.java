@@ -725,6 +725,34 @@ class SongPlaybackTest {
         assertEquals(1, h.requested().size());
     }
 
+    /** 解码线程里出了 Error（例如 OOM）：也要交回失败结果，过了重试间隔重新请求、再解一次。 */
+    @Test void decodeErrorIsReportedAndRetried() {
+        Mgr g = new Mgr();
+        int[] calls = {0};
+        g.m.decodeWith((bytes, tl, sha, samples, max, skin, tex) -> {
+            if (calls[0]++ == 0) throw new OutOfMemoryError("test");
+            return SongPlaybacks.decode(bytes, tl, sha, samples, max, skin, tex);
+        });
+        UUID song = UUID.randomUUID(), id = UUID.randomUUID();
+        Transfer x = Transfer.make(meta(id, sha(1), 1f, false, false), 440);
+        TrackMeta t = x.meta(id);
+        SongState st = state(song(song, 5, List.of(t)));
+        g.tick(NEAR, st);
+        assertEquals(1, g.requested().size());
+        assertDoesNotThrow(() -> x.deliver(g.m, song, id, g.nowMs));
+        g.nowMs += 50;
+        g.tick(NEAR, st);
+        assertEquals(1, g.requested().size(), "failure holds the retry interval");
+        assertEquals(0f, maxAbs(g.m.get(DESK), id));
+        g.nowMs += SongPlaybacks.RETRY_AFTER_MS + 1;
+        g.tick(NEAR, st);
+        assertEquals(2, g.requested().size(), "retried after a decode error");
+        x.deliver(g.m, song, id, g.nowMs);
+        g.nowMs += 50;
+        g.tick(NEAR, st);
+        assertNotEquals(0f, maxAbs(g.m.get(DESK), id), "second decode attached");
+    }
+
     /** TrackDataBegin 自报的总字节和 SongState 里的 meta.bytes 不一致：整条丢掉。 */
     @Test void beginWithWrongSizeIsRejected() {
         Mgr g = new Mgr();

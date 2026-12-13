@@ -92,6 +92,18 @@ public final class SongPlaybacks {
         }
     }
 
+    /** 整轨解码函数（测试可换成会出错的）。 */
+    @FunctionalInterface
+    interface TrackDecoder {
+        TrackCache.Decoded decode(byte[] bytes, int timelineLength, String sha256, int samples, int maxSamples,
+                                  byte[] skinPng, String skinTextures) throws IOException;
+    }
+
+    private TrackDecoder trackDecoder = SongPlaybacks::decode;
+
+    /** 测试用：换解码函数。 */
+    void decodeWith(TrackDecoder d) { trackDecoder = d; }
+
     /** 解码线程交回主线程的结果：decoded 为 null = 失败；epoch 不是当前这一代的丢掉。 */
     private record Done(long epoch, UUID song, UUID track, TrackCache.Decoded decoded) {}
 
@@ -267,9 +279,10 @@ public final class SongPlaybacks {
         Runnable job = () -> {
             TrackCache.Decoded d = null;
             try {
-                d = decode(all, p.timelineLength, p.sha256, p.samples, p.maxSamples, p.skinPng, p.skinTextures);
-            } catch (IOException | RuntimeException e) {
+                d = trackDecoder.decode(all, p.timelineLength, p.sha256, p.samples, p.maxSamples, p.skinPng, p.skinTextures);
+            } catch (Throwable e) {   // 含 OOM 等 Error：照样交回失败结果，否则这条永远卡在"解码中"、不会重试
                 RiffCraft.LOG.warn("Cannot decode track {}: {}", track, e.toString());
+                d = null;
             }
             done.add(new Done(gen, p.song, track, d));
         };
