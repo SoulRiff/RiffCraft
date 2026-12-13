@@ -407,11 +407,12 @@ public final class SongService implements SongServerSink {
         double loopMs = s.loopMs();
         long start;
         if (s.startedAtServerMs() >= 0 && !s.tracks().isEmpty()) {
-            // 在放：下一轮开头，且留得出完整 1 小节预备拍
+            // 在放：下一轮开头，且留得出提前量 + 完整 1 小节预备拍（客户端要先收到状态、开好输出，第一下咔嗒才不丢）
             long s0 = s.startedAtServerMs();
-            long k = (long) Math.ceil((now + bar - s0) / loopMs);
+            long earliest = now + COUNT_IN_LEAD_MS + bar;
+            long k = (long) Math.ceil((earliest - s0) / loopMs);
             start = s0 + Math.round(k * loopMs);
-            if (start < now + bar) start = s0 + Math.round((k + 1) * loopMs);   // 浮点舍入兜底
+            if (start < earliest) start = s0 + Math.round((k + 1) * loopMs);   // 浮点舍入兜底
         } else {
             // 没有音轨（或歌停着）：提前量 + 1 小节预备拍后开录，并让 loop 0 对齐录音起点（已有音轨随之一起放）
             start = now + COUNT_IN_LEAD_MS + bar;

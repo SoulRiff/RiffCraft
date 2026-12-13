@@ -710,6 +710,25 @@ class SongServiceTest {
         assertEquals(-1, song().startedAtServerMs());
     }
 
+    // ---------- 终审修复：往在放的歌里录，预备拍也要留出提前量 ----------
+
+    @Test
+    void countInLeadKeptWhenRecordingIntoPlayingSong() {
+        newSong();
+        long end = recordToUploading(MEMBER, 1000);
+        Payload p = payload(100);
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 10));
+        long s0 = song().startedAtServerMs();
+        assertTrue(s0 >= 0, "song plays from the first take");
+        // 下一轮开头离现在只有 1 小节 + 100 ms：预备拍若从"现在 + 100 ms"开始，客户端收到状态时第一下咔嗒已经过了
+        long now = s0 + 3 * LOOP - BAR - 100;
+        assertNull(cmd(MEMBER, Op.RECORD, now));
+        long start = svc.recordStartMs(DESK);
+        assertTrue(start >= now + LEAD + BAR, "count-in starts at least " + LEAD + " ms after the press: start " + (start - now));
+        assertEquals(s0 + 4 * LOOP, start, "next loop boundary that leaves the lead");
+        assertEquals(0, Math.floorMod(start - s0, LOOP));
+    }
+
     // ---------- 复审第 1 轮 ----------
 
     @Test
