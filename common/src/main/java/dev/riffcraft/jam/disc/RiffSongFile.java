@@ -58,6 +58,8 @@ public final class RiffSongFile {
     private static final int HEADER_BYTES = 6, SECTION_HEADER_BYTES = 5;
     /** 一帧 Opus（20 ms @ 48 kHz）的采样数。 */
     private static final int FRAME_SAMPLES = 960;
+    /** OpusTrackFile 头：魔数 4 + 版本 1 + 预跳过 i32 + 帧数 i32。 */
+    private static final int OPUS_HEADER_BYTES = 13;
     private static final String LANG_PREFIX = "riffcraft.riffsong.error.";
     /** 吉他 id：命名空间 + 路径，路径按 / 分段、不能以 / 开头或结尾、不能有空段；另外整串不能含 ".."（见 cleanGuitarId）。 */
     private static final Pattern GUITAR_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_.-]+(/[a-z0-9_.-]+)*");
@@ -180,15 +182,19 @@ public final class RiffSongFile {
             byte[] opus = c.section(TRACK_OPUS, HARD_MAX_FILE, "file_too_large");
             byte[] timeline = c.section(TRACK_TIMELINE, SongPayloads.MAX_TIMELINE_BYTES, "bad_timeline");
             byte[] skin = c.section(TRACK_SKIN, SongPayloads.MAX_SKIN_PNG, "bad_skin");
-            OpusTrackFile f;
+            // 先从 Opus 头读预跳过和帧数，和声明的采样数比，再交给 decode：decode 只用"帧数 ≤ 段长 / 2"卡分配，
+            // 64 MiB 的零长帧能逼出约 3300 万个数组。这里比过之后帧数 ≤ (MAX_SAMPLES + 预跳过 + 960) / 960 ≈ 3 万。
+            if (opus.length < OPUS_HEADER_BYTES) throw fail("bad_opus", n);
+            int preSkip = readInt(opus, 5), frames = readInt(opus, 9);
+            if (preSkip < 0 || preSkip > OpusTrackFile.MAX_PRE_SKIP || frames < 0) throw fail("bad_opus", n);
+            // 音频不能比声明的采样数长（允许编码器延迟 + 最后一帧不满）
+            if ((long) frames * FRAME_SAMPLES > (long) t.samples + preSkip + FRAME_SAMPLES) {
+                throw fail("opus_too_long", n);
+            }
             try {
-                f = OpusTrackFile.decode(opus);
+                OpusTrackFile.decode(opus);   // 魔数、版本、逐帧长度、尾巴
             } catch (IOException e) {
                 throw fail("bad_opus", n, e);
-            }
-            // 音频不能比声明的采样数长（允许编码器延迟 + 最后一帧不满）
-            if ((long) f.frames().size() * FRAME_SAMPLES > (long) t.samples + f.preSkip() + FRAME_SAMPLES) {
-                throw fail("opus_too_long", n);
             }
             try {
                 Timeline.decode(timeline);
@@ -419,6 +425,10 @@ public final class RiffSongFile {
         if (g.isEmpty() || g.length() > SongPayloads.MAX_ID_STRING || g.contains("..") || g.startsWith("/")
                 || !GUITAR_ID.matcher(g).matches() || ResourceLocation.tryParse(g) == null) return "";
         return g;
+    }
+
+    private static int readInt(byte[] b, int p) {
+        return ((b[p] & 0xFF) << 24) | ((b[p + 1] & 0xFF) << 16) | ((b[p + 2] & 0xFF) << 8) | (b[p + 3] & 0xFF);
     }
 
     private static RiffSongException fail(String key, String arg) {

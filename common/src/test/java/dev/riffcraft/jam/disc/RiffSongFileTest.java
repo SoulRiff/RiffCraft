@@ -296,6 +296,39 @@ class RiffSongFileTest {
         assertDoesNotThrow(() -> RiffSongFile.read(oneTrackWith("\"samples\":1920", "\"samples\":648")));
     }
 
+    /** Opus 头：RCTK + 版本 2 + 预跳过 312 + 帧数 count，后面接 frameBytes 个 0 字节（= frameBytes/2 个零长帧）。 */
+    static byte[] opusHeader(int count, int frameBytes) {
+        byte[] b = new byte[13 + frameBytes];
+        b[0] = 'R'; b[1] = 'C'; b[2] = 'T'; b[3] = 'K'; b[4] = 2;
+        b[7] = 0x01; b[8] = 0x38;   // 312
+        b[9] = (byte) (count >>> 24); b[10] = (byte) (count >>> 16); b[11] = (byte) (count >>> 8); b[12] = (byte) count;
+        return b;
+    }
+
+    static byte[] withOpus(byte[] opus) {
+        return assemble(1, List.of(Section.json(songJson(trackJson(""))),
+                new Section(RiffSongFile.TRACK_OPUS, opus),
+                new Section(RiffSongFile.TRACK_TIMELINE, timeline(0)),
+                new Section(RiffSongFile.TRACK_SKIN, new byte[0])));
+    }
+
+    /** I1：帧数先和声明的采样数比，再交给 decode 分配帧；否则 64 MiB 的零长帧能逼出约 0.8 GB 分配。 */
+    @Test
+    void opusFrameCountCheckedBeforeDecode() throws IOException {
+        RiffSongFile.read(golden());   // 预热
+        // 帧数巨大、帧数据却没有：只有在 decode 之前比帧数才会得到 opus_too_long（decode 会说 bad_opus）
+        rejects(withOpus(opusHeader(Integer.MAX_VALUE, 0)), "opus_too_long");
+        rejects(withOpus(opusHeader(1_000_000, 4)), "opus_too_long");
+        // 大量零长帧：快速拒绝，不逐帧分配
+        byte[] f = withOpus(opusHeader(4_000_000, 8_000_000));
+        long t0 = System.nanoTime();
+        rejects(f, "opus_too_long");
+        assertTrue(System.nanoTime() - t0 < 200_000_000L, "必须在逐帧分配前拒绝");
+        // 2 帧刚好合法（1920 采样）仍然通过；头不完整仍是 bad_opus
+        assertDoesNotThrow(() -> RiffSongFile.read(withOpus(opusHeader(2, 4))));
+        rejects(withOpus(new byte[]{'R', 'C', 'T', 'K', 2, 0}), "bad_opus");
+    }
+
     @Test
     void rejectsBadOpusAndTimeline() {
         rejects(assemble(1, List.of(Section.json(songJson(trackJson(""))),
