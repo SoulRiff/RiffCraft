@@ -729,6 +729,21 @@ class SongServiceTest {
         assertEquals(0, Math.floorMod(start - s0, LOOP));
     }
 
+    // ---------- 终审修复：区块重载不重定开始时刻 ----------
+
+    @Test
+    void chunkReloadDoesNotRebaseLoopStart() {
+        UUID id = newSong();
+        assertNull(cmd(MEMBER, Op.PLAY, 5000));
+        svc = newService();                          // 重启
+        assertTrue(svc.register(DESK, id, 42).ok());
+        assertEquals(42, song().startedAtServerMs(), "first register after a restart re-bases");
+        svc.unregister(DESK, id);                    // 区块卸载
+        assertTrue(svc.register(DESK, id, 9000).ok());   // 区块重载
+        assertEquals(42, song().startedAtServerMs(), "chunk reload keeps the loop phase");
+        assertEquals(42, svc.playingSongs().get(0).startedAtServerMs(), "addons see the same start");
+    }
+
     // ---------- 复审第 1 轮 ----------
 
     @Test

@@ -57,7 +57,8 @@ import java.util.function.UnaryOperator;
  * <p><b>时钟</b>：服务器单调时钟毫秒（System.nanoTime()/1e6），歌的 startedAtServerMs 和各阶段起点都用它。
  * <p><b>重启</b>：单调时钟在进程重启后从别的值开始，存下来的 startedAtServerMs 失去意义。本服务选择
  * "载入时刻即开始时刻"：本次运行里第一次载入一首在放的歌（{@link #register}）时，把 startedAtServerMs
- * 重定为载入时刻，歌从 loop 开头继续放（不保留重启前的 loop 相位）；同一次运行里区块重载再注册不会重定。
+ * 重定为载入时刻并落盘，歌从 loop 开头继续放（不保留重启前的 loop 相位）；同一次运行里区块卸载再载入
+ * 不会再重定（按歌 UUID 记在 {@code rebased} 里）。
  * 录到一半的那一条只在内存里，重启后自然丢弃（上传完成前不写任何文件）。
  * <p><b>公开 API</b>：音轨保存成功后发 {@link RiffEvents#TRACK_RECORDED}；已登记录音台的开始时刻一变就发
  * {@link RiffEvents#SONG_PLAYBACK}（只报走带变化：集中在 {@link #commit} 里，外加拆掉一台在放的录音台；
@@ -167,6 +168,8 @@ public final class SongService implements SongServerSink {
     private final Map<UUID, Desk> bySong = new HashMap<>();
     private final Map<UUID, Rates> rates = new HashMap<>();
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
+    /** 本次运行里已经重定过开始时刻的歌（见类注释"重启"）。 */
+    private final Set<UUID> rebased = new HashSet<>();
     private final TrackServer tracks;
     /** 维度 id → 世界（只给 API 事件用；测试里返回 null）。 */
     private final Function<String, ServerLevel> levels;
@@ -224,7 +227,16 @@ public final class SongService implements SongServerSink {
         }
         if (loaded.isEmpty()) return Registration.ABSENT;
         Song song = loaded.get();
-        if (song.startedAtServerMs() >= 0) song = song.withStartedAt(nowMs);   // 不落盘：下次改动时一起保存
+        if (rebased.add(songId) && song.startedAtServerMs() >= 0) {
+            // 本次运行第一次载入：存下来的开始时刻属于上一个进程的单调时钟，重定到载入时刻并落盘，
+            // 这样区块卸载再载入时读回的就是本次运行的值，不再重定（loop 相位和 currentSongs 的开始时刻都不变）
+            song = song.withStartedAt(nowMs);
+            try {
+                store.save(song);
+            } catch (RuntimeException e) {
+                RiffCraft.LOG.warn("Cannot save re-based song {}: {}", songId, e.toString());
+            }
+        }
         Desk d = new Desk(key, song);
         desks.put(key, d);
         bySong.put(songId, d);
