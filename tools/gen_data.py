@@ -166,6 +166,8 @@ def gear_recipes():
     # 录音台：铁锭机身 + 红石电路 + 音符盒（录放头）+ 黑色混凝土台面
     r["recording_desk"] = shaped("recording_desk", ["CCC", "RNR", "III"],
                                  {"C": "black_concrete", "R": "redstone", "N": "note_block", "I": "iron_ingot"})
+    # 空白唱片（J3）：两份黑色染料 + 蜜脾（蜡）+ 铁粒（轴孔），一次出 2 张；母带唱片只能刻录或导入得到
+    r["blank_disc"] = shapeless("blank_disc", ["black_dye", "black_dye", "honeycomb", "iron_nugget"], count=2)
     # 展示方块
     r["guitar_stand"] = shaped("guitar_stand", [" I ", " I ", "I I"], {"I": "iron_ingot"})
     r["guitar_wall_hanger"] = shaped("guitar_wall_hanger", ["I I", "PPP"], {"I": "iron_nugget", "P": "oak_planks"})

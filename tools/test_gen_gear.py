@@ -432,5 +432,51 @@ class GenDeskTest(unittest.TestCase):
         self.assertEqual(load("item/recording_desk")["parent"], "riffcraft:block/recording_desk")
 
 
+class DiscItemsTest(unittest.TestCase):
+    """J3 空白唱片 / 母带唱片：原版风格 16×16 物品贴图（外形和原版唱片一致，只换标签和边）。"""
+    @classmethod
+    def setUpClass(cls):
+        import gen_accessories
+        gen_accessories.disc_items()
+        cls.img = {n: Image.open(os.path.join(A, "textures", "item", "disc", n + ".png")).convert("RGBA")
+                   for n in ("blank_disc", "master_disc")}
+
+    def test_textures_16x16(self):
+        for n, im in self.img.items():
+            self.assertEqual(im.size, (16, 16), n)
+
+    def test_item_models(self):
+        for n in self.img:
+            m = load(f"item/{n}")
+            self.assertEqual(m["parent"], "minecraft:item/generated")
+            self.assertEqual(m["textures"]["layer0"], f"riffcraft:item/disc/{n}")
+
+    def test_vanilla_silhouette(self):
+        # 原版唱片的外形：x 0–14、y 3–12 的扁椭圆（倾斜着看的唱片），左右以 x=7 对称
+        for n, im in self.img.items():
+            box = im.getchannel("A").getbbox()
+            self.assertEqual(box, (0, 3, 15, 13), n)
+            for y in range(16):
+                for x in range(15):
+                    self.assertEqual(im.getpixel((x, y))[3] > 0, im.getpixel((14 - x, y))[3] > 0, (n, x, y))
+        self.assertEqual(list(self.img["blank_disc"].getchannel("A").getdata()),
+                         list(self.img["master_disc"].getchannel("A").getdata()))
+
+    def test_label_and_rim_colours(self):
+        def red(p):
+            return p[3] and p[0] > 120 and p[0] > 2 * p[1] and p[0] > 2 * p[2]
+
+        def gold(p):
+            return p[3] and p[0] > 120 and p[1] > 80 and p[2] < p[1] * 0.6
+
+        px = {n: list(im.getdata()) for n, im in self.img.items()}
+        self.assertGreaterEqual(sum(map(red, px["master_disc"])), 6)       # 红色标签
+        self.assertEqual(sum(map(red, px["blank_disc"])), 0)
+        self.assertGreaterEqual(sum(map(gold, px["master_disc"])), 20)     # 一道金边
+        self.assertEqual(sum(map(gold, px["blank_disc"])), 0)
+        light = [p for p in px["blank_disc"] if p[3] and min(p[:3]) > 150]   # 素色（浅色纸）标签
+        self.assertGreaterEqual(len(light), 6)
+
+
 if __name__ == "__main__":
     unittest.main()

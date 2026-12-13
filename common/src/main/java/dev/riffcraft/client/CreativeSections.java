@@ -8,6 +8,7 @@ import dev.riffcraft.block.PedalboardBlock;
 import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.catalog.SectionLayout;
 import dev.riffcraft.item.GuitarItem;
+import dev.riffcraft.item.MasterDiscItem;
 import dev.riffcraft.item.PedalItem;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -121,6 +122,7 @@ public final class CreativeSections {
     static int section(ItemStack s) {
         if (s.getItem() instanceof GuitarItem g) return g.isAcoustic() ? 1 : 0;
         if (s.getItem() instanceof PedalItem) return 2;
+        if (s.getItem() instanceof MasterDiscItem || s.is(ModRegistry.BLANK_DISC.get())) return 5;   // 唱片和录音台同在"录音"段
         if (s.getItem() instanceof BlockItem b) {
             if (b.getBlock() instanceof PedalboardBlock) return 3;
             if (b.getBlock() instanceof AmpHeadBlock || b.getBlock() instanceof CabinetBlock) return 4;

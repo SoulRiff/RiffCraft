@@ -60,6 +60,10 @@ public final class ModRegistry {
             R.component("strings", b -> b
                     .persistent(com.mojang.serialization.Codec.intRange(0, StringRules.MAX_LIFE))
                     .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.VAR_INT));
+    /** 母带唱片的快照 id 与悬停摘要（J3）。 */
+    public static final Reg<DataComponentType<dev.riffcraft.jam.disc.MasterDisc>> MASTER_DISC_DATA =
+            R.component("master_disc", b -> b
+                    .persistent(dev.riffcraft.jam.disc.MasterDisc.CODEC).networkSynchronized(dev.riffcraft.jam.disc.MasterDisc.STREAM_CODEC));
     /** 吉他琴弦（一套 6 根，铁制）。 */
     public static final Reg<StringsItem> GUITAR_STRINGS =
             R.item("guitar_strings", () -> new StringsItem(new Item.Properties().stacksTo(16)));
@@ -153,6 +157,12 @@ public final class ModRegistry {
     @SuppressWarnings("DataFlowIssue")
     public static final Reg<BlockEntityType<RecordingDeskBlockEntity>> RECORDING_DESK_BE =
             R.blockEntity("recording_desk", () -> BlockEntityType.Builder.of(RecordingDeskBlockEntity::new, RECORDING_DESK.get()).build(null));
+
+    // 唱片（J3）：空白唱片可堆叠 16；母带唱片不可堆叠，每张对应一份快照
+    public static final Reg<Item> BLANK_DISC =
+            R.item("blank_disc", () -> new Item(new Item.Properties().stacksTo(16)));
+    public static final Reg<MasterDiscItem> MASTER_DISC =
+            R.item("master_disc", () -> new MasterDiscItem(new Item.Properties().stacksTo(1)));
 
     // ---------- 连接线 ----------
     public static final Reg<DataComponentType<dev.riffcraft.signal.CableEnd>> CABLE_START =
@@ -252,6 +262,8 @@ public final class ModRegistry {
                 out.accept(PEDALBOARD_LARGE_ITEM.get());
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
                 out.accept(RECORDING_DESK_ITEM.get());
+                out.accept(BLANK_DISC.get());
+                out.accept(MASTER_DISC.get());
             }).build());
 
     /** 触发本类与吉他目录的静态注册（须在各加载器触发注册之前调用）。 */

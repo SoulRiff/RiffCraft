@@ -9,7 +9,8 @@ import gen_data as D  # noqa: E402
 import gen_catalog as C  # noqa: E402
 
 ASSETS = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
-LEGACY = {"guitar_st", "guitar_md28", "guitar_gj200", "guitar_t814ce", "pick", "pedal"}   # 旧存档专用 / 无物品形态
+LEGACY = {"guitar_st", "guitar_md28", "guitar_gj200", "guitar_t814ce", "pick", "pedal",   # 旧存档专用 / 无物品形态
+          "master_disc"}                                                                    # 只能刻录或导入得到
 
 
 def grid(r):
@@ -50,6 +51,14 @@ class GenDataTest(unittest.TestCase):
         ids -= LEGACY
         made = {r["result"]["id"].split(":")[1] for r in self.recipes.values()}
         self.assertEqual(sorted(ids - made), [])
+
+    def test_blank_disc_recipe(self):
+        with open(os.path.join(D.RECIPE_DIR, "blank_disc.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        self.assertEqual(grid(r), ("shapeless", ("minecraft:black_dye", "minecraft:black_dye", "minecraft:honeycomb",
+                                                 "minecraft:iron_nugget")))
+        self.assertEqual(r["result"], {"id": "riffcraft:blank_disc", "count": 2})
+        self.assertNotIn("master_disc", self.recipes)
 
     def test_recipes_unique(self):
         seen = {}

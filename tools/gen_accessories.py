@@ -3,6 +3,7 @@
 RiffCraft 配件资源生成器（只写配件相关的贴图和模型，不会覆盖其他资源）。
 用法：python3 tools/gen_accessories.py
 """
+import math
 import os
 import sys
 
@@ -159,11 +160,93 @@ def gen_strings():
                                                  "textures": {"layer0": f"{MOD}:item/accessory/guitar_strings"}})
 
 
+# ------------------------------------------------------------------ 唱片（J3）
+# 原版风格 16×16 物品图标：和原版唱片同一个外形（斜着看的扁椭圆，x 0–14、y 3–12）、同一组黑胶灰阶，
+# 只换中间的标签和外圈的边，放在原版唱片旁边不显得突兀。外形按行给出跨度（同 PICK_ROWS 的做法），其余全部按规则算。
+DISC_ROWS = {3: (5, 9), 4: (2, 12), 5: (1, 13), 6: (0, 14), 7: (0, 14), 8: (0, 14), 9: (0, 14),
+             10: (1, 13), 11: (2, 12), 12: (5, 9)}
+DISC_FACE = (7, 7, 7.5, 4.5)        # 唱片正面（不含下沿厚度）的椭圆：中心 x、y，半轴 x、y
+DISC_LABEL = (2.5, 1.5)             # 标签椭圆半轴（中心同正面），中心一格是轴孔
+DISC_GROOVE = (0.40, 0.70, 8, 3, 1.0)   # 纹路高光：正面归一化半径区间；一圈 8 段，每段三分之一亮；相位 1 避开正上下左右（否则成十字），疏密接近原版
+VINYL = {"outline": (33, 33, 33), "bottom": (17, 17, 17), "lip": (38, 38, 38),   # 原版唱片的灰阶
+         "body": (64, 64, 64), "groove": (81, 81, 81), "hole": (38, 38, 38)}
+# 标签：(亮面, 下沿暗面)；rim：按角色换色（None = 黑胶本色）。母带的金边是唱片下沿露出的那一道厚度
+# （下沿亮金、最底一格暗金），上半圈轮廓仍是原版的深灰，放在原版唱片旁边不显得像金唱片。
+DISCS = {
+    "blank_disc": {"label": ((222, 214, 190), (184, 174, 146)), "rim": None},            # 素色纸标签
+    "master_disc": {"label": ((206, 44, 44), (146, 26, 26)),                             # 红标签 + 一道金边
+                    "rim": {"lip": (226, 170, 48), "bottom": (176, 124, 28)}},
+}
+
+
+def _disc_inside(x, y):
+    span = DISC_ROWS.get(y)
+    return span is not None and span[0] <= x <= span[1]
+
+
+def _disc_role(x, y):
+    """一个像素在唱片上的角色：outline / bottom / lip / label / label_shade / hole / groove / body；None 为透明。"""
+    if not _disc_inside(x, y):
+        return None
+    x0, x1 = DISC_ROWS[6]
+    cx, cy, rx, ry = DISC_FACE
+    if x in (x0, x1):                                      # 最外两列是侧边，整列轮廓色
+        return "outline"
+    if not _disc_inside(x, y + 1):                         # 每列最下一格：唱片厚度的暗边
+        return "bottom"
+    if not _disc_inside(x, y + 2):                         # 厚度上面一格：下沿
+        return "lip"
+    if any(not _disc_inside(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, -1))):
+        return "outline"
+    lx, ly = DISC_LABEL
+    if (x, y) == (cx, cy):
+        return "hole"
+    if ((x - cx) / lx) ** 2 + ((y - cy) / ly) ** 2 <= 1:
+        return "label_shade" if y > cy else "label"
+    rho = math.hypot((x - cx) / rx, (y - cy) / ry)
+    r0, r1, segs, duty, phase = DISC_GROOVE
+    if r0 <= rho < r1:
+        a = (math.atan2((y - cy) / ry, (x - cx) / rx) + math.pi) / (2 * math.pi)
+        if int(a * segs * duty + phase) % duty == 0:
+            return "groove"
+    return "body"
+
+
+def tex_disc(spec):
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    lit, shade = spec["label"]
+    rim = spec["rim"] or {}
+    for y in range(16):
+        for x in range(16):
+            role = _disc_role(x, y)
+            if role is None:
+                continue
+            if role == "label":
+                c = lit
+            elif role == "label_shade":
+                c = shade
+            elif role in rim:
+                c = rim[role]
+            else:
+                c = VINYL[role]
+            img.putpixel((x, y), tuple(c) + (255,))
+    return img
+
+
+def disc_items():
+    """空白唱片、母带唱片：贴图 item/disc/<id>.png + 物品模型（原版 item/generated）。"""
+    for did, spec in DISCS.items():
+        G.save(tex_disc(spec), f"item/disc/{did}", "plastic")
+        G.write_json(f"models/item/{did}", {"parent": "minecraft:item/generated",
+                                            "textures": {"layer0": f"{MOD}:item/disc/{did}"}})
+
+
 def main():
     # 线材与无线接收器的模型已由 gen_gear.py（第 4b-2 期新风格）接管，这里只生成效果器方块占位和拨片
     gen_pedal_block()
     gen_pick()
     gen_strings()
+    disc_items()
     print("accessory assets written to", os.path.normpath(G.ROOT))
 
 

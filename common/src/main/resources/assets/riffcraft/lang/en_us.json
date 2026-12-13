@@ -574,5 +574,11 @@
  "gui.riffcraft.desk.export_empty": "No tracks to export yet",
  "gui.riffcraft.desk.export_busy": "Exporting...",
  "gui.riffcraft.desk.export_done": "Exported WAV: %s (click to open)",
- "gui.riffcraft.desk.export_failed": "WAV export failed: %s"
+ "gui.riffcraft.desk.export_failed": "WAV export failed: %s",
+ "item.riffcraft.blank_disc": "Blank Disc",
+ "item.riffcraft.master_disc": "Master Disc",
+ "tooltip.riffcraft.master_disc.bpm": "Tempo: %s BPM",
+ "tooltip.riffcraft.master_disc.tracks": "Tracks: %s",
+ "tooltip.riffcraft.master_disc.recorders": "Recorded by: %s",
+ "tooltip.riffcraft.master_disc.untitled": "Untitled"
 }
