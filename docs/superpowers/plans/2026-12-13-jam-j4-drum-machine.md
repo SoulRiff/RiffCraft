@@ -8,25 +8,27 @@
 - 声音：`jam/drum` 里一套纯 Java、确定性的合成器（8 种鼓声，启动时各算一次单发样本）和一个纯函数音序器 `DrumSequencer.render(pattern, bpm, volume, fromSample, out, frames)`——输出只取决于"从开始时刻起的绝对采样位置"，所以任意分块、任意客户端、服务器渲染鼓轨，结果都逐样本相同。
 - 现场演奏：服务器只存方块实体状态（预设、BPM、音量、在放、开始时刻），用原版方块实体同步发给客户端；客户端每台热鼓机一个 `RemoteMix.MixSource`，用 J2 的 `TransportClock(bus::chunkServerNanos)` 取位置，从鼓机位置发声。
 - 鼓轨：录音台命令 `ADD_DRUMS` → 服务器在工作线程里按歌的 BPM 和小节数渲染一整轮 → `OpusCodec` 编码成 RCTK v2（带编码器前导）→ 走 `SongService` 已有的"存音轨"路径，和录下来的音轨完全一样。
-- 外观：J3 的生成器 + 部件模型 + BER 套路（单格，放在小架子上）；界面是 `PanelLayout` 实物面板。
+- 外观：J3 的生成器 + 部件模型 + BER 套路（单格，放在小架子上，比例按 §18 放大）；界面是 `PanelLayout` 面板，和 J3 录音台新界面同一套紧凑像素风格（§18）。
 
 **Tech Stack:** Java 21、`dev.riffcraft.jam.client.RemoteMix`、`jam.clock.TransportClock`、`jam.codec.OpusCodec`、`dev.riffcraft.platform.Network`、`PanelLayout`、`tools/` Python 生成器与 `tools/preview_sets.py`、JUnit 5。
 
-**Spec:** `docs/superpowers/specs/2026-11-29-multiplayer-jam-design.md` §17（鼓机），以及 §5（BPM 范围、16 格）、§11（服务器时钟、声音输出）、§12（成员 / 队长）、§15–§16（外观、状态显示、审美关卡、界面）。前置：J3 计划 `docs/superpowers/plans/2026-12-12-jam-j3-discs.md` 全部完成（多方块框架、部件模型、`preview_sets.py`、`ScreenShots`、录音台新界面）。
+**Spec:** `docs/superpowers/specs/2026-11-29-multiplayer-jam-design.md` §17（鼓机），以及 §5（BPM 范围、16 格）、§11（服务器时钟、声音输出）、§12（成员 / 队长）、§15–§16（外观、状态显示、审美关卡、界面）、§18（比例与录音界面，2026-12-13 用户选定，和前文冲突时以 §18 为准）。前置：J3 计划 `docs/superpowers/plans/2026-12-12-jam-j3-discs.md` 全部完成（多方块框架、部件模型、`preview_sets.py`、`ScreenShots`、J3 Task 13 的录音台简易版"库乐队"界面和它的"新建音轨"菜单）。
 
 ## Global Constraints
 - 鼓机：参考经典步进式鼓机（只用公开规格文字），用致敬名，由 `tools/` 生成器生成；1 格，放在小架子上（§16）。
+- **比例**（§18，覆盖 §16 的"不拍脑袋放大缩小"和本计划旧版的 1 格 = 1 m）：沿用效果器、箱头和 J3 录音台的放大做法，放大到面板细节（步进键、打击垫、LCD）看得清，和录音台、效果器放在一起不显得一大一小。倍数由构建者定，写进 `tools/gen_drum.py` 文件头（`MM_PER_UNIT` + 它来自的真实尺寸），在审美关卡给用户看。
 - 预设：自带至少 8 个，每个 1 小节 16 步，可带摇摆（shuffle）。
 - BPM **40–240**（和 §5 相同），音量可调，有播放 / 停止。
 - 红石：信号边沿切换播放 / 停止，和录音台一样（上升沿播放、下降沿停止）。
 - 音色用代码合成（底鼓、军鼓、闭镲、开镲、拍手、通鼓、边击、吊镲），不下载、不使用任何采样文件。
 - 服务器只存状态：预设、BPM、音量、是否在放、开始的服务器时间；附近每台客户端按共享时钟在本地合成，所有人听到的拍子一致，不传音频。
 - 声音从鼓机的位置发出，按距离衰减，和其他远程声音一样。
-- 录音台 16 格内有鼓机时，录音台界面出现"加入鼓轨"；服务器用这首歌的 BPM 和小节数、鼓机当前的预设和音量渲染一整轮，编码成普通的 Opus 音轨存进歌里。
+- 录音台 16 格内有鼓机时，录音台界面音轨列表末尾的"新建音轨"菜单里出现"加入鼓轨"（§18：录音就是新建音轨，加鼓轨是另一种新建方式，不单独放一个键）；服务器用这首歌的 BPM 和小节数、鼓机当前的预设和音量渲染一整轮，编码成普通的 Opus 音轨存进歌里。
 - 鼓轨精确落在网格上，不需要延迟补偿，占用普通音轨的名额和上限；录音者显示为"鼓机 · <预设名>"，没有投影，声音从鼓机放置的位置（相对录音台的偏移）发出；播放、导出 WAV、刻录、`.riffsong` 自动支持。
 - 权限：鼓机谁都能用；往歌里加鼓轨要求成员或队长。
 - 状态显示（§16）：16 个步进灯显示当前步；打击垫随击打闪亮；屏幕显示 BPM 和预设名；PLAY 灯亮。粗状态走方块状态 + 自发光，动画走 BER，Sodium + Iris 下正常显示。
 - 审美关卡与界面截图（§16）：模型先出预览图，界面先出截图，用户认可后再接着做。
+- **界面**（§18）：鼓机界面用和 J3 录音台新界面同一套紧凑像素风格（控件更小、像素风格）。功能归属不重复：鼓机预设、BPM、音量只在鼓机自己的界面；录音台界面只有"加入鼓轨"这一个入口，不提供任何鼓机设置；鼓轨进歌以后就是普通音轨，静音、独奏、音量、删除都走录音台音轨行。
 - 所有新文字中英文（`tools/gen_assets.py` 的 `LANG`）；配方由 `tools/gen_data.py` 生成。
 - 音频线程里**不分配内存、不加锁、不做 I/O**。
 - 两个加载器跑同一份测试。只在功能分支上提交，推送要用户批准。
@@ -107,7 +109,7 @@
    - 元数据：`recorder = UUID.nameUUIDFromBytes(("riffcraft:drums:" + presetId) UTF-8)`，`recorderName = "drums:" + presetId`（≤ 16 字符；玩家名不可能带冒号，不会冲突），皮肤为空，`guitarId = ""`，`offset` = 鼓机方块中心相对录音台的偏移（和 `TrackRecorder` 写进 `TrackUploadBegin.offset` 的同一基准），`yaw = 0`；时间线只有一帧（`samplePos 0`、不在弹、电平 0、角度 0、偏移 0）。
    - 显示：客户端看到 `recorderName` 以 `drums:` 开头就显示 `riffcraft.drum.track_name`（"鼓机 · %s" / "Drums · %s"，参数是预设名），并且不画投影。
    - 删除：鼓轨没有真正的录音者，成员和队长都能删、调音量。 （用户 2026-12-13 确认）
-10. **外观**（1 格 = 1 m，同 J3）：鼓机本体按一款经典步进式鼓机用户手册规格页的外形尺寸换算（数值和出处写进 `tools/gen_drum.py` 文件头，规格没给的注明"构建者取值"），放在一个小架子上（架子高度构建者取值，让面板约在腰高）。面板：一排 16 个步进键（每个带一颗灯）、8 个打击垫（每种鼓一个）、LCD、BPM 旋钮、音量旋钮、START/STOP 键和 PLAY 灯、铭牌 `DRUMWELL DR-16`。
+10. **外观**（§18 放大比例，同 J3 构建者决定 11）：鼓机本体按一款经典步进式鼓机用户手册规格页的外形尺寸，乘构建者选的放大倍数（数值、出处和 `MM_PER_UNIT` 写进 `tools/gen_drum.py` 文件头，规格没给的注明"构建者取值"）。倍数的约束：机身宽 ≤ 16 单位（单格），放大后步进键和打击垫至少 1 单位宽、彼此能分清；和 J3 录音台的 4 轨机（约 26 mm/单位）放在一起不显得一大一小。放在一个小架子上（架子按真实家具高度，构建者取值，让面板约和录音桌面同高；架子加机身不超过 1 格高）。面板：一排 16 个步进键（每个带一颗灯）、8 个打击垫（每种鼓一个）、LCD、BPM 旋钮、音量旋钮、START/STOP 键和 PLAY 灯、铭牌 `DRUMWELL DR-16`。
 
 ## Review Focus
 1. **在放时改 BPM**：大家听到的拍子不能跳、不能断，后进来的人也要接在同一位置。
@@ -214,14 +216,14 @@
 
 - [ ] **Step 1: 写失败的测试**（`tools/test_gen_gear.py`）
   - `test_drum_model_in_block`：所有元素在 0–16 内，2:1 半像素格子（坐标是 0.5 的倍数），贴图 32×32 规则同 `test_half_pixel_density`。
-  - `test_drum_true_scale`：机身宽度按文件头里的规格毫米数 ÷ 62.5 换算（±0.5）。
+  - `test_drum_scale_from_header`（§18）：`gen_drum.MM_PER_UNIT` 存在；机身宽度 = 文件头里的规格毫米数 ÷ `MM_PER_UNIT`（±0.5），且 ≤ 16 单位；步进键宽 ≥ 1 单位；整个模型（架子 + 机身）高 ≤ 16。
   - `test_drum_parts_json`：16 个步进灯沿一条直线等距，8 个垫子，LCD 有宽高。
   - `test_drum_multipart_play_lamp`：两条 `when`，`drum_play_on` 和 `drum_step_led_on` 带 `neoforge_data`。
   - `test_drum_panel_knobs`：面板文件有 2 个旋钮、参数 0 和 1。
 - [ ] **Step 2: 运行，确认失败。**
 - [ ] **Step 3: 写 `gen_drum.py`。** 文件头写清楚尺寸出处（只用公开规格文字，不下载、不描摹图片）；致敬名 `DRUMWELL DR-16`，不用真实品牌、型号或 logo；按 `guitar-model-lessons.md` 的半像素规则，步进键和垫子的颜色分段学经典步进鼓机"几组一个颜色"的做法，同色相邻部件拉开明度。运行 `python3 tools/gen_gear.py`。
 - [ ] **Step 4: 运行 `python3 -m unittest discover tools`，全部通过。**
-- [ ] **Step 5: 用户审美关卡（停）。** 运行 `python3 tools/preview_sets.py drum_machine --out docs/preview`，得到 `docs/preview/j4_drum_machine_*.png`（正面、斜上、暗处、和玩家对照）。控制者把图发给用户，**等用户明确认可外观**后再提交；要改就改 `gen_drum.py` 的数据，重跑 Step 3–5。
+- [ ] **Step 5: 用户审美关卡（停）。** 运行 `python3 tools/preview_sets.py drum_machine --out docs/preview`，得到 `docs/preview/j4_drum_machine_*.png`（正面、斜上、暗处、和玩家对照，外加一张和 J3 录音台、效果器并排的比例对照）。控制者把图连同 `MM_PER_UNIT` 和真实尺寸发给用户，**等用户明确认可外观**后再提交；要改就改 `gen_drum.py` 的数据，重跑 Step 3–5。
 - [ ] **Step 6: 提交**（含预览图） `"J4 task 3: DRUMWELL DR-16 model, panel and parts"`。
 
 ### Task 4: 鼓机方块、方块实体与操作包
@@ -330,14 +332,15 @@
 
 **Interfaces:**
 - Consumes：Task 3 的面板贴图和 `panels/drum_machine.txt`；Task 4 的 `DrumCommand`；Task 6 的 `DrumVisuals`；J2 的 `PanelLayout`、`PanelKey`、`PanelKnob`。
-- Produces：`DrumMachineLayout.of(int width, int height, int guiScale)`，控件键 `preset_prev`、`preset_next`、`lcd`、`bpm_knob`、`bpm_digits`、`bpm_minus`、`bpm_plus`、`volume_knob`、`play`、`steps`（16 颗灯的一排，只显示）、`done`。
-- **界面内容**：
+- Produces：`DrumMachineLayout.of(int width, int height, int guiScale)`（`guiScale` 先经 `RecordingDeskLayout.effectiveScale` 夹），控件键 `preset_prev`、`preset_next`、`lcd`、`bpm_knob`、`bpm_digits`、`bpm_minus`、`bpm_plus`、`volume_knob`、`play`、`steps`（16 颗灯的一排，只显示）、`done`。
+- **界面内容**（§18：和 J3 录音台新界面同一套紧凑像素风格，控件尺寸沿用 J3 Task 13 的构建者取值——键 12×12、数码管字高 7 GUI 像素）：
+  - 只放鼓机自己的设置，不放任何录音台、K 菜单的功能。
   - 和方块同一块面板：`DRUMWELL DR-16` 铭牌、LCD 显示预设名和 BPM、三位数码管 BPM（旋钮拖动 + ± 键，按住 Shift 一次 10）、音量旋钮（0–100 %，5 % 一格）、START/STOP 键带 PLAY 灯、16 颗步进灯随节拍跑（用 `DrumVisuals`），8 个打击垫随击打闪。
   - 每次操作立刻发 `DrumCommand`；旋钮拖动时只在松手时发 BPM（避免每帧发包），数码管拖动中先显示本地值。
-  - 所有控件在 GUI 缩放 1 / 2 / 3、窗口 854×480 和 1920×1080 下不重叠、不越界。
+  - 所有控件在 GUI 缩放 1–4（按 J3 的 `RecordingDeskLayout.effectiveScale` 夹）× 窗口 640×360、854×480、1280×720、1920×1080 下不重叠，并且都在面板外框之内。
 
 - [ ] **Step 1: 写失败的测试**
-  - `DrumMachineLayoutTest.allControlsFitAtEveryScale`。
+  - `DrumMachineLayoutTest.allControlsFitAtEveryScale`：上面四种窗口 × 缩放 1–4。
   - `DrumMachineLayoutTest.stepsAreSixteenEvenlySpaced`。
 - [ ] **Step 2: 运行，确认失败。**
 - [ ] **Step 3: 实现。**
@@ -379,8 +382,9 @@
   - `SongPermissions`：成员可以 `ADD_DRUMS`；`VOLUME`、`DELETE_TRACK` 对鼓轨成员也可以（构建者决定 9）。
   - `SongService`：`command` 里处理 `ADD_DRUMS`（交给 `DrumTrackService`）；把 `finish` 里"建 `TrackMeta`、写文件、广播、发 `TRACK_RECORDED`"那段抽成 `String commitTrack(Desk d, TrackMeta meta, byte[] opus, byte[] timeline)`，上传和鼓轨共用；`shutdown` 时停掉工作线程，正在渲染的作废。
   - `SongPlayback`：`DrumTracks.isDrum(meta)` 的音轨不出投影（`projections()` 跳过），声音位置仍按偏移算。
-  - `client/screen/DeskControls.java`（`boolean drums(boolean drumNearby)`）、`RecordingDeskLayout`（`BELOW` 里 J3 预留的 `drums` 格）、`RecordingDeskScreen`（"加入鼓轨"键，只在 `DrumMachines.CLIENT` 里有一台离录音台主格 16 格内时显示；通道条名字显示"鼓机 · <预设名>"）。
-  - `gen_assets.py`：`gui.riffcraft.desk.drums`、`riffcraft.drum.track_name`、`riffcraft.drum.error.{none_nearby,busy,limit,io}`。
+  - `client/screen/DeskControls.java`（`boolean drums(boolean drumNearby)`）、`RecordingDeskLayout`（J3 Task 13 的"新建音轨"菜单：`ADD_MENU` 变成 `List.of("add_rec", "add_drums")`，不加独立的键，§18）、`RecordingDeskScreen`（菜单里的"加入鼓轨"一项只在 `DrumMachines.CLIENT` 里有一台离录音台主格 16 格内时显示，不可按时变灰并悬停提示原因；音轨行的名字显示"鼓机 · <预设名>"，头像位置画一个鼓机小图标代替皮肤脸）。
+  - `test/ScreenShots.java`：`plan()` 加 `desk-add-drums`（"新建音轨"菜单展开、附近有鼓机），GUI 缩放 2 和 3 各一张。
+  - `gen_assets.py`：`gui.riffcraft.desk.add_drums`、`riffcraft.drum.track_name`、`riffcraft.drum.error.{none_nearby,busy,limit,io}`。
 - Test `jam/drum/DrumTrackServiceTest.java`；更新 `SongPermissionsTest`、`DeskControlsTest`、`RecordingDeskLayoutTest`、`SongPlaybackTest`、`PayloadRoundTripTest`（`Op` 新值）。
 
 **Interfaces:**
@@ -405,10 +409,12 @@
   - `memberCanDeleteDrumTrackButNotOthersTrack`（`SongPermissionsTest`）。
   - `drumTrackHasNoProjection`（`SongPlaybackTest`）：`projections()` 不含鼓轨，`updateSoundPositions` 仍给鼓轨声源设位置。
   - `drumsButtonRules`（`DeskControlsTest`）：外人 false；成员在有鼓机、空闲时 true；没鼓机、在录时 false。
+  - `RecordingDeskLayoutTest`：`addMenuHasRecAndDrums`（`ADD_MENU == [add_rec, add_drums]`，展开后两项在 J3 的四种窗口 × 缩放 1–4 下不重叠、在面板内）；J3 的 `mainViewHasNoForeignControls` 照常通过，`MAIN` 里没有 `drums` / `add_drums`，`DeskDrawer.ITEMS` 仍恰好是那五项（`drawerHoldsExactlyMovedFunctions` 照常通过）。
 - [ ] **Step 2: 运行，确认失败。**
 - [ ] **Step 3: 实现。** 工作线程用一个守护线程的单线程 `ExecutorService`（名字 `RiffCraft-DrumRender`），在 `SongService.start` 里建、`shutdown` 里关。
-- [ ] **Step 4: 运行测试，全部通过；J2 的 `SongServiceTest`、J3 的全部测试照常通过。** 在 `runClient` 里：放鼓机和录音台、按"加入鼓轨"，琥珀灯闪一下后出现"鼓机 · 摇滚八分"一轨，没有投影，声音从鼓机那边来；再录一轨吉他，跟鼓轨对拍；刻唱片、放进唱机、导出 WAV、导出 `.riffsong` 再导入，鼓轨都在。
-- [ ] **Step 5: 提交** `"J4 task 9: add a drum track to the desk song"`。
+- [ ] **Step 4: 运行测试，全部通过；J2 的 `SongServiceTest`、J3 的全部测试照常通过。** 在 `runClient` 里：放鼓机和录音台、在"新建音轨"菜单里选"加入鼓轨"，琥珀灯闪一下后出现"鼓机 · 摇滚八分"一轨，没有投影，声音从鼓机那边来；再录一轨吉他，跟鼓轨对拍；刻唱片、放进唱机、导出 WAV、导出 `.riffsong` 再导入，鼓轨都在。
+- [ ] **Step 5: 用户界面关卡（停）。** 跑 `tools/ui_shots_run.sh /tmp/ui-j4-desk`，`docs/preview/` 多出 2 张 `ui-desk-add-drums-*.png`。控制者把截图发给用户，**等用户明确认可**后再提交。
+- [ ] **Step 6: 提交**（含截图） `"J4 task 9: add a drum track from the desk's new-track menu"`。
 
 ### Task 10: API、文档、语言与配方
 
@@ -445,6 +451,7 @@
   - 红石：拉杆开 → 开始、关 → 停止。
   - 鼓机挨着在放的录音台（同 BPM）开始时，对齐到下一小节。
   - 夜里不开光影：PLAY 灯、跑动的步进灯、打击垫闪亮、LCD 字都看得清。
+  - 比例和界面（§18）：鼓机摆在录音台、效果器旁边比例不跳；鼓机界面和录音台界面是同一套紧凑像素风格，GUI 缩放 1–4、窗口缩到 640×360 都不重叠、不出界；"加入鼓轨"只在录音台"新建音轨"菜单里，录音台界面没有任何鼓机设置。
   - 加入鼓轨：成员可以、外人看不到按钮或按了被拒；轨数满时提示；加完和吉他轨一起放、导出 WAV、刻唱片、`.riffsong` 导出再导入都有鼓轨；鼓轨没有投影，声音从鼓机原来的位置来（唱机里按朝向转过去）。
   - **Sodium + Iris**（各加载器对应版本，开一个光影包）：鼓机模型、发光灯、BER 的步进灯 / 垫子 / LCD 字都正常，不闪烁、不错位，日志没有 mixin 报错。
 - [ ] **Step 2: 构建与检查。**
