@@ -159,7 +159,7 @@ Do each item once in singleplayer (S) and once with two clients (2C). A is the l
 
 **录音与对齐 / Recording and timing**
 - [ ] **J2-1 两机导出 WAV 起点一致（§10）**：A、B 各录一轨（都对着节拍器在每小节第 1 拍上扫一下弦）。两台机器都等音轨下载完，各自按"导出 WAV"；把两份 WAV 放进同一个音频编辑器（如 Audacity）对齐文件开头，比较同一个起音的位置：误差 < 20 ms。S 下只做"导出 → 起音在第 1 拍上"。 Two machines export the same song; the same onset lands < 20 ms apart. S [ ] 2C [ ] NF [ ] FB [ ]
-- [ ] **J2-2 录音落在网格上（OpenAL）**：OpenAL 后端，对着节拍器在每拍上弹短促的闷音，录一轨后导出 WAV：起音落在拍点上（120 BPM 时每拍 0.5 s），误差 ±10 ms 以内，不是整体晚了一个往返延迟。 OpenAL: record against the metronome, export, onsets sit on the beat. S [ ] 2C [ ] NF [ ] FB [ ]
+- [ ] **J2-2 录音落在网格上（OpenAL）**：OpenAL 后端，对着节拍器在每拍上弹短促的闷音，录一轨后导出 WAV：起音落在拍点上（120 BPM 时每拍 0.5 s），误差 ±5 ms 以内，不是整体晚了一个往返延迟。 OpenAL: record against the metronome, export, onsets sit on the beat. S [ ] 2C [ ] NF [ ] FB [ ]
 - [ ] **J2-3 录音落在网格上（WASAPI，仅 Windows）**：同 J2-2，换 WASAPI 独占 / 共享低延迟各录一次。 Same on WASAPI exclusive and shared. S [ ] 2C [ ] NF [ ] FB [ ]
 - [ ] **J2-4 预备拍第一下听得到**：节拍器打开，按"录音"：预备拍的第一下（重拍）清楚听得到，不会被吞掉；一共 4 下后才开始录。 The first count-in click is audible. S [ ] 2C [ ] NF [ ] FB [ ]
 - [ ] **J2-5 一次只一个人录**：A 在录（预备拍或录音中）时，B 的"录音"键压暗；A 录完上传后 B 能接着录。 One recorder at a time. 2C [ ] NF [ ] FB [ ]

@@ -73,7 +73,7 @@ Gather around one desk and record a loop song together, one track each. Every tr
 - **Form a band**: whoever places the desk is the leader and can add players within 16 blocks as band members (op level 2 counts as leader). Everyone else can listen and watch.
 - **Set the groove**: BPM (40–240), bars (1–32, 4/4 only) and a metronome switch. Once the first track is down, tempo and length are locked; "Clear all" is the only way to change them.
 - **Record**: hold your guitar, stay within 16 blocks of the desk, be playing, and press Record: you get a one-bar count-in, then one full loop is recorded. One person records at a time, one track each. The metronome and the other tracks play only in your headphones, so they never end up in your take. Walk away, stop playing or disconnect, and the take is discarded.
-- **Projected players**: each track leaves a translucent projection where the recorder stood, wearing their skin and holding the guitar they played, replaying their moves; its sound comes from where it stands. Your latency is compensated using the K menu's latency estimate, so a note you played on the beat plays back on the beat.
+- **Projected players**: each track leaves a translucent projection where the recorder stood, wearing their skin and holding the guitar they played, replaying their moves; its sound comes from where it stands. Your latency is measured and compensated automatically: the guitar's input latency plus the latency of the output the metronome plays through, so a note you played on the beat plays back on the beat. **Record with wired headphones**: Bluetooth output latency (100–250 ms) is not reported by the system, so takes recorded with Bluetooth headphones land late.
 - **Mixing**: mute, solo and volume per track. Members can change the volume of, and delete, only their own tracks; the leader can delete any track, clear the song, manage members and rename the song.
 - **Export WAV**: mixes one loop to a stereo WAV in `<game folder>/riffcraft/exports/`; click the file name in chat to open it.
 - **Redstone**: a redstone signal plays the song, and it stops when the signal goes away (no permission needed).
@@ -98,7 +98,7 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
 | You hear yourself twice / echo | Turn off Direct Monitor on the interface; don't also run an external amp sim |
 | High latency | On Windows, use a wired interface picked as Output for exclusive mode; avoid Bluetooth; the K menu shows a latency estimate |
 | Constant crackle | Raise the buffer in the K menu; on Windows it falls back to shared low-latency automatically, or press "Retry WASAPI" |
-| A projected player sounds early or late | Takes are compensated automatically using the K menu's latency estimate; check that the estimate looks right, and re-record the track after changing device or buffer |
+| A projected player sounds early or late | Takes are compensated automatically for the guitar's input latency plus the latency of the output the metronome plays through; takes recorded on Bluetooth headphones land late (their 100–250 ms output latency isn't reported), so re-record with wired headphones, and re-record after changing device or buffer |
 | Can't hear other players | Both sides need 0.1.1; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
 
 ## Shaders and Fabric notes
