@@ -744,6 +744,24 @@ class SongServiceTest {
         assertEquals(42, svc.playingSongs().get(0).startedAtServerMs(), "addons see the same start");
     }
 
+    // ---------- 终审修复：孤立歌每天也清一次 ----------
+
+    @Test
+    void orphanPurgeRunsDailyFromTick() {
+        UUID id = newSong();
+        svc.orphan(DESK);
+        Path orphan = dir.resolve("orphaned").resolve(id.toString());
+        assertTrue(Files.isDirectory(orphan));
+        java.time.Instant[] wall = {java.time.Instant.now().plus(java.time.Duration.ofDays(8))};   // 已孤立 8 天 > 7
+        svc.wallClock(() -> wall[0]);
+        tick(1000);
+        assertTrue(Files.isDirectory(orphan), "startup already purged; the next one is a day later");
+        tick(1000 + SongService.PURGE_INTERVAL_MS - 1);
+        assertTrue(Files.isDirectory(orphan));
+        tick(1000 + SongService.PURGE_INTERVAL_MS);
+        assertFalse(Files.exists(orphan), "purged by the daily tick");
+    }
+
     // ---------- 复审第 1 轮 ----------
 
     @Test

@@ -174,6 +174,10 @@ public final class SongService implements SongServerSink {
     /** 维度 id → 世界（只给 API 事件用；测试里返回 null）。 */
     private final Function<String, ServerLevel> levels;
     private long nextSync;
+    /** 下一次清理孤立歌的服务器毫秒（第一次 tick 只定时：启动时 {@link #start} 已经清过一次）。 */
+    private long nextPurge = Long.MIN_VALUE;
+    /** 墙钟（孤立时刻按文件时间记，要用墙钟比）；测试可换。 */
+    private Supplier<Instant> wallClock = Instant::now;
     private long nextHeartbeat = Long.MIN_VALUE;
     /** 在放的歌的快照（主线程写，任何线程读）。 */
     private volatile List<PlayingSong> playing = List.of();
@@ -621,7 +625,23 @@ public final class SongService implements SongServerSink {
     // ───────────── tick / 下线 ─────────────
 
     /** 推进录音状态机，检查作废条件，给新走近的玩家补发状态。players 返回 null 表示不在线。 */
+    /** 孤立歌的清理间隔：一天（服务器开着不重启也会清）。 */
+    public static final long PURGE_INTERVAL_MS = 24L * 3600 * 1000;
+
+    /** 测试用：换墙钟。 */
+    void wallClock(Supplier<Instant> clock) { wallClock = clock; }
+
     public void tick(long now, Function<UUID, PlayerView> players) {
+        if (nextPurge == Long.MIN_VALUE) {
+            nextPurge = now + PURGE_INTERVAL_MS;
+        } else if (now >= nextPurge) {
+            nextPurge = now + PURGE_INTERVAL_MS;
+            try {
+                store.purgeOrphans(wallClock.get(), limits.get().orphanDays());
+            } catch (RuntimeException e) {
+                RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
+            }
+        }
         for (Desk d : new ArrayList<>(desks.values())) advance(d, now, players);
         if (nextHeartbeat == Long.MIN_VALUE) {
             nextHeartbeat = now + HEARTBEAT_MS;      // 第一次 tick 只定时，不发
