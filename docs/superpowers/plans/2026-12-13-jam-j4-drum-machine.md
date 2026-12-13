@@ -93,7 +93,7 @@
    ```
    预设名语言键 `riffcraft.drum.preset.<id>`，中文名如上，英文名：Rock 8ths、Four on the Floor、Funk 16ths、Blues Shuffle、Half-Time、Metal Double Kick、Reggae One Drop、Bossa Nova。
 6. **方块实体状态**：`preset`（id，默认 `rock8`）、`bpm`（40–240，默认 100）、`volume`（0–100 %，步长 5，默认 80）、`playing`、`startedAtServerMs`（服务器单调时钟 `SongService.nowMs()`）。用原版 `getUpdatePacket` / `getUpdateTag` 同步，不加 S2C 包。
-   - **开始**：`startedAt = now + SongService.COUNT_IN_LEAD_MS`（400 ms）。若 16 格内有在放的录音台或唱机且 BPM 相同，改为对齐到它的下一个小节线（不早于 `now + 400`），这样鼓机能跟着 loop 打。
+   - **开始**：`startedAt = now + SongService.COUNT_IN_LEAD_MS`（400 ms）。若 16 格内有在放的录音台或唱机且 BPM 相同，改为对齐到它的下一个小节线（不早于 `now + 400`），这样鼓机能跟着 loop 打。 （用户 2026-12-13 确认）
    - **改 BPM**（在放时）：保持当前小节内的进度不跳——`newStart = now − frac × newBarMs`，`frac` 是改之前当前小节已走过的比例。
    - **换预设、改音量**：不重新开始。
    - **红石**：只看边沿，上升沿 = 播放（已在放则不动），下降沿 = 停止。
@@ -106,7 +106,7 @@
    - 渲染范围：采样 `[L, 2L + preSkip)`，`L = song.loopSamples()`（从第二轮开始取，所以上一轮的余音会自然接进开头，loop 首尾无缝），不足一帧的尾巴补 0。编码用 `TrackRecorder.BITRATE`（96 kbps），`preSkip = encoder.lookahead()`。
    - 元数据：`recorder = UUID.nameUUIDFromBytes(("riffcraft:drums:" + presetId) UTF-8)`，`recorderName = "drums:" + presetId`（≤ 16 字符；玩家名不可能带冒号，不会冲突），皮肤为空，`guitarId = ""`，`offset` = 鼓机方块中心相对录音台的偏移（和 `TrackRecorder` 写进 `TrackUploadBegin.offset` 的同一基准），`yaw = 0`；时间线只有一帧（`samplePos 0`、不在弹、电平 0、角度 0、偏移 0）。
    - 显示：客户端看到 `recorderName` 以 `drums:` 开头就显示 `riffcraft.drum.track_name`（"鼓机 · %s" / "Drums · %s"，参数是预设名），并且不画投影。
-   - 删除：鼓轨没有真正的录音者，成员和队长都能删、调音量。
+   - 删除：鼓轨没有真正的录音者，成员和队长都能删、调音量。 （用户 2026-12-13 确认）
 10. **外观**（1 格 = 1 m，同 J3）：鼓机本体按一款经典步进式鼓机用户手册规格页的外形尺寸换算（数值和出处写进 `tools/gen_drum.py` 文件头，规格没给的注明"构建者取值"），放在一个小架子上（架子高度构建者取值，让面板约在腰高）。面板：一排 16 个步进键（每个带一颗灯）、8 个打击垫（每种鼓一个）、LCD、BPM 旋钮、音量旋钮、START/STOP 键和 PLAY 灯、铭牌 `DRUMWELL DR-16`。
 
 ## Review Focus
