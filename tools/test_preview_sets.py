@@ -34,6 +34,20 @@ class PreviewSetsTest(unittest.TestCase):
                 im = Image.open(p)
                 self.assertGreaterEqual(min(im.size), 16 * 8, p)
 
+    def test_render_at_fixed_scale(self):
+        """px_per_unit：固定比例出图（模拟多远看），图的大小按模型的跨度算，不再缩放到固定边长。"""
+        import preview as PV
+        img = Image.new("RGBA", (4, 4), (200, 0, 0, 255))
+        quad = ([(0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0)], img)   # 16 × 16 单位、朝 −z
+        a = PV.render([quad], (0, 0, -1), px_per_unit=4, margin=0)
+        b = PV.render([quad], (0, 0, -1), px_per_unit=8, margin=0)
+        self.assertEqual(a.size, (64, 64))
+        self.assertEqual(b.size, (128, 128))
+
+    def test_far_view_scale(self):
+        """约 8 格外、1920 × 1080、视野 70°：每格约 171 像素。"""
+        self.assertAlmostEqual(P.far_px_per_block(8), 1080 / (2 * 8 * __import__("math").tan(__import__("math").radians(35))), places=3)
+
     def test_unknown_set_rejected(self):
         with self.assertRaises(KeyError):
             P.render("no_such_set", tempfile.gettempdir())

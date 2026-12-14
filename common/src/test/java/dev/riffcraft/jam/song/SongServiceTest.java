@@ -247,6 +247,7 @@ class SongServiceTest {
         svc.lamps((key, playing, rec) -> {
             assertEquals(DESK, key);
             lamps.add(playing + "/" + rec);
+            return true;
         });
         newSong();
         assertEquals(List.of("false/OFF"), lamps, "a new desk reports its lamps once");
@@ -290,6 +291,32 @@ class SongServiceTest {
         assertEquals(SongService.Registration.OK, svc.register(DESK, id, 5000));
         tick(5050);
         assertEquals(List.of("false/OFF"), lamps);
+    }
+
+    /** 灯没写成（主格暂时没加载、写的时候出错）：不算报过，下一 tick 再试，直到写成为止。 */
+    @Test
+    void lampsRetryUntilWritten() {
+        List<String> lamps = new ArrayList<>();
+        int[] failures = {2};
+        svc.lamps((key, playing, rec) -> {
+            lamps.add(playing + "/" + rec);
+            if (failures[0] == 2) {
+                failures[0]--;
+                return false;                                   // 跳过（例如主格没加载）
+            }
+            if (failures[0] == 1) {
+                failures[0]--;
+                throw new IllegalStateException("boom");       // 写的时候出错
+            }
+            return true;
+        });
+        newSong();
+        tick(100);
+        tick(150);
+        tick(200);
+        assertEquals(List.of("false/OFF", "false/OFF", "false/OFF"), lamps, "retried until the write succeeded");
+        tick(250);
+        assertEquals(3, lamps.size(), "then quiet");
     }
 
     @Test

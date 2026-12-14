@@ -497,6 +497,27 @@ REEL_PIVOTS = ((-3.75, TABLE_TOP + TIERS[1][2] + 0.5, 7.75), (-6.25, TABLE_TOP +
 # 指示灯（走带键上方一排，观众从左到右：上传 琥珀 / 播放 绿 / 录音 红），各在停止、播放、录音键的正后方
 LAMPS = {"amber": (13.0, (236, 150, 40)), "play": (14.0, LED_G), "rec": (15.0, LED_R)}
 LAMP_Z = (4.5, 5.0)
+AMBER = LAMPS["amber"][1]
+
+# 灯箱（"ON AIR" 那种录音室门口的灯箱，用户在审美关卡上要求"状态要更显眼"）：桌子后部正中、4 轨机后面，
+# 立在一根短杆上，伸进上排格子，从 8 格外也认得出。两块字区：观众左手边 REC（红）、右手边 PLAY（绿）；上传中边框亮琥珀色。
+# 尺寸构建者取值：15 × 4 单位（外框 0.5、字区 6.5 × 3、中间隔条 1），深 2 单位；比两侧音箱顶（y 22）略高。
+SIGN_BOX = (-7.5, 21.0, 14.0, 7.5, 25.0, 16.0)          # x0, y0, z0, x1, y1, z1（整套坐标）
+SIGN_POLE = (-0.5, 0.5, 15.0, 16.0)                      # 杆：x0, x1, z0, z1（从桌面到灯箱底）
+SIGN_FIELD_W, SIGN_FIELD_H = 6.5, 3.0
+# 字区：(观众看的左沿 x, 右沿 x, y0, y1)；左沿 x 大（整套坐标观众左手边是 +x）
+SIGN_FIELDS = {"rec": (7.0, 0.5, 21.5, 24.5), "play": (-0.5, -7.0, 21.5, 24.5)}
+SIGN_TEXT = {"rec": "REC", "play": "PLAY"}
+SIGN_SCALE = 3                                           # 像素字放大 3 倍：15 像素（约 1.9 单位）高
+# 字区颜色：(底色, 字色)；亮的是自发光部件，灭的画在灯箱的静态贴图上（字仍隐约看得出）
+SIGN_LIT = {"rec": ((226, 40, 34), (255, 238, 230)), "play": ((54, 196, 86), (238, 255, 240))}
+SIGN_DARK = {"rec": ((52, 14, 12), (98, 36, 32)), "play": ((12, 44, 20), (36, 98, 50))}
+SIGN_BODY = (36, 36, 40)
+SIGN_GAP = 0.05                                          # 亮的部件贴在灯箱正面前 0.05，不和静态面打架
+
+# 音箱电源灯跟着状态换颜色：空闲蓝、在放绿、录音红、上传琥珀、预备拍时灭着（BER 按拍子闪红）
+SPK_LEDS = {"blue": SPK_LED, "green": LED_G, "red": LED_R, "amber": AMBER}
+SPK_LED_OFF = (40, 40, 44)
 
 
 def _x(u):
@@ -567,7 +588,8 @@ def _set_textures():
         "backboard": _backboard(),
         "spk_front": _baffle(),
         "spk_body": Gr.flat(SPK_BODY, "matte", edge=False),
-        "spk_led": Gr.flat(SPK_LED, "led_on", edge=False),
+        "sign_front": _sign_front(),
+        "sign_body": Gr.flat(SIGN_BODY, "plastic"),             # 灯箱外壳：塑料（ABS）
     })
     return t
 
@@ -610,11 +632,93 @@ def _speaker(side):
                  "down": "spk_body", "east": "spk_body", "west": "spk_body"}
         els.append(Gr.box(x0, y0, z0, x1, y1, z0 + SPEAKER_D, faces, name=f"speaker_{side}{k}"))
         u += w
-    # 电源灯：高音右边（观众看），一个发光小块，贴在中间那条的正面
-    lu = 4.5
-    els.append(Gr.box(x_left - lu - 0.5, y1 - 2, SPEAKER_Z, x_left - lu, y1 - 1.5, SPEAKER_Z + 0.5,
-                      {f: "spk_led" for f in ("north", "east", "west", "up", "down")}, name=f"speaker_{side}_led", emissive=True))
     return els
+
+
+def _spk_led_box(side):
+    """电源灯的位置：高音右边（观众看），贴在音箱正面的小块。颜色跟状态走，是 multipart / BER 的部件，不在静态几何里。"""
+    x_left = 16 if side == "l" else -16 + SPEAKER_W
+    lu, y1 = 4.5, TABLE_TOP + SPEAKER_H
+    return (x_left - lu - 0.5, y1 - 2, SPEAKER_Z, x_left - lu, y1 - 1.5, SPEAKER_Z + 0.5)
+
+
+def _spk_leds(rgb, on):
+    """两只音箱的电源灯（一个部件）。亮的稍大一圈（0.05），盖住灭的，BER 闪红时不打架。"""
+    els = []
+    for side in ("l", "r"):
+        e = Gr.box(*_spk_led_box(side), {f: "led" for f in ("north", "east", "west", "up", "down")},
+                   name=f"speaker_{side}_power", emissive=on)
+        if on:
+            e["from"] = [Gr._num(v - 0.05) for v in e["from"]]
+            e["to"] = [Gr._num(v + 0.05) for v in e["to"]]
+        els.append(e)
+    tex = Gr.flat(rgb, "led_on", edge=False) if on else Gr.flat(rgb, "glass", edge=False)
+    return els, {"led": tex}
+
+
+def _sign_field(img, key, lit, u0, v0):
+    """在贴图 img 上 (u0, v0)（单位）处画一块字区：底色 + 居中的像素字（和 TAPEWELL 面板同一套像素字体）。"""
+    bg, ink = (SIGN_LIT if lit else SIGN_DARK)[key]
+    x0, y0 = int(round(u0 * Gr.PX)), int(round(v0 * Gr.PX))
+    w, h = int(SIGN_FIELD_W * Gr.PX), int(SIGN_FIELD_H * Gr.PX)
+    mat, height = ("led_on", 132) if lit else ("glass", 124)
+    _fill(img, x0, y0, x0 + w, y0 + h, bg, mat, height)
+    text_h = 5 * SIGN_SCALE
+    Gr.text(img, SIGN_TEXT[key], u0 + SIGN_FIELD_W / 2, v0 + (h - text_h) / 2 / Gr.PX, ink, scale=SIGN_SCALE)
+    cv = img.info["pbr"]
+    for y in range(y0, y0 + h):                 # 字也是灯箱的一部分：和底色同一种材质（亮着时光影下也发光）
+        for x in range(x0, x0 + w):
+            cv.set(x, y, mat, height)
+
+
+def sign_field_texture(key, lit):
+    """一块字区的贴图（6.5 × 3 单位）：亮的给自发光部件，灭的画法和灯箱静态正面里的一样。"""
+    img = Gr.face(SIGN_FIELD_W, SIGN_FIELD_H, lambda i, j: (SIGN_DARK[key][0], "glass", 124))
+    _sign_field(img, key, lit, 0, 0)
+    return img
+
+
+def _sign_front():
+    """灯箱正面（15 × 4 单位）：深色外框和中间隔条，两块灭着的字区（字隐约可见）。"""
+    x0, y0, _, x1, y1, _ = SIGN_BOX
+    W, H = x1 - x0, y1 - y0
+    img = Gr.face(W, H, lambda i, j: (SIGN_BODY, "plastic", 120 if j in (0, int(H * 2) - 1) else 128))
+    for key, (xl, _, fy0, fy1) in SIGN_FIELDS.items():
+        _sign_field(img, key, False, x1 - xl, y1 - fy1)       # 贴图 u = 观众从左到右 = x1 − x，v = 自上而下
+    return img
+
+
+def _sign():
+    """灯箱的静态几何：桌面上的底座 + 短杆（钢）+ 灯箱（塑料外壳，字区是玻璃 / 亚克力灯片）。"""
+    px0, px1, pz0, pz1 = SIGN_POLE
+    x0, y0, z0, x1, y1, z1 = SIGN_BOX
+    body = {f: "sign_body" for f in ALL6}
+    metal = {f: "frame" for f in ALL6}                       # 杆和底座：和桌腿同一种深灰钢
+    return [Gr.box(px0 - 1, TABLE_TOP, pz0, px1 + 1, TABLE_TOP + 0.5, pz1, metal, name="sign_pole_base"),
+            Gr.box(px0, TABLE_TOP + 0.5, pz0, px1, y0, pz1, metal, name="sign_pole"),
+            Gr.box(x0, y0, z0, x1, y1, z1, {**body, "north": ("sign_front", [0, 0, x1 - x0, y1 - y0])}, name="sign_box")]
+
+
+def _plate(x0, y0, x1, y1, z, tex, uv=None):
+    """贴在灯箱正面前面的薄片（不吸附 0.5 格，只有朝北一面）。"""
+    return {"from": [min(x0, x1), y0, Gr._num(z - SIGN_GAP)], "to": [max(x0, x1), y1, z],
+            "faces": {"north": {"texture": "#" + tex, "uv": uv or [0, 0, abs(x1 - x0), y1 - y0]}},
+            "name": "sign_lit", "neoforge_data": {"block_light": 15, "sky_light": 15}}
+
+
+def _sign_parts():
+    """灯箱的亮字（REC / PLAY）和上传中的琥珀色边框。"""
+    z = SIGN_BOX[2]
+    for key, (xl, xr, fy0, fy1) in SIGN_FIELDS.items():
+        e = _plate(xl, fy0, xr, fy1, z, "field", [0, 0, SIGN_FIELD_W, SIGN_FIELD_H])
+        Gr.write_part(f"desk_sign_{key}_on", [e], {"field": sign_field_texture(key, True)})
+    x0, y0, _, x1, y1, z1 = SIGN_BOX
+    t = 0.5
+    frame = [_plate(x0, y1 - t, x1, y1, z, "amber"), _plate(x0, y0, x1, y0 + t, z, "amber"),
+             _plate(x1 - t, y0 + t, x1, y1 - t, z, "amber"), _plate(x0, y0 + t, x0 + t, y1 - t, z, "amber")]
+    top = {"from": [x0, y1, z], "to": [x1, Gr._num(y1 + SIGN_GAP), z1], "faces": {"up": {"texture": "#amber", "uv": [0, 0, x1 - x0, z1 - z]}},
+           "name": "sign_lit", "neoforge_data": {"block_light": 15, "sky_light": 15}}
+    Gr.write_part("desk_sign_amber_on", frame + [top], {"amber": Gr.flat(AMBER, "led_on", edge=False)})
 
 
 def set_elements():
@@ -622,6 +726,7 @@ def set_elements():
     els = _table()
     els += [Gr._translate(e, FOUR_TRACK_OFFSET) for e in four_track_elements()]
     els += _speaker("l") + _speaker("r")
+    els += _sign()
     return els
 
 
@@ -657,6 +762,10 @@ def _parts():
            "name": "meter_segment", "neoforge_data": {"block_light": 15, "sky_light": 15}}
     for k, rgb in (("g", LED_G), ("y", LED_Y), ("r", LED_R)):
         Gr.write_part(f"desk_meter_{k}", [seg], {"led": Gr.flat(rgb, "led_on", edge=False)})
+    _sign_parts()
+    for name, rgb in SPK_LEDS.items():
+        Gr.write_part(f"desk_spk_led_{name}", *_spk_leds(rgb, True))
+    Gr.write_part("desk_spk_led_off", *_spk_leds(SPK_LED_OFF, False))
 
 
 def _parts_json():
@@ -683,7 +792,12 @@ def desk():
     els, tex = set_elements(), _set_textures()
     lamps = [({"playing": True}, "part/desk_lamp_play_on"), ({"playing": False}, "part/desk_lamp_play_off"),
              ({"rec": "recording"}, "part/desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "part/desk_lamp_rec_off"),
-             ({}, "part/desk_lamp_amber_off")]
+             ({}, "part/desk_lamp_amber_off"),
+             ({"playing": True}, "part/desk_sign_play_on"), ({"rec": "recording"}, "part/desk_sign_rec_on"),
+             ({"rec": "uploading"}, "part/desk_sign_amber_on"),
+             ({"rec": "off", "playing": False}, "part/desk_spk_led_blue"), ({"rec": "off", "playing": True}, "part/desk_spk_led_green"),
+             ({"rec": "recording"}, "part/desk_spk_led_red"), ({"rec": "uploading"}, "part/desk_spk_led_amber"),
+             ({"rec": "count_in"}, "part/desk_spk_led_off")]
     Gr.write_multiblock(DESK_ID, Gr.SHAPES["DESK"], els, tex, parts=lamps)
     _parts()
     _parts_json()
@@ -698,25 +812,29 @@ def desk():
 
 
 # ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py desk）
-METER_SEGMENTS_LOGICAL, METER_GREEN, METER_YELLOW = 8, 5, 2
+METER_FLOOR_DB = -48
 
 
-def meter_leds(segments, count, yellow_from, red_from):
-    """8 段读数 → 一条表点亮几颗灯，与 Java 的 DeskVisuals.leds 相同：绿段落在绿灯里、黄段落在黄灯里、第 8 段全亮。"""
-    s = max(0, min(METER_SEGMENTS_LOGICAL, segments))
-    if s <= METER_GREEN:
-        return math.floor(s * yellow_from / METER_GREEN + 0.5)
-    if s <= METER_GREEN + METER_YELLOW:
-        return yellow_from + math.floor((s - METER_GREEN) * (red_from - yellow_from) / METER_YELLOW + 0.5)
-    return count
+def meter_fill(level):
+    """电平（线性峰值）→ 表上亮到哪儿（0–1，−48…0 dB 线性），与 Java 的 DeskVisuals.fill 相同。"""
+    if not level > 0:
+        return 0.0
+    return max(0.0, min(1.0, (20 * math.log10(level) - METER_FLOOR_DB) / -METER_FLOOR_DB))
 
 
-def _meter_parts(segments):
-    """电平表灯段的部件姿势（和 RecordingDeskRenderer 一样按 METER_ORIGINS 一颗颗摆）。"""
+def meter_leds(fill, count):
+    """一条 count 颗灯的表点亮几颗：ceil(fill · count)，与 Java 的 DeskVisuals.leds 相同。"""
+    if not fill > 0:
+        return 0
+    return math.ceil(min(1.0, fill) * count)
+
+
+def _meter_parts(levels_db):
+    """电平表灯段的部件姿势（和 RecordingDeskRenderer 一样按 METER_ORIGINS 一颗颗摆）。levels_db：6 条表各自的电平。"""
     import preview_sets as PS
     out = []
-    for m, seg in zip(METER_ORIGINS, segments):
-        for k in range(meter_leds(seg, m["count"], m["yellow_from"], m["red_from"])):
+    for m, db in zip(METER_ORIGINS, levels_db):
+        for k in range(meter_leds(meter_fill(10 ** (db / 20)), m["count"])):
             colour = "r" if k >= m["red_from"] else "y" if k >= m["yellow_from"] else "g"
             at = tuple(m["origin"][i] + k * m["step"][i] for i in range(3))
             out.append((f"desk_meter_{colour}", PS.pose(at)))
@@ -726,24 +844,24 @@ def _meter_parts(segments):
 def _register_preview():
     import preview_sets as PS
     shape = Gr.SHAPES["DESK"]
-    reels = [("desk_reel", PS.pose(p)) for p in REEL_PIVOTS]           # 静止姿势：卷盘轴 0°，电平表全灭
-    scenes = [{"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": reels}
-              for n, st in (("idle", {"playing": False, "rec": "off"}), ("play", {"playing": True, "rec": "off"}),
-                            ("rec", {"playing": False, "rec": "recording"}))]
-    # 带动画姿势的场景（Task 6，BER 画的部件）：磁带轴转 45°，电平表第 1–4 轨亮 3 / 5 / 7 / 8 段、L R 满格，
-    # 预备拍时 REC 闪亮的那一下、上传中琥珀灯亮的那一下
-    spin = [("desk_reel", PS.pose(p, yaw=45)) for p in REEL_PIVOTS]
-    meters = _meter_parts((3, 5, 7, 8, 8, 8))
-    for n, st, lamp in (("anim_play", {"playing": True, "rec": "off"}, None),
-                        ("anim_countin", {"playing": True, "rec": "count_in"}, "desk_lamp_rec_on"),
-                        ("anim_upload", {"playing": True, "rec": "uploading"}, "desk_lamp_amber_on")):
-        lamps = [(lamp, PS.pose((0, 0, 0)))] if lamp else []
-        scenes.append({"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": spin + meters + lamps})
+    still = [("desk_reel", PS.pose(p)) for p in REEL_PIVOTS]           # 空闲：卷盘轴 0°，电平表全灭
+    # 走着的场景：卷盘轴转 45°，电平表第 1–4 轨 −30 / −18 / −9 / −3 dB、L R −1 dB（一颗颗亮，平滑）
+    spin = [("desk_reel", PS.pose(p, yaw=45)) for p in REEL_PIVOTS] + _meter_parts((-30, -18, -9, -3, -1, -1))
+    here = PS.pose((0, 0, 0))
+    blink = [(p, here) for p in ("desk_lamp_rec_on", "desk_sign_rec_on", "desk_spk_led_red")]   # 预备拍闪亮的那一下（BER 画）
+    scenes = [{"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": parts}
+              for n, st, parts in (("idle", {"playing": False, "rec": "off"}, still),
+                                   ("play", {"playing": True, "rec": "off"}, spin),
+                                   ("countin", {"playing": True, "rec": "count_in"}, spin + blink),
+                                   ("rec", {"playing": True, "rec": "recording"}, spin),
+                                   ("upload", {"playing": True, "rec": "uploading"}, spin + [("desk_lamp_amber_on", here)]))]
+    # 远处看：约 8 格外（1080p、视野 70°）的实际像素大小，四个状态并排，白天一排、夜里一排
+    far = {"scenes": ["idle", "play", "countin", "upload"], "distance": 8}
     # 比例对照：观众右手边放 J2 的箱头叠箱体（各 1 格），再往右地上放一个效果器（世界里按 0.5 倍画，同 PedalBlockRenderer）
     compare = [("riffcraft:block/cabinet_brit_412", PS.place((-40, 0, 0))),
                ("riffcraft:block/amp_head_brit", PS.place((-40, 16, 0))),
                ("riffcraft:item/pedal_verdant_od", PS.place((-52, 0, -2), scale=0.5))]
-    PS.register("desk", {"kind": "blocks", "scenes": scenes, "compare": compare})
+    PS.register("desk", {"kind": "blocks", "scenes": scenes, "compare": compare, "far": far})
 
 
 _register_preview()

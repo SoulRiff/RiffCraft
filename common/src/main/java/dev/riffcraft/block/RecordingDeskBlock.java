@@ -64,6 +64,17 @@ public class RecordingDeskBlock extends MultiblockBlock {
     private static final double[] SPEAKER_HIGH_L = {9.5, 0, SPEAKER_Z0, 16, SPEAKER_TOP, SPEAKER_Z1};
     private static final double[] SPEAKER_HIGH_R = {0, 0, SPEAKER_Z0, 6.5, SPEAKER_TOP, SPEAKER_Z1};
 
+    // 灯箱（tools/gen_desk.py 的 SIGN_BOX / SIGN_POLE）：整套 x −7.5…7.5、y 21…25、z 14…16，杆 x −0.5…0.5、z 15…16。
+    // 这里按格内坐标拆到两侧：主格那半是整套 x 0…，格 1 那半是整套 x + 16。
+    private static final double[] SIGN_HIGH_L = {0, 21 - 16, 14, 7.5, 25 - 16, 16};
+    private static final double[] SIGN_HIGH_R = {8.5, 21 - 16, 14, 16, 25 - 16, 16};
+    private static final double[] POLE_HIGH_L = {0, 0, 15, 0.5, 21 - 16, 16};
+    private static final double[] POLE_HIGH_R = {15.5, 0, 15, 16, 21 - 16, 16};
+    private static final double[] POLE_LOW_L = {0, TABLE_TOP + 0.5, 15, 0.5, 16, 16};
+    private static final double[] POLE_LOW_R = {15.5, TABLE_TOP + 0.5, 15, 16, 16, 16};
+    private static final double[] POLE_BASE_L = {0, TABLE_TOP, 15, 1.5, TABLE_TOP + 0.5, 16};     // 底座 x −1.5…1.5
+    private static final double[] POLE_BASE_R = {14.5, TABLE_TOP, 15, 16, TABLE_TOP + 0.5, 16};
+
     /** 4 轨机的四级台阶（J2 的 TIERS：前后范围、顶面高度，坐在桌面上），最后一级伸进上排 0.5。 */
     private static final double[][] TIERS = {{1.5, 6, 2.5}, {6, 10, 3}, {10, 12.5, 3.5}, {12.5, 15, 4.5}};
 
@@ -80,14 +91,14 @@ public class RecordingDeskBlock extends MultiblockBlock {
 
     /**
      * 各格的碰撞箱（朝北、格内坐标），与 tools/gen_desk.py 一致：下排是录音桌（实心到桌面）+ 桌面上的 4 轨机台阶和音箱下部；
-     * 上排只包住音箱上部和 4 轨机露出来的电平表桥顶，玩家从中间仍能看到、够到 4 轨机。
+     * 上排只包住音箱上部、4 轨机露出来的电平表桥顶和后部的灯箱（连杆），玩家从中间仍能看到、够到 4 轨机。
      * 整套坐标里 4 轨机在 x −8…8，左音箱（观众左手边，主格）x 9.5…16，右音箱（格 1）x −16…−9.5。
      */
     private static final List<Map<Direction, VoxelShape>> SHAPES = List.of(
-            cellBoxes(false, 0, 8, TABLE, SPEAKER_LOW_L),
-            cellBoxes(false, 8, 16, TABLE, SPEAKER_LOW_R),
-            cellBoxes(true, 0, 8, SPEAKER_HIGH_L),
-            cellBoxes(true, 8, 16, SPEAKER_HIGH_R));
+            cellBoxes(false, 0, 8, TABLE, SPEAKER_LOW_L, POLE_BASE_L, POLE_LOW_L),
+            cellBoxes(false, 8, 16, TABLE, SPEAKER_LOW_R, POLE_BASE_R, POLE_LOW_R),
+            cellBoxes(true, 0, 8, SPEAKER_HIGH_L, SIGN_HIGH_L, POLE_HIGH_L),
+            cellBoxes(true, 8, 16, SPEAKER_HIGH_R, SIGN_HIGH_R, POLE_HIGH_R));
 
     public RecordingDeskBlock(Properties props) {
         super(props, MultiblockShape.DESK);

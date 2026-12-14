@@ -101,6 +101,8 @@ public final class SongPlayback {
         }
         for (Track gone : old.values()) bus.remove(gone);
         ordered = tracks.values().toArray(new Track[0]);
+        // 从停着到开始放：清掉停之前留下的峰值（停着时声源不在总线上，峰值没有回落），表从 0 起跳
+        if (next != null && play == null) for (Track tr : tracks.values()) tr.peak = 0f;
         // 先给各路时钟定好歌，再发布 play，音频线程看到 play 时时钟已经是新的
         if (next != null) for (Track tr : tracks.values()) tr.clock.setSong(next.startedAtServerMs(), next.loopSamples());
         // STOP：这一次先把声源留在总线上渲染淡出，下一次 update 才拿掉——依赖 update 每 tick 都被调用（SongPlaybacks.tick 保证），

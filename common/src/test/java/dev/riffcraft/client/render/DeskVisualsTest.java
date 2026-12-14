@@ -93,28 +93,41 @@ class DeskVisualsTest {
     }
 
     @Test
-    void meterSegments() {
-        assertEquals(8, DeskVisuals.segments(1f));
-        assertEquals(8, DeskVisuals.segments(2f), "clipped");
-        assertEquals(7, DeskVisuals.segments(0.5f));                      // −6 dB
-        assertEquals(0, DeskVisuals.segments((float) Math.pow(10, -60 / 20.0)));   // −60 dB
-        assertEquals(1, DeskVisuals.segments((float) Math.pow(10, -47 / 20.0)), "just above the floor lights one");
-        assertEquals(0, DeskVisuals.segments(0f));
-        assertEquals(0, DeskVisuals.segments(-1f));
-        assertEquals(0, DeskVisuals.segments(Float.NaN));
+    void meterFill() {
+        // 量程 −48…0 dB 线性映射到 0…1
+        assertEquals(1f, DeskVisuals.fill(1f), 1e-6);
+        assertEquals(1f, DeskVisuals.fill(2f), 0f, "clipped");
+        assertEquals((48 - 6.0206f) / 48, DeskVisuals.fill(0.5f), 1e-4);       // −6 dB
+        assertEquals(0.5f, DeskVisuals.fill((float) Math.pow(10, -24 / 20.0)), 1e-4);
+        assertEquals(0f, DeskVisuals.fill((float) Math.pow(10, -60 / 20.0)), 0f);   // −60 dB：量程以下
+        assertEquals(0f, DeskVisuals.fill(0f), 0f);
+        assertEquals(0f, DeskVisuals.fill(-1f), 0f);
+        assertEquals(0f, DeskVisuals.fill(Float.NaN), 0f);
+        assertEquals(1f, DeskVisuals.fill(Float.POSITIVE_INFINITY), 0f, "infinite clips to full scale");
         // 6 条表：第 1–4 轨 + L + R
         DeskVisuals v = DeskVisuals.of(RecPhase.IDLE, -1, true, T0, 120, new float[]{1f, 0.5f, 0f, 0f, 1f, 1f}, T0);
-        assertArrayEquals(new int[]{8, 7, 0, 0, 8, 8}, v.meterSegments());
-        assertArrayEquals(new int[6], DeskVisuals.of(RecPhase.IDLE, -1, false, -1, 120, null, T0).meterSegments());
+        assertArrayEquals(new float[]{1f, DeskVisuals.fill(0.5f), 0f, 0f, 1f, 1f}, v.meterFill(), 0f);
+        assertArrayEquals(new float[6], DeskVisuals.of(RecPhase.IDLE, -1, false, -1, 120, null, T0).meterFill(), 0f);
     }
 
     @Test
-    void ledsKeepTheColourBands() {
-        // 模型上一条表是 33 颗灯（第 21 颗起黄、第 28 颗起红）：8 段的 5 绿 / 2 黄 / 1 红 落在同样的颜色带上
-        int[] want = {0, 4, 8, 13, 17, 21, 25, 28, 33};
-        for (int s = 0; s <= 8; s++) assertEquals(want[s], DeskVisuals.leds(s, 33, 21, 28), "segments " + s);
-        assertEquals(8, DeskVisuals.leds(8, 8, 5, 7));
-        assertEquals(5, DeskVisuals.leds(5, 8, 5, 7));
-        assertEquals(7, DeskVisuals.leds(7, 8, 5, 7));
+    void ledsFillSmoothly() {
+        // 一颗颗亮（33 颗）：比 8 段细；颜色带由模型的 yellow_from / red_from 决定，比例不变
+        assertEquals(0, DeskVisuals.leds(0f, 33));
+        assertEquals(1, DeskVisuals.leds(0.001f, 33), "anything above the floor lights the first LED");
+        assertEquals(17, DeskVisuals.leds(0.5f, 33));
+        assertEquals(29, DeskVisuals.leds(DeskVisuals.fill(0.5f), 33), "-6 dB reaches the first red LED");
+        assertEquals(33, DeskVisuals.leds(1f, 33));
+        assertEquals(33, DeskVisuals.leds(1.5f, 33));
+        assertEquals(0, DeskVisuals.leds(-0.2f, 33));
+        assertEquals(0, DeskVisuals.leds(Float.NaN, 33));
+        // 每加 1 dB 最多多亮一两颗：平滑，不再一跳 4 颗
+        int prev = 0;
+        for (int db = -48; db <= 0; db++) {
+            int n = DeskVisuals.leds(DeskVisuals.fill((float) Math.pow(10, db / 20.0)), 33);
+            assertTrue(n - prev <= 2, "step at " + db + " dB");
+            assertTrue(n >= prev);
+            prev = n;
+        }
     }
 }

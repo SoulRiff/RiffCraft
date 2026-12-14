@@ -8,7 +8,8 @@ SETS 里每一套都有 kind，按 kind 找 RENDERERS 里的渲染函数：
   "16 种标签颜色并排"（§19）。我们的物品写物品模型（按 layer0、layer1… 叠起来，layer1 按默认标签色染色，和游戏一样），
   原版的写贴图。
 - "blocks"（Task 4 起）：多方块整套摆设的场景，每个场景出正面、斜上方、暗处三张，外加一张旁边站着玩家的对照图；
-  带 compare 时再出一张和已有设备并排的比例对照（见下面 kind = "blocks" 一节）。套装由各设备的生成器用 register() 登记。
+  带 compare 时再出一张和已有设备并排的比例对照；带 far 时再出一张"约几格外看过去"的真实像素大小对照
+  （见下面 kind = "blocks" 一节）。套装由各设备的生成器用 register() 登记。
 
 原版贴图只在出图时从本机 Gradle 缓存里的 Minecraft 客户端 jar 读取（不复制进仓库）；
 找不到时用 RIFF_VANILLA_JAR 指定 jar 路径，否则原版位置画一个问号格。
@@ -326,7 +327,45 @@ def _cam(facing, x, y, z):
 VIEWS = (("front", (0.0, 0.0, -1.0), False), ("above", (0.55, 0.75, -1.0), False), ("dark", (0.55, 0.75, -1.0), True))
 
 
-def render_set(name, scenes, size=640, compare=()):
+FAR_SCREEN_H, FAR_FOV = 1080, 70                             # 远处看：1080p 屏幕、原版默认视野 70°（竖直）
+FAR_CAM = (0.3, 0.12, -1.0)                                  # 站着平视：略偏左、略高（眼高 1.62 格，灯箱约 1.4 格）
+
+
+def far_px_per_block(distance):
+    """distance 格外，一格在 FAR_SCREEN_H 高的屏幕上占多少像素（透视按这个距离的平均比例近似成正交）。"""
+    import math
+    return FAR_SCREEN_H / (2 * distance * math.tan(math.radians(FAR_FOV / 2)))
+
+
+def render_far(scenes, far):
+    """远处看的对照图：far["scenes"] 这几个场景并排，上排白天、下排夜里，按 far["distance"] 格外的真实像素大小出图
+    （不放大），每张下面写场景名。"""
+    import preview as PV
+    by_name = {sc["name"]: sc for sc in scenes}
+    ppu = far_px_per_block(far["distance"]) / 16
+    tiles = []
+    for dark in (False, True):
+        row = []
+        for n in far["scenes"]:
+            sc = by_name[n]
+            f = sc.get("facing", "north")
+            faces = assemble(sc["block"], sc["shape"], f, sc.get("parts", ()), sc.get("state"), dark=dark)
+            row.append((n, PV.bg(PV.render(faces, _cam(f, *FAR_CAM), px_per_unit=ppu), BG_DARK if dark else BG)))
+        tiles.append(row)
+    tw = max(im.width for row in tiles for _, im in row)
+    th = max(im.height for row in tiles for _, im in row)
+    label = 10
+    out = Image.new("RGBA", (tw * len(far["scenes"]), (th + label) * 2), BG + (255,))
+    for r, row in enumerate(tiles):
+        for c, (n, im) in enumerate(row):
+            x, y = c * tw, r * (th + label)
+            out.alpha_composite(im, (x + (tw - im.width) // 2, y))
+            PF.stamp(out, n.upper(), x + 4, y + th + 2, (220, 220, 220))
+    out.info["view"] = "far"
+    return out
+
+
+def render_set(name, scenes, size=640, compare=(), far=None):
     """每个场景出正面、斜上方、暗处三张，外加第一个场景旁边站着 1.8 格高玩家色块的对照图。
     compare（[(模型 id, place(...) 变换)]）不为空时再出一张比例对照："scale"——第一个场景 + 玩家 + 这些已有设备并排。
     返回 PIL 图，im.info["view"] 是 "<场景>_<视角>"、"player" 或 "scale"。"""
@@ -351,12 +390,14 @@ def render_set(name, scenes, size=640, compare=()):
         im = PV.bg(PV.render(faces, _cam(f, 0.35, 0.25, -1.0), size=size * 3 // 2), BG)
         im.info["view"] = "scale"
         out.append(im)
+    if far:
+        out.append(render_far(scenes, far))
     return out
 
 
 def render_blocks(name, spec, out):
     paths = []
-    for im in render_set(name, spec["scenes"], compare=spec.get("compare", ())):
+    for im in render_set(name, spec["scenes"], compare=spec.get("compare", ()), far=spec.get("far")):
         p = os.path.join(out, f"j3_{name}_{im.info['view']}.png")
         im.save(p)
         paths.append(p)

@@ -1,6 +1,7 @@
 package dev.riffcraft.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.RecordingDeskBlock;
@@ -14,6 +15,7 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
@@ -23,8 +25,9 @@ import net.minecraft.world.phys.AABB;
 import java.util.List;
 
 /**
- * 录音台会动的部分（§16，构建者决定 12）：磁带轴、6 条电平表、REC 预备拍闪烁、琥珀色上传灯闪烁。
- * 常亮的 PLAY / REC 灯是方块状态 + multipart，不在这里画。
+ * 录音台会动的部分（§16，构建者决定 12）：磁带轴、6 条电平表（一颗颗灯平滑地走）、预备拍时跟着拍子闪的红灯
+ * （走带键上方的 REC 灯、灯箱的 REC 字、音箱电源灯）、上传中琥珀色灯闪烁。
+ * 常亮的状态（PLAY / REC 灯、灯箱亮字、琥珀色灯箱边框、音箱电源灯颜色）是方块状态 + multipart，不在这里画。
  * <p>只在主格画（方块实体只在主格）。部件模型和它们的位置都来自 tools/gen_desk.py（models/part/desk_*.json、
  * riffcraft_parts/recording_desk.json），坐标是朝北的主格坐标系，按 FACING 绕主格中心转过去（和 blockstate 的 y 旋转一样）。
  * 状态全部来自客户端已有的 {@link DeskStates}（录音阶段、开始时刻、BPM）和 {@link PlaybackClient#PLAYBACKS}（电平），
@@ -32,14 +35,18 @@ import java.util.List;
  */
 public class RecordingDeskRenderer implements BlockEntityRenderer<RecordingDeskBlockEntity> {
     static final ResourceLocation REEL = RiffCraft.id("part/desk_reel");
-    static final ResourceLocation LAMP_REC = RiffCraft.id("part/desk_lamp_rec_on");
+    /** 预备拍时跟着拍子闪的红灯：走带键上方的 REC 灯、灯箱的 REC 字、两只音箱的电源灯（亮的那一半拍画上去）。 */
+    static final ResourceLocation[] REC_BLINK = {
+            RiffCraft.id("part/desk_lamp_rec_on"), RiffCraft.id("part/desk_sign_rec_on"), RiffCraft.id("part/desk_spk_led_red")};
     static final ResourceLocation LAMP_AMBER = RiffCraft.id("part/desk_lamp_amber_on");
     static final ResourceLocation[] METER = {
             RiffCraft.id("part/desk_meter_g"), RiffCraft.id("part/desk_meter_y"), RiffCraft.id("part/desk_meter_r")};
-    static final String LAYOUT = "recording_desk";
+    static final ResourceLocation LAYOUT = PartLayout.file("recording_desk");
 
     /** 电平表读数（第 1–4 轨 + L + R），每帧复用。 */
     private final float[] meters = new float[DeskVisuals.METERS];
+    /** 这一帧取好的部件模型（重载资源后会换，所以每帧取一次，不跨帧缓存）。 */
+    private final BakedModel[] meterModels = new BakedModel[METER.length];
 
     public RecordingDeskRenderer(BlockEntityRendererProvider.Context ctx) {}
 
@@ -49,6 +56,7 @@ public class RecordingDeskRenderer implements BlockEntityRenderer<RecordingDeskB
         if (!(state.getBlock() instanceof RecordingDeskBlock) || state.getValue(RecordingDeskBlock.CELL) != 0) return;
         PartLayout layout = PartLayout.get(LAYOUT);
         DeskVisuals v = visuals(be.getBlockPos());
+        VertexConsumer vc = PartModels.buffer(buffers);
 
         pose.pushPose();
         pose.translate(0.5, 0, 0.5);
@@ -56,32 +64,35 @@ public class RecordingDeskRenderer implements BlockEntityRenderer<RecordingDeskB
         pose.translate(-0.5, 0, -0.5);
 
         // 磁带轴：绕竖轴转，两个同角度；吃方块光照（不发光）
+        BakedModel reel = PartModels.get(REEL);
         for (PartLayout.Vec p : layout.reelPivots()) {
             pose.pushPose();
             pose.translate(p.x() / 16, p.y() / 16, p.z() / 16);
             if (v != null && v.reelDeg() != 0f) pose.mulPose(Axis.YP.rotationDegrees(v.reelDeg()));
-            PartModels.render(pose, buffers, REEL, light, overlay);
+            PartModels.render(pose, vc, reel, light, overlay);
             pose.popPose();
         }
         if (v != null) {
-            drawMeters(pose, buffers, layout.meters(), v.meterSegments(), overlay);
-            if (v.recBlinkOn()) PartModels.render(pose, buffers, LAMP_REC, LightTexture.FULL_BRIGHT, overlay);
-            if (v.amberOn()) PartModels.render(pose, buffers, LAMP_AMBER, LightTexture.FULL_BRIGHT, overlay);
+            drawMeters(pose, vc, layout.meters(), v.meterFill(), overlay);
+            if (v.recBlinkOn()) for (ResourceLocation id : REC_BLINK) PartModels.render(pose, vc, PartModels.get(id), LightTexture.FULL_BRIGHT, overlay);
+            if (v.amberOn()) PartModels.render(pose, vc, PartModels.get(LAMP_AMBER), LightTexture.FULL_BRIGHT, overlay);
         }
         pose.popPose();
     }
 
     /** 每条表从第一颗灯起点亮 {@link DeskVisuals#leds} 颗，颜色按生成器写的颜色带；全部 FULL_BRIGHT，暗处也看得见。 */
-    private static void drawMeters(PoseStack pose, MultiBufferSource buffers, List<PartLayout.Meter> meters, int[] segments, int overlay) {
-        for (int row = 0; row < meters.size() && row < segments.length; row++) {
+    private void drawMeters(PoseStack pose, VertexConsumer vc, List<PartLayout.Meter> meters, float[] fill, int overlay) {
+        for (int c = 0; c < METER.length; c++) meterModels[c] = null;
+        for (int row = 0; row < meters.size() && row < fill.length; row++) {
             PartLayout.Meter m = meters.get(row);
-            int lit = DeskVisuals.leds(segments[row], m.count(), m.yellowFrom(), m.redFrom());
+            int lit = DeskVisuals.leds(fill[row], m.count());
             for (int k = 0; k < lit; k++) {
-                ResourceLocation part = METER[k >= m.redFrom() ? 2 : k >= m.yellowFrom() ? 1 : 0];
+                int c = k >= m.redFrom() ? 2 : k >= m.yellowFrom() ? 1 : 0;
+                if (meterModels[c] == null) meterModels[c] = PartModels.get(METER[c]);
                 pose.pushPose();
                 pose.translate((m.origin().x() + k * m.step().x()) / 16, (m.origin().y() + k * m.step().y()) / 16,
                         (m.origin().z() + k * m.step().z()) / 16);
-                PartModels.render(pose, buffers, part, LightTexture.FULL_BRIGHT, overlay);
+                PartModels.render(pose, vc, meterModels[c], LightTexture.FULL_BRIGHT, overlay);
                 pose.popPose();
             }
         }

@@ -174,7 +174,9 @@ def _grids(S):
     return _grid_cache[S]
 
 
-def render(faces, cam_dir, size=512, margin=0.08):
+def render(faces, cam_dir, size=512, margin=0.08, px_per_unit=None):
+    """正交投影出图。默认把场景缩放到 size 见方；给了 px_per_unit（每模型单位多少像素）时按固定比例出图，
+    图的边长按场景跨度算（用来模拟"多远看"）。"""
     c = _unit(cam_dir)
     f = (-c[0], -c[1], -c[2])
     r = _unit(_cross(f, (0, 1, 0)))
@@ -195,6 +197,8 @@ def render(faces, cam_dir, size=512, margin=0.08):
     xs = [x for xy, _, _ in proj for x, _ in xy]
     ys = [y for xy, _, _ in proj for _, y in xy]
     span = max(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
+    if px_per_unit:
+        size = max(1, int(math.ceil(span * px_per_unit / (1 - 2 * margin))))
     S = size * SS
     scale = S * (1 - 2 * margin) / span
     ox = S / 2 - (max(xs) + min(xs)) / 2 * scale

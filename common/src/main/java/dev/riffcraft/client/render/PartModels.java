@@ -1,13 +1,17 @@
 package dev.riffcraft.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.riffcraft.RiffCraft;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.RandomSource;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,7 +24,8 @@ import java.util.function.Function;
  * 方块实体渲染器画的"部件模型"（转盘、唱臂、磁带轴、刻纹头……）：生成器写在 models/part/*.json，
  * 作为独立模型额外加载（NeoForge：ModelEvent.RegisterAdditional；Fabric：ModelLoadingPlugin），
  * 所以离线预览和游戏里是同一份几何。部件坐标以自己的转轴为原点，BER 只做平移 + 旋转。
- * 会发光的部件调用 {@link #render} 时传 {@code LightTexture.FULL_BRIGHT}。
+ * 会发光的部件调用 {@link #render} 时传 {@code LightTexture.FULL_BRIGHT}。BER 每帧先用 {@link #get} 取好要用的模型
+ * （重载资源后模型会换，所以不跨帧缓存），再用 {@link #render} 画。
  */
 public final class PartModels {
     private PartModels() {}
@@ -64,9 +69,24 @@ public final class PartModels {
         return m != null ? m : Minecraft.getInstance().getModelManager().getMissingModel();
     }
 
-    /** 按当前 pose 画一个部件（cutout 层）。 */
-    public static void render(PoseStack pose, MultiBufferSource buf, ResourceLocation id, int light, int overlay) {
-        Minecraft.getInstance().getBlockRenderer().getModelRenderer().renderModel(pose.last(), buf.getBuffer(RenderType.cutout()),
-                null, get(id), 1f, 1f, 1f, light, overlay);
+    /** 画部件用的随机源：只在渲染线程用，复用一个（原版 renderModel 每次调用都新建一个）。 */
+    private static final RandomSource RANDOM = RandomSource.create();
+    private static final Direction[] SIDES = Direction.values();
+
+    /** 部件画到的层（cutout）。一帧里先取一次，再画很多个部件。 */
+    public static VertexConsumer buffer(MultiBufferSource buf) { return buf.getBuffer(RenderType.cutout()); }
+
+    /**
+     * 按当前 pose 画一个已经取好的部件模型（不着色）。和原版 ModelBlockRenderer.renderModel 一样按面取四边形（种子 42），
+     * 但复用随机源、不再每次查模型：电平表一帧要画上百颗灯。只在渲染线程调用。
+     */
+    public static void render(PoseStack pose, VertexConsumer vc, BakedModel model, int light, int overlay) {
+        PoseStack.Pose last = pose.last();
+        for (Direction d : SIDES) {
+            RANDOM.setSeed(42L);
+            for (BakedQuad q : model.getQuads(null, d, RANDOM)) vc.putBulkData(last, q, 1f, 1f, 1f, 1f, light, overlay);
+        }
+        RANDOM.setSeed(42L);
+        for (BakedQuad q : model.getQuads(null, null, RANDOM)) vc.putBulkData(last, q, 1f, 1f, 1f, 1f, light, overlay);
     }
 }

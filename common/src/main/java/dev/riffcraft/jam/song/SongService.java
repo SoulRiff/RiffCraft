@@ -149,7 +149,7 @@ public final class SongService implements SongServerSink {
         boolean restore;
         long restoreStartedAt, takeStartedAt;
         Set<UUID> seen = Set.of();   // 上次发过状态的附近玩家
-        /** 上次报给 {@link LampSink} 的灯（null = 还没报过：新建 / 区块重新载入后第一次一定报）。 */
+        /** 上次写成的灯（null = 还没写成过：新建 / 区块重新载入后第一次一定报）。 */
         Boolean lampPlaying;
         DeskRec lampRec;
 
@@ -202,14 +202,15 @@ public final class SongService implements SongServerSink {
     }
 
     /**
-     * 录音台的灯（主格方块状态 playing / rec，multipart 按它换常亮的灯模型，§16）。服务只在值变了时调用；
-     * 真正的实现（{@link #start} 里装上）只改已加载的主格、值不同才 setBlock。测试换成记录调用的假实现。
+     * 录音台的灯（主格方块状态 playing / rec，multipart 按它换常亮的灯、灯箱和音箱电源灯，§16）。服务只在值变了时调用；
+     * 真正的实现（{@link #start} 里装上）只改已加载的主格、值不同才 setBlock。返回 true = 方块状态已经是这个值了
+     * （写了或本来就是）；false 或抛异常 = 没写成，服务下一 tick 再试。测试换成记录调用的假实现。
      */
     public interface LampSink {
-        void set(DeskKey key, boolean playing, DeskRec rec);
+        boolean set(DeskKey key, boolean playing, DeskRec rec);
     }
 
-    private LampSink lamps = (key, playing, rec) -> {};
+    private LampSink lamps = (key, playing, rec) -> true;
 
     /** 换灯的出口（默认什么也不做）。 */
     public void lamps(LampSink sink) { lamps = sink; }
@@ -828,17 +829,21 @@ public final class SongService implements SongServerSink {
         };
     }
 
-    /** 灯和上次报的不一样才报。 */
+    /** 灯和上次写成的不一样才报；没写成（跳过或出错）不记下，下一次 broadcast / tick 再试。 */
     private void pushLamps(Desk d) {
         boolean playing = d.song.startedAtServerMs() >= 0;
         DeskRec rec = lampRec(d.phase);
         if (d.lampPlaying != null && d.lampPlaying == playing && d.lampRec == rec) return;
-        d.lampPlaying = playing;
-        d.lampRec = rec;
+        boolean written;
         try {
-            lamps.set(d.key, playing, rec);
+            written = lamps.set(d.key, playing, rec);
         } catch (RuntimeException e) {
-            RiffCraft.LOG.warn("Cannot update lamps of desk {}: {}", d.key, e.toString());
+            RiffCraft.LOG.debug("Cannot update lamps of desk {} (will retry): {}", d.key, e.toString());
+            written = false;
+        }
+        if (written) {
+            d.lampPlaying = playing;
+            d.lampRec = rec;
         }
     }
 
@@ -931,12 +936,13 @@ public final class SongService implements SongServerSink {
      * 真正的换灯：主格已加载、确实是录音台主格、值不同才 setBlock（只通知客户端，不触发邻居更新）。
      * 同一方块换状态不会换掉方块实体，也不会让歌转孤立（{@code RecordingDeskBlock.onRemove} 只认换了方块）。
      */
-    private static void setLamps(ServerLevel level, BlockPos main, boolean playing, DeskRec rec) {
-        if (level == null || !level.isLoaded(main)) return;
+    private static boolean setLamps(ServerLevel level, BlockPos main, boolean playing, DeskRec rec) {
+        if (level == null || !level.isLoaded(main)) return false;
         BlockState st = level.getBlockState(main);
-        if (!(st.getBlock() instanceof RecordingDeskBlock) || st.getValue(RecordingDeskBlock.CELL) != 0) return;
+        if (!(st.getBlock() instanceof RecordingDeskBlock) || st.getValue(RecordingDeskBlock.CELL) != 0) return false;
         BlockState next = st.setValue(RecordingDeskBlock.PLAYING, playing).setValue(RecordingDeskBlock.REC, rec);
         if (next != st) level.setBlock(main, next, Block.UPDATE_CLIENTS);
+        return true;
     }
 
     /** 服务器单调时钟（毫秒）。 */

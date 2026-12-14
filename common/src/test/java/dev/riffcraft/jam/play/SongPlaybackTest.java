@@ -524,6 +524,10 @@ class SongPlaybackTest {
         r.pb.update(s.withStartedAt(-1));
         assertEquals(0f, r.pb.meter(0), 0f, "stopped: the source leaves the bus, the meter must not freeze");
         assertEquals(0f, r.pb.masterMeter(), 0f);
+        r.block();
+        r.pb.update(s.withStartedAt(r.clk.serverMs() + 1000));
+        assertEquals(0f, r.pb.meter(0), 0f, "restarted: no stale peak from before the stop");
+        assertEquals(0f, r.pb.masterMeter(), 0f);
     }
 
     @Test void meterNoAllocation() {

@@ -58,9 +58,12 @@ public record PartLayout(List<Vec> reelPivots, List<Meter> meters) {
         return new Vec(a.get(0).getAsDouble(), a.get(1).getAsDouble(), a.get(2).getAsDouble());
     }
 
-    /** 客户端：读本模组资源里的 riffcraft_parts/&lt;name&gt;.json（缓存到下一次资源重载）；读不到给 {@link #EMPTY} 并记一次日志。 */
-    public static PartLayout get(String name) {
-        return CACHE.computeIfAbsent(RiffCraft.id("riffcraft_parts/" + name + ".json"), PartLayout::load);
+    /** 部件位置文件的 id：assets/riffcraft/riffcraft_parts/&lt;name&gt;.json。渲染器存成常量，每帧不再拼字符串。 */
+    public static ResourceLocation file(String name) { return RiffCraft.id("riffcraft_parts/" + name + ".json"); }
+
+    /** 客户端：读这个文件（缓存到下一次资源重载）；读不到给 {@link #EMPTY} 并记一次日志。 */
+    public static PartLayout get(ResourceLocation file) {
+        return CACHE.computeIfAbsent(file, PartLayout::load);
     }
 
     private static PartLayout load(ResourceLocation file) {

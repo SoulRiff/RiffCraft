@@ -20,6 +20,16 @@ def load(rel):
         return json.load(f)
 
 
+# J2 4 轨机已认可的两扇显示窗（电平表窗、计数器窗）：模型上标了满亮度（暗处也看得见暗色灯段），
+# 但贴图是玻璃（_s 不带自发光），光影下不发光。是 J2 的既有外观，不在 Task 6 改动范围内。
+J2_DIM_WINDOWS = {"meter", "counter"}
+
+
+def gen_desk_field_w():
+    import gen_desk
+    return gen_desk.SIGN_FIELD_W
+
+
 def tex_path(ref):
     ns, path = ref.split(":")
     return os.path.join(A, "textures", path + ".png")
@@ -462,17 +472,134 @@ class GenDeskTest(unittest.TestCase):
         mp = bs["multipart"]
         want = [({"playing": "true"}, "desk_lamp_play_on"), ({"playing": "false"}, "desk_lamp_play_off"),
                 ({"rec": "recording"}, "desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "desk_lamp_rec_off"),
-                ({}, "desk_lamp_amber_off")]
+                ({}, "desk_lamp_amber_off"),
+                # 灯箱：PLAY 亮字、REC 亮字（录音中常亮；预备拍的闪由 BER 画）、上传中琥珀色边框
+                ({"playing": "true"}, "desk_sign_play_on"), ({"rec": "recording"}, "desk_sign_rec_on"),
+                ({"rec": "uploading"}, "desk_sign_amber_on"),
+                # 音箱电源灯：空闲蓝、在放绿、录音红、上传琥珀；预备拍时灭着，由 BER 按拍子闪红
+                ({"rec": "off", "playing": "false"}, "desk_spk_led_blue"), ({"rec": "off", "playing": "true"}, "desk_spk_led_green"),
+                ({"rec": "recording"}, "desk_spk_led_red"), ({"rec": "uploading"}, "desk_spk_led_amber"),
+                ({"rec": "count_in"}, "desk_spk_led_off")]
         for f in gear.FACINGS:
             for cond, part in want:
                 when = {"facing": f, "cell": "0"} | cond
                 hits = [m for m in mp if m["when"] == when and m["apply"]["model"] == f"riffcraft:part/{part}"]
                 self.assertEqual(len(hits), 1, (f, cond, part))
-        for part in ("desk_lamp_play_on", "desk_lamp_rec_on", "desk_lamp_amber_on"):
+        for part in ("desk_lamp_play_on", "desk_lamp_rec_on", "desk_lamp_amber_on", "desk_sign_play_on", "desk_sign_rec_on",
+                     "desk_sign_amber_on", "desk_spk_led_blue", "desk_spk_led_green", "desk_spk_led_red", "desk_spk_led_amber"):
             els = load(f"part/{part}")["elements"]
             self.assertTrue(els and all(e.get("neoforge_data", {}).get("block_light") == 15 for e in els), part)
-        for part in ("desk_lamp_play_off", "desk_lamp_rec_off", "desk_lamp_amber_off"):
+        for part in ("desk_lamp_play_off", "desk_lamp_rec_off", "desk_lamp_amber_off", "desk_spk_led_off"):
             self.assertFalse(any("neoforge_data" in e for e in load(f"part/{part}")["elements"]), part)
+        # 每个状态组合下，音箱电源灯恰好一种（multipart 的条件互斥且不漏）
+        import itertools
+        leds = [m for m in mp if m["apply"]["model"].startswith("riffcraft:part/desk_spk_led_") and m["when"]["facing"] == "north"]
+        for rec, playing in itertools.product(("off", "count_in", "recording", "uploading"), ("true", "false")):
+            props = {"facing": "north", "cell": "0", "rec": rec, "playing": playing}
+            hit = [m for m in leds if all(props[k] in v.split("|") for k, v in m["when"].items())]
+            self.assertEqual(len(hit), 1, (rec, playing))
+        # 静态几何里不再有常亮的音箱灯（颜色跟状态走）
+        self.assertFalse([e for e in self.set_elements() if e.get("name", "").endswith("_led")])
+
+    def test_desk_sign(self):
+        """灯箱：桌子后部正中、4 轨机后面，立在短杆上伸进上排格子；整套体积之内；两块字区 REC（左）/ PLAY（右）。"""
+        import gen_desk
+        els = gen_desk.set_elements()
+        sign = [e for e in els if e.get("name", "").startswith("sign")]
+        pole = [e for e in els if e.get("name", "").startswith("sign_pole")]
+        self.assertTrue(sign and pole)
+        for e in sign:
+            for k, (lo, hi) in enumerate(((-16, 16), (0, 32), (0, 16))):
+                self.assertTrue(lo <= e["from"][k] <= hi and lo <= e["to"][k] <= hi, e)
+        box = [e for e in sign if e["name"] == "sign_box"][0]
+        self.assertEqual(box["from"][0] + box["to"][0], 0, "centred")
+        self.assertGreater(box["from"][1], 16.5, "above the 4-track's meter bridge, in the upper cells")
+        self.assertGreaterEqual(box["from"][2], 12.5, "at the back of the table")
+        self.assertLessEqual(box["to"][1], 12 + gen_desk.SPEAKER_H + 4, "a short stand, not a tower")
+        self.assertGreaterEqual(box["to"][0] - box["from"][0], 12, "wide enough to read from ~8 blocks")
+        self.assertEqual(min(e["from"][1] for e in pole), 12, "stands on the table")
+        # 两块字区：REC 在观众左手边（+x），PLAY 在右手边
+        rec, play = gen_desk.SIGN_FIELDS["rec"], gen_desk.SIGN_FIELDS["play"]
+        self.assertGreater(rec[0], play[0])
+        # 亮字部件贴在灯箱正面前面（z 更小），盖住对应字区
+        front = box["from"][2]
+        for name, field in (("desk_sign_rec_on", rec), ("desk_sign_play_on", play)):
+            (e,) = load(f"part/{name}")["elements"]
+            self.assertLess(e["to"][2], front + 1e-6, name)
+            self.assertGreaterEqual(e["to"][2], front - 0.1, name)
+            self.assertEqual(sorted((e["from"][0], e["to"][0])), sorted(field[:2]), name)
+        amber = load("part/desk_sign_amber_on")["elements"]
+        self.assertGreaterEqual(len(amber), 4, "a frame around the sign")
+
+    def test_desk_pbr(self):
+        """LabPBR（与别的方块同一套）：录音台用到的每张贴图都有同尺寸的 _n / _s；发光元素的 _s alpha 带自发光
+        （< 255），不发光的不带；灯箱杆是金属（_s G ≥ 230），灯箱外壳是塑料，字区是玻璃 / 发光。"""
+        models = [f"block/recording_desk_cell{i}" for i in range(4)] + ["item/recording_desk"]
+        models += ["part/" + f[:-5] for f in os.listdir(os.path.join(A, "models", "part")) if f.startswith("desk_")]
+
+        def maps(ref):
+            base = tex_path(ref)
+            img = Image.open(base)
+            n, s = Image.open(base[:-4] + "_n.png"), Image.open(base[:-4] + "_s.png")
+            self.assertEqual(n.size, img.size, ref)
+            self.assertEqual(s.size, img.size, ref)
+            return img.convert("RGBA"), s.convert("RGBA")
+
+        def opaque_s(ref, uv=None):
+            img, s = maps(ref)
+            px, sp = img.load(), s.load()
+            w, h = img.size
+            if uv is None:
+                x0, y0, x1, y1 = 0, 0, w, h
+            else:
+                us, vs = sorted((uv[0], uv[2])), sorted((uv[1], uv[3]))
+                x0, x1 = max(0, int(us[0] * w / 16)), min(w, max(int(us[0] * w / 16) + 1, int(us[1] * w / 16)))
+                y0, y1 = max(0, int(vs[0] * h / 16)), min(h, max(int(vs[0] * h / 16) + 1, int(vs[1] * h / 16)))
+            return [sp[x, y] for y in range(y0, y1) for x in range(x0, x1) if px[x, y][3]]
+
+        for m in models:
+            model = load(m)
+            tex = model["textures"]
+            for ref in tex.values():
+                maps(ref)
+            for e in model["elements"]:
+                glow = bool(e.get("neoforge_data"))
+                for f in e["faces"].values():
+                    ref = tex[f["texture"][1:]]
+                    alphas = [c[3] for c in opaque_s(ref, f.get("uv"))]
+                    self.assertTrue(alphas, (m, e.get("name")))
+                    if glow and e.get("name") not in J2_DIM_WINDOWS:
+                        self.assertTrue(any(a < 255 for a in alphas), ("emissive without emission", m, e.get("name")))
+        # 材质：杆是金属，灯箱外壳是塑料
+        cells = [load(f"block/recording_desk_cell{i}") for i in range(4)]
+        for name, metal in (("sign_pole", True), ("sign_box", False)):
+            seen = False
+            for c in cells:
+                for e in c["elements"]:
+                    if e.get("name") != name:
+                        continue
+                    for d, f in e["faces"].items():
+                        if name == "sign_box" and d == "north":
+                            continue                                    # 正面是字区贴图
+                        seen = True
+                        greens = {c_[1] for c_ in opaque_s(c["textures"][f["texture"][1:]], f.get("uv"))}
+                        self.assertEqual(all(g >= 230 for g in greens), metal, (name, d, greens))
+            self.assertTrue(seen, name)
+        # 字区：灭着是玻璃（不发光），亮着发光
+        self.assertTrue(all(c[3] == 255 for c in opaque_s(load("part/desk_spk_led_off")["textures"]["led"])))
+        for part in ("desk_sign_rec_on", "desk_sign_play_on"):
+            ref = load(f"part/{part}")["textures"]["field"]
+            self.assertTrue(all(c[3] < 255 for c in opaque_s(ref, [0, 0, gen_desk_field_w(), 3])), part)
+
+    def test_desk_sign_text_readable(self):
+        """字区贴图：亮着时字和底色对比强；灭着时字仍隐约可见（比底色亮一点）。"""
+        import gen_desk
+        for key in ("rec", "play"):
+            for lit in (True, False):
+                img = gen_desk.sign_field_texture(key, lit).convert("RGBA")
+                cols = sorted({c[:3] for c in img.getdata() if c[3]}, key=lambda c: sum(c))
+                lo, hi = sum(cols[0]), sum(cols[-1])
+                self.assertGreater(hi - lo, 300 if lit else 60, (key, lit))
 
     def test_desk_parts_json(self):
         with open(os.path.join(A, "riffcraft_parts", "recording_desk.json"), encoding="utf-8") as f:
@@ -487,24 +614,36 @@ class GenDeskTest(unittest.TestCase):
             self.assertTrue(load(f"part/{part}")["elements"], part)
 
     def test_desk_meter_leds_match_java(self):
-        # 与 DeskVisualsTest.ledsKeepTheColourBands 同一张表：8 段的 5 绿 / 2 黄 / 1 红落在模型灯的颜色带上
+        # 与 DeskVisualsTest.meterFill / ledsFillSmoothly 同一套数：−48…0 dB 线性，一颗颗亮
         import gen_desk
-        self.assertEqual([gen_desk.meter_leds(s, 33, 21, 28) for s in range(9)], [0, 4, 8, 13, 17, 21, 25, 28, 33])
-        m = gen_desk.METER_ORIGINS[0]
-        self.assertEqual(gen_desk.meter_leds(5, m["count"], m["yellow_from"], m["red_from"]), m["yellow_from"])
-        self.assertEqual(gen_desk.meter_leds(7, m["count"], m["yellow_from"], m["red_from"]), m["red_from"])
+        self.assertEqual(gen_desk.meter_fill(1.0), 1.0)
+        self.assertAlmostEqual(gen_desk.meter_fill(10 ** (-24 / 20)), 0.5, places=4)
+        self.assertEqual(gen_desk.meter_fill(10 ** (-60 / 20)), 0.0)
+        self.assertEqual(gen_desk.meter_fill(0.0), 0.0)
+        self.assertEqual([gen_desk.meter_leds(f, 33) for f in (0.0, 0.001, 0.5, gen_desk.meter_fill(0.5), 1.0, 1.5)],
+                         [0, 1, 17, 29, 33, 33])
 
-    def test_desk_animated_preview_scenes(self):
+    def test_desk_preview_scenes(self):
         import preview_sets
         preview_sets._load_modules()
-        scenes = {s["name"]: s for s in preview_sets.SETS["desk"]["scenes"]}
-        for n in ("anim_play", "anim_countin", "anim_upload"):
-            names = [p for p, _ in scenes[n]["parts"]]
-            self.assertEqual(names.count("desk_reel"), 2, n)
-            self.assertTrue(any(p.startswith("desk_meter_r") for p in names), n)
-        self.assertIn("desk_lamp_rec_on", [p for p, _ in scenes["anim_countin"]["parts"]])
-        self.assertIn("desk_lamp_amber_on", [p for p, _ in scenes["anim_upload"]["parts"]])
-        self.assertNotIn("desk_lamp_rec_on", [p for p, _ in scenes["anim_play"]["parts"]])
+        spec = preview_sets.SETS["desk"]
+        scenes = {s["name"]: s for s in spec["scenes"]}
+        self.assertEqual(list(scenes), ["idle", "play", "countin", "rec", "upload"])
+
+        def names(n):
+            return [p for p, _ in scenes[n]["parts"]]
+        for n in ("play", "countin", "rec", "upload"):
+            self.assertEqual(names(n).count("desk_reel"), 2, n)
+            self.assertTrue(any(p == "desk_meter_r" for p in names(n)), n)
+        self.assertFalse(any(p.startswith("desk_meter") for p in names("idle")))
+        # 预备拍：BER 闪亮的那一下（三处红灯）
+        for p in ("desk_lamp_rec_on", "desk_sign_rec_on", "desk_spk_led_red"):
+            self.assertIn(p, names("countin"))
+        self.assertIn("desk_lamp_amber_on", names("upload"))
+        self.assertNotIn("desk_sign_rec_on", names("play"))
+        self.assertEqual(scenes["countin"]["state"]["rec"], "count_in")
+        # 远处看（约 8 格）的那张：四个状态都在
+        self.assertEqual(spec["far"]["scenes"], ["idle", "play", "countin", "upload"])
 
     def test_desk_loot_main_only(self):
         import gen_data
