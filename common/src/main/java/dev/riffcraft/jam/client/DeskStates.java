@@ -1,5 +1,6 @@
 package dev.riffcraft.jam.client;
 
+import dev.riffcraft.api.SongSource;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
 import net.minecraft.core.BlockPos;
 
@@ -92,6 +93,8 @@ public final class DeskStates {
      * <ul>
      * <li>见过状态、现在没了 → 录音台被拆（SongRemoved），立即关；</li>
      * <li>有状态但过期 → 关；</li>
+     * <li>这个位置的状态是唱机的（{@link SongSource#PLAYER}，例如拆了录音台、在原地放了唱机）→ 关：录音台面板只给录音台，
+     *     唱片的歌是只读快照；</li>
      * <li>从打开起一直没收到 → 等 {@link #STALE_MS}，还没有就关。打开前留下的旧条目（receivedMs < openedMs）
      * 算作"还没收到"，不会让刚打开的面板立刻关掉。</li>
      * </ul>
@@ -101,6 +104,7 @@ public final class DeskStates {
         Entry e = entries.get(pos);
         if (e != null && e.receivedMs() < openedMs) e = null;
         if (e == null) return seen || nowMs - openedMs > STALE_MS;
+        if (e.state().source() != SongSource.DESK) return true;
         return nowMs - e.receivedMs() > STALE_MS;
     }
 }

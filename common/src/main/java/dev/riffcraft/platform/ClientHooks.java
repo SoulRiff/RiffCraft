@@ -120,6 +120,7 @@ public final class ClientHooks {
         s.blockEntity(ModRegistry.PEDAL_BE.get(), PedalBlockRenderer::new);
         s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
         s.blockEntity(ModRegistry.RECORDING_DESK_BE.get(), dev.riffcraft.client.render.RecordingDeskRenderer::new);   // 磁带轴、电平表、闪灯
+        s.blockEntity(ModRegistry.RECORD_PLAYER_BE.get(), dev.riffcraft.client.render.RecordPlayerRenderer::new);   // 唱盘、唱片、唱臂
     }
 
     // ---------------- 部件模型（BER 画的转盘、唱臂等，models/part/*.json）

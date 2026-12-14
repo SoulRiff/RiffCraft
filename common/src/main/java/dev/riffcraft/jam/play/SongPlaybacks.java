@@ -35,7 +35,8 @@ import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /**
- * 客户端：所有录音台回放的总管（只在客户端主线程用）。
+ * 客户端：所有歌来源（录音台和唱机）回放的总管（只在客户端主线程用）。按方块坐标管理，所以"最近 {@value #MAX_HOT} 个热"
+ * 把录音台和唱机算在一起；唱机的朝向差随 SongState 传给 {@link SongPlayback#update}。
  * <ul>
  * <li><b>冷热</b>：64 格内的录音台都留元数据，但只有最近的 {@value #MAX_HOT} 台"热"（下载、解码、出声、有投影），
  *     换热带 {@value #HOT_SWAP_MARGIN} 格滞回；冷台放掉解码数据，内存由 {@link TrackCache} 的 LRU 管住（spec §11：
@@ -153,7 +154,9 @@ public final class SongPlaybacks {
         while (it.hasNext()) {
             Map.Entry<BlockPos, SongPlayback> e = it.next();
             SongState s = byPos.get(e.getKey());
-            if (s == null || !s.song().id().equals(e.getValue().songId()) || dist(e.getKey(), player) > DESTROY_RANGE) {
+            // 同一位置换了来源种类（拆了录音台放上唱机）或唱机的朝向差变了：也重建，免得旧回放的投影站错地方
+            if (s == null || !s.song().id().equals(e.getValue().songId()) || s.source() != e.getValue().sourceKind()
+                    || s.yawDelta() != e.getValue().yawDelta() || dist(e.getKey(), player) > DESTROY_RANGE) {
                 e.getValue().destroy();
                 it.remove();
             }
@@ -164,10 +167,10 @@ public final class SongPlaybacks {
             SongPlayback pb = playbacks.get(p);
             if (pb == null) {
                 if (dist(p, player) > CREATE_RANGE) continue;
-                pb = new SongPlayback(p, s.song().id(), sync, bus);
+                pb = new SongPlayback(p, s.song().id(), s.source(), sync, bus);
                 playbacks.put(p, pb);
             }
-            pb.update(s.song());
+            pb.update(s.song(), s.yawDelta());
         }
         chooseHot(player);
         // 声源跟着投影走：按此刻的服务器时刻更新各热台的声源位置（没对上时钟时按"还没开始"取）

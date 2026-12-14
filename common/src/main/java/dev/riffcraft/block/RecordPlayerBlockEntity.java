@@ -7,11 +7,13 @@ import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import dev.riffcraft.jam.song.SongService.Registration;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -19,6 +21,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 唱机的方块实体（只在主格 = Hi-Fi 柜）：存唱片槽里的那张唱片（整个物品，音频不在里面，只有快照 UUID）和"在放"。
@@ -84,6 +87,46 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         if (level != null && !level.isClientSide) level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
     }
 
+    /**
+     * 区块载入时重新登记（{@link #setLevel} 调用；测试直接调用）。失败（快照不在 = ABSENT，服务没起来 / 读盘出错 = RETRY）
+     * 不会再自动重试：清掉存下来的"在放"，否则灯亮着却没声音、重载后还照样亮。唱片留在槽里，取出再放入即可重试。
+     */
+    Registration reload(@Nullable SongService songs, DeskKey key, @Nullable MasterDisc data, Direction facing, long now) {
+        Registration r = RecordPlayerBlock.loaded(songs, key, data, facing, playing, now);
+        registered = r.ok();
+        if (!registered && playing) {
+            playing = false;
+            setChanged();
+        }
+        return r;
+    }
+
+    // ───────────── 客户端的纯视觉状态（不存档、不同步） ─────────────
+
+    /** 唱臂：上一次看到的"在放"和它变化的本机毫秒（第一次看到时当作早就是这样，不做过渡）。 */
+    private boolean armPlaying;
+    private boolean armSeen;
+    private long armChangedMs;
+    /** 唱盘停下时保持的角度（{@link dev.riffcraft.client.render.RecordPlayerRenderer} 每帧写）。 */
+    private float platterDeg;
+
+    /** 客户端渲染：记下"在放"的变化时刻，返回它（本机毫秒），给唱臂过渡用。 */
+    public long armChangedAt(boolean playingNow, long nowClientMs) {
+        if (!armSeen) {
+            armSeen = true;
+            armPlaying = playingNow;
+            armChangedMs = Long.MIN_VALUE / 4;
+        } else if (playingNow != armPlaying) {
+            armPlaying = playingNow;
+            armChangedMs = nowClientMs;
+        }
+        return armChangedMs;
+    }
+
+    public float platterDeg() { return platterDeg; }
+
+    public void platterDeg(float deg) { platterDeg = deg; }
+
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
 
     @Override
@@ -92,14 +135,27 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         // 区块载入时（读完 NBT 之后）在主线程调用（common 里没有 onLoad，用 J2 录音台同一个钩子）；新放置的唱机此时槽是空的
         if (level instanceof ServerLevel && !disc.isEmpty() && !registered) {
             MasterDisc data = disc.get(ModRegistry.MASTER_DISC_DATA.get());
-            Registration r = RecordPlayerBlock.loaded(SongService.get(), key(), data, getBlockState().getValue(RecordPlayerBlock.FACING),
-                    playing, SongService.nowMs());
-            registered = r.ok();
+            Registration r = reload(SongService.get(), key(), data, getBlockState().getValue(RecordPlayerBlock.FACING), SongService.nowMs());
             if (!registered) {
-                // 唱片留在槽里（是玩家的物品），空手右键仍能取出；快照找不到时不会出声
+                // 唱片留在槽里（是玩家的物品），空手右键仍能取出；快照找不到时不会出声，电源灯也要熄
                 RiffCraft.LOG.warn("Record player at {} cannot play its disc ({}); eject and re-insert it", worldPosition, r);
+                scheduleLampOff((ServerLevel) level);
             }
         }
+    }
+
+    /**
+     * 登记失败后熄掉存下来的电源灯（方块状态 playing）。区块载入时还不能改方块（同 RecordingDeskBlockEntity 的旧录音台检查），
+     * 排到服务器任务队列里，下一次处理任务时再改；那时已经重新登记成功（例如取出又放入）就不动。
+     */
+    private void scheduleLampOff(ServerLevel sl) {
+        sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
+            if (registered || isRemoved() || level != sl || !sl.isLoaded(worldPosition)) return;
+            BlockState s = sl.getBlockState(worldPosition);
+            if (s.getBlock() instanceof RecordPlayerBlock && s.getValue(RecordPlayerBlock.CELL) == 0 && s.getValue(RecordPlayerBlock.PLAYING)) {
+                sl.setBlock(worldPosition, s.setValue(RecordPlayerBlock.PLAYING, false), Block.UPDATE_CLIENTS);
+            }
+        }));
     }
 
     @Override

@@ -38,7 +38,7 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false), meta(b, sha(2), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.pb.attach(b, constant(sha(2), 0.25f, 96_000));
         assertEquals(0.5f, r.pb.trackSample(a, 100), 1e-6);
@@ -46,7 +46,7 @@ class SongPlaybackTest {
         for (int i = 0; i < 3; i++) r.block();
         assertEquals(0.25f, r.of(b)[BLOCK - 1], 1e-6);
 
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, false, true), meta(b, sha(2), 1f, false, false))));
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, false, true), meta(b, sha(2), 1f, false, false))), 0);
         assertEquals(0.5f, r.pb.trackSample(a, 100), 1e-6, "soloed track keeps playing");
         assertEquals(0f, r.pb.trackSample(b, 100), 0f, "others are silenced");
         r.block();   // 下一块里就生效：5 ms 过渡后归零
@@ -62,10 +62,10 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.block();
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, true, false))));
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 1f, true, false))), 0);
         assertEquals(0f, r.pb.trackSample(a, 100), 0f);
         r.block();
         float[] x = r.of(a);
@@ -81,12 +81,12 @@ class SongPlaybackTest {
         r.block();
         assertFalse(r.has(a));
         // 取消静音：同样渐入
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.block();
         assertTrue(r.of(a)[0] < 0.01f, "fades in");
         assertEquals(0.5f, r.of(a)[BLOCK - 1], 1e-6);
         // 音量
-        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, false, false))));
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, false, false))), 0);
         assertEquals(0.25f, r.pb.trackSample(a, 5), 1e-6);
         r.block();
         assertEquals(0.25f, r.of(a)[BLOCK - 1], 1e-6);
@@ -99,11 +99,11 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         assertTrue(r.bus.hasProjectionSource());
         r.block();
-        r.pb.update(s.withStartedAt(-1));
+        r.pb.update(s.withStartedAt(-1), 0);
         assertEquals(1, r.bus.sources().length, "still on the bus for the fade-out");
         r.block();
         assertTrue(r.has(a));
@@ -116,7 +116,7 @@ class SongPlaybackTest {
         for (int i = SongPlayback.RAMP_SAMPLES; i < BLOCK; i++) assertEquals(0f, x[i], 0f, "silent after the fade at " + i);
         r.block();
         assertFalse(r.has(a), "silent after the fade");
-        r.pb.update(s.withStartedAt(-1));
+        r.pb.update(s.withStartedAt(-1), 0);
         assertEquals(0, r.bus.sources().length, "stopped songs do not hold the output device open");
         List<SongPlayback.ProjectionState> ps = r.pb.projections(r.clk.serverMs());
         assertEquals(1, ps.size());
@@ -127,7 +127,7 @@ class SongPlaybackTest {
     @Test void startingMidLoopFadesIn() {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
-        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 700, List.of(meta(a, sha(1), 1f, false, false))));
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 700, List.of(meta(a, sha(1), 1f, false, false))), 0);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.block();
         float[] x = r.of(a);
@@ -143,13 +143,13 @@ class SongPlaybackTest {
         float[] ramp = new float[96_000];
         for (int i = 0; i < ramp.length; i++) ramp[i] = i / 96_000f;   // 样本值 = loop 位置
         Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, ramp, List.of(), new byte[0], ""));
         r.block();
         r.block();
         float lastOld = r.of(a)[BLOCK - 1];
         assertEquals(0.5f + 480 / 96_000f, r.of(a)[0], 5e-4, "1 s into the loop");
-        r.pb.update(s.withStartedAt(r.clk.serverMs()));   // REWIND：新的开始时刻 = 现在
+        r.pb.update(s.withStartedAt(r.clk.serverMs()), 0);   // REWIND：新的开始时刻 = 现在
         r.block();
         float[] x = r.of(a);
         assertEquals(lastOld, x[0], 0.01f, "no step at the block boundary");
@@ -163,7 +163,7 @@ class SongPlaybackTest {
         UUID a = UUID.randomUUID();
         long start = r.clk.serverMs() + 25;   // 2.5 块之后
         Song s = song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
         r.block();
         assertFalse(r.has(a));
@@ -200,7 +200,7 @@ class SongPlaybackTest {
         for (int p = 0; p < 96_000; p += 2400) tl.add(new TimelineFrame(p, p >= onset, (byte) 0, 0f, 0f, 0f, 0f, Vec3.ZERO));
         long start = r.clk.serverMs() + 7;
         Song s = song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, tl, new byte[0], ""));
         double audioMs = -1, poseMs = -1;
         for (int i = 0; i < 200 && (audioMs < 0 || poseMs < 0); i++) {
@@ -240,7 +240,7 @@ class SongPlaybackTest {
             float[] pcm = new float[96_000];
             for (int i = 0; i < 2000; i++) pcm[i] = 0.5f;   // 起音在 loop 0
             long start = r.clk.serverMs() + 100 + seed * 7;
-            r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false))));
+            r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false))), 0);
             r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, pcm, List.of(), new byte[0], ""));
             RemoteMix.MixSource track = r.pb.source(a);
             Metronome m = Metronome.onBus(r.bus);   // 和 RecordClient 一样
@@ -299,7 +299,7 @@ class SongPlaybackTest {
         float[] ramp = new float[96_000];
         for (int i = 0; i < ramp.length; i++) ramp[i] = (i + 1) / 96_000f;   // 样本值 = loop 位置 + 1（不为 0）
         long serverStart = Math.floorDiv(BASE + OFFSET, MS) + 100;
-        pb.update(song(pb.songId(), serverStart, List.of(meta(a, sha(1), 1f, false, false))));
+        pb.update(song(pb.songId(), serverStart, List.of(meta(a, sha(1), 1f, false, false))), 0);
         pb.attach(a, new TrackCache.Decoded(sha(1), 0, ramp, List.of(), new byte[0], ""));
         RemoteMix.MixSource src = pb.source(a);
         List<long[]> heard = new ArrayList<>();   // (听到的真实纳秒, loop 位置)
@@ -375,7 +375,7 @@ class SongPlaybackTest {
         List<TrackMeta> metas = new ArrayList<>();
         for (int i = 0; i < 8; i++) metas.add(meta(UUID.randomUUID(), sha(i + 1), 0.8f, i == 3, false));
         Song s = song(r.pb.songId(), r.clk.serverMs() - 500, metas);
-        r.pb.update(s);
+        r.pb.update(s, 0);
         for (int i = 0; i < 8; i++) r.pb.attach(metas.get(i).id(), constant(sha(i + 1), 0.1f, 96_000));
         RemoteMix.MixSource src = r.pb.source(metas.get(0).id());
         float[] block = new float[BLOCK];
@@ -401,7 +401,7 @@ class SongPlaybackTest {
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 0.5f, false, false),
                 meta(b, sha(2), 1f, false, false), meta(c, sha(3), 1f, false, false)));
         assertEquals(0f, r.pb.meter(0), 0f, "no data yet");
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, sine(sha(1), 1f, 96_000));
         r.pb.attach(b, sine(sha(2), 1f, 96_000));
         r.pb.attach(c, sine(sha(3), 1f, 96_000));
@@ -414,12 +414,12 @@ class SongPlaybackTest {
         assertEquals(1f, r.pb.masterMeter(), 1e-6);
 
         r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, true, false), meta(b, sha(2), 1f, true, false),
-                meta(c, sha(3), 1f, true, false))));
+                meta(c, sha(3), 1f, true, false))), 0);
         for (int i = 0; i < 30; i++) r.block();   // 300 ms
         assertTrue(r.pb.meter(0) < 0.05f, "falls after mute: " + r.pb.meter(0));
         assertTrue(r.pb.masterMeter() < 0.05f);
 
-        r.pb.update(s);
+        r.pb.update(s, 0);
         for (int i = 0; i < 10; i++) r.block();
         assertTrue(r.pb.meter(0) > 0.4f);
         r.pb.setHot(false);
@@ -431,15 +431,15 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(a, sine(sha(1), 1f, 96_000));
         for (int i = 0; i < 5; i++) r.block();
         assertTrue(r.pb.meter(0) > 0.9f);
-        r.pb.update(s.withStartedAt(-1));
+        r.pb.update(s.withStartedAt(-1), 0);
         assertEquals(0f, r.pb.meter(0), 0f, "stopped: the source leaves the bus, the meter must not freeze");
         assertEquals(0f, r.pb.masterMeter(), 0f);
         r.block();
-        r.pb.update(s.withStartedAt(r.clk.serverMs() + 1000));
+        r.pb.update(s.withStartedAt(r.clk.serverMs() + 1000), 0);
         assertEquals(0f, r.pb.meter(0), 0f, "restarted: no stale peak from before the stop");
         assertEquals(0f, r.pb.masterMeter(), 0f);
     }
@@ -453,7 +453,7 @@ class SongPlaybackTest {
         r.bus.setSourceTap(null);
         List<TrackMeta> metas = new ArrayList<>();
         for (int i = 0; i < 4; i++) metas.add(meta(UUID.randomUUID(), sha(i + 1), 0.8f, false, false));
-        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 500, metas));
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 500, metas), 0);
         for (int i = 0; i < 4; i++) r.pb.attach(metas.get(i).id(), sine(sha(i + 1), 0.5f, 96_000));
         float sink = 0;
         for (int i = 0; i < 1000; i++) { r.bus.mix(r.out, BLOCK); sink += r.pb.meter(i % 4) + r.pb.masterMeter(); r.clk.now += 10 * MS; }
@@ -473,7 +473,7 @@ class SongPlaybackTest {
         Vec3 offA = new Vec3(1.5, 0, -2.25), offB = new Vec3(-3, 0.5, 1);
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, offA),
                 meta(b, sha(2), 1f, false, false, offB)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         Vec3 frameMove = new Vec3(0.25, 0, -0.125);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000],
                 List.of(new TimelineFrame(0, true, (byte) 0, 0f, 30f, 5f, 28f, frameMove)), new byte[0], ""));
@@ -488,7 +488,7 @@ class SongPlaybackTest {
         assertEquals(25f, ps.get(0).meta().yaw(), 0f, "yaw from the track meta");
         assertEquals(30f, ps.get(0).frame().yaw(), 0f, "and per-frame yaw from the timeline");
         // 停着：空闲姿势，站在录音台 + offset（不含帧移动）
-        r.pb.update(s.withStartedAt(-1));
+        r.pb.update(s.withStartedAt(-1), 0);
         assertEquals(desk.add(offA).add(frameMove), r.pb.projections(r.clk.serverMs()).get(0).worldPos(),
                 "idle pose keeps the first frame's position");
     }
@@ -499,7 +499,7 @@ class SongPlaybackTest {
         UUID a = UUID.randomUUID();
         Vec3 off = new Vec3(1, 0, -2);
         long start = r.clk.serverMs();
-        r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false, off))));
+        r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false, off))), 0);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(
                 new TimelineFrame(0, true, (byte) 0, 0f, 0f, 0f, 0f, Vec3.ZERO),
                 new TimelineFrame(48_000, true, (byte) 0, 0f, 0f, 0f, 0f, new Vec3(4, 0, 0))), new byte[0], ""));
@@ -516,7 +516,7 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false), meta(b, sha(2), 1f, false, false)));
-        r.pb.update(s);
+        r.pb.update(s, 0);
         r.pb.attach(b, constant(sha(2), 0.5f, 96_000));
         assertFalse(r.pb.attach(a, constant(sha(9), 0.5f, 96_000)), "wrong hash is not attached");
         List<SongPlayback.ProjectionState> ps = r.pb.projections(r.clk.serverMs());
@@ -526,6 +526,60 @@ class SongPlaybackTest {
         assertArrayEquals(new byte[]{1, 2, 3}, p.meta().skinPng(), "skin from TrackDataBegin is kept for rendering");
         assertEquals("tex", p.meta().skinTextures());
         assertTrue(p.frame().playing());
+    }
+
+    // ---------------- 唱机：投影绕唱机转 yawDelta（Review Focus 3）
+
+    /**
+     * Review Focus 3：录音台朝北、唱机朝东（差 90）。录音者站在台前 (0,0,−2)、某帧往右走了 (0.5,0,0)、面朝南（yaw 0）
+     * → 投影站在唱机东侧：唱机底面中心 + (2,0,0) + (0,0,0.5)，面朝西（yaw 90）。
+     */
+    @Test void playerProjectionRotated() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, new Vec3(0, 0, -2)))), 90);
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000],
+                List.of(new TimelineFrame(0, true, (byte) 0, 0f, 0f, 3f, 0f, new Vec3(0.5, 0, 0))), new byte[0], ""));
+        Vec3 player = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
+        SongPlayback.ProjectionState p = r.pb.projections(r.clk.serverMs()).get(0);
+        assertEquals(player.add(2, 0, 0).add(0, 0, 0.5), p.worldPos());
+        assertEquals(90f, p.frame().yaw(), 0f, "faces west");
+        assertEquals(90f, p.frame().bodyYaw(), 0f, "body turns with the head");
+        assertEquals(3f, p.frame().pitch(), 0f, "pitch untouched");
+        assertEquals(new Vec3(0, 0, 0.5), p.frame().offset(), "the frame's own walk is rotated too");
+    }
+
+    /** Review Focus 3：声源在转过之后的投影脚下（和 projections 同一个坐标），走动也按转过的方向走。 */
+    @Test void soundPositionMatchesRotatedProjection() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        long start = r.clk.serverMs();
+        r.pb.update(song(r.pb.songId(), start, List.of(meta(a, sha(1), 1f, false, false, new Vec3(1, 0, -2)))), 90);
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(
+                new TimelineFrame(0, true, (byte) 0, 0f, 0f, 0f, 0f, Vec3.ZERO),
+                new TimelineFrame(48_000, true, (byte) 0, 0f, 0f, 0f, 0f, new Vec3(4, 0, 0))), new byte[0], ""));
+        Vec3 player = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
+        assertEquals(player.add(2, 0, 1), r.pb.source(a).position(), "before the first update: the rotated recorder spot");
+        r.pb.updateSoundPositions(start + 500);   // 走到一半：录音时往 +x 走 2，转过来是往 +z 走 2
+        Vec3 heard = r.pb.source(a).position();
+        assertEquals(player.add(2, 0, 1).add(0, 0, 2), heard);
+        assertEquals(r.pb.projections(start + 500).get(0).worldPos(), heard, "same position the projection uses");
+    }
+
+    /** 朝向差 0：和 J2 一样（录音台的投影不转）。 */
+    @Test void deltaZeroUnchanged() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Vec3 off = new Vec3(1.5, 0, -2.25), move = new Vec3(0.25, 0, -0.125);
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, off))), 0);
+        TimelineFrame f = new TimelineFrame(0, true, (byte) 0, 0f, 30f, 5f, 28f, move);
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(f), new byte[0], ""));
+        Vec3 desk = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
+        SongPlayback.ProjectionState p = r.pb.projections(r.clk.serverMs()).get(0);
+        assertEquals(desk.add(off).add(move), p.worldPos());
+        assertEquals(f, p.frame(), "frame untouched");
+        assertEquals(desk.add(off), r.pb.source(a).position());
+        assertEquals(0, r.pb.yawDelta());
     }
 
     // ---------------- 下载与生命周期（SongPlaybacks）

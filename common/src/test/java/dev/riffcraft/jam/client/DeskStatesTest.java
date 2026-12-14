@@ -1,8 +1,10 @@
 package dev.riffcraft.jam.client;
 
+import dev.riffcraft.api.SongSource;
 import dev.riffcraft.jam.net.SongPayloads.RecPhase;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
 import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SongLimits;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +96,17 @@ class DeskStatesTest {
         s.put(state(A, "a"), 8000);
         s.remove(A);
         assertTrue(s.shouldClose(A, true, 1000, 8001));
+    }
+
+    /** 录音台面板只给 DESK：同一位置的状态变成唱机的（拆了录音台、放上唱机）就关，不让只读的唱片歌出现在录音台面板里。 */
+    @Test
+    void screenClosesForRecordPlayerState() {
+        DeskStates s = new DeskStates();
+        SongState desk = state(A, "a");
+        s.put(new SongState(A, desk.song(), null, RecPhase.IDLE, -1, SongLimits.DEFAULTS, SongSource.PLAYER, 90), 2000);
+        assertTrue(s.shouldClose(A, true, 1000, 2001), "a record player has no panel");
+        s.put(desk, 3000);
+        assertFalse(s.shouldClose(A, true, 1000, 3001));
     }
 
     @Test

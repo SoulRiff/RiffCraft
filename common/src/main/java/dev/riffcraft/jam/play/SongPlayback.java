@@ -1,9 +1,11 @@
 package dev.riffcraft.jam.play;
 
+import dev.riffcraft.api.SongSource;
 import dev.riffcraft.jam.client.RemoteMix;
 import dev.riffcraft.jam.clock.ClockSync;
 import dev.riffcraft.jam.clock.TransportClock;
 import dev.riffcraft.jam.song.Song;
+import dev.riffcraft.jam.song.SourceRotation;
 import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
@@ -17,7 +19,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 一台录音台的客户端回放（玩家在它 64 格内时存在，见 {@link SongPlaybacks}）。
+ * 一个歌来源（录音台或唱机）的客户端回放（玩家在它 64 格内时存在，见 {@link SongPlaybacks}）。
+ * 唱机的投影和声源按 {@link #update} 的朝向差绕唱机转（{@link SourceRotation}），录音台不转。
  * 只有"热"的（最近的几台，{@link #setHot}）拿着解码数据、出声、有投影；冷的只留元数据。
  * <ul>
  * <li>每条已解码的音轨一个 {@link RemoteMix.MixSource}（投影声源：按距离衰减、声像、× 主音量 × 唱片机），
@@ -44,7 +47,8 @@ public final class SongPlayback {
 
     /**
      * 给投影渲染用：音轨元数据（已并入皮肤；朝向见 meta.yaw）、当前 loop 位置的时间线帧（逐帧的 yaw / pitch / bodyYaw）、
-     * 投影脚下的世界坐标 = 录音台底面中心 + meta.offset + frame.offset（录音时的走动）。
+     * 投影脚下的世界坐标 = 来源方块底面中心 + meta.offset + frame.offset（录音时的走动）。唱机的 frame 已经转过朝向差
+     * （offset、yaw、bodyYaw），worldPos 也是转过的；meta 原样（meta.yaw 不参与渲染）。
      */
     public record ProjectionState(TrackMeta meta, TimelineFrame frame, Vec3 worldPos) {}
 
@@ -53,7 +57,10 @@ public final class SongPlayback {
 
     private final BlockPos pos;
     private final UUID songId;
+    private final SongSource kind;
     private final ClockSync sync;
+    /** 投影绕来源转的角度（0 / 90 / 180 / 270，主线程）：唱机朝向 − 录音台朝向，录音台为 0。 */
+    private int yawDelta;
     private final RemoteMix.Bus bus;
     /** 按歌里的音轨顺序（主线程）。 */
     private final Map<UUID, Track> tracks = new LinkedHashMap<>();
@@ -66,10 +73,16 @@ public final class SongPlayback {
     /** 热 = 可以拿解码好的数据、挂总线（{@link SongPlaybacks} 只让最近的几台热）；冷的只留元数据。 */
     private boolean hot = true;
 
-    /** sync 只用来判断时钟同步好了没有；位置按 bus 的共享时钟。 */
+    /** 录音台的回放（J2 的写法）。 */
     public SongPlayback(BlockPos pos, UUID songId, ClockSync sync, RemoteMix.Bus bus) {
+        this(pos, songId, SongSource.DESK, sync, bus);
+    }
+
+    /** sync 只用来判断时钟同步好了没有；位置按 bus 的共享时钟。kind = 这个位置上的来源种类。 */
+    public SongPlayback(BlockPos pos, UUID songId, SongSource kind, ClockSync sync, RemoteMix.Bus bus) {
         this.pos = pos.immutable();
         this.songId = songId;
+        this.kind = kind;
         this.sync = sync;
         this.bus = bus;
     }
@@ -78,9 +91,20 @@ public final class SongPlayback {
 
     public UUID songId() { return songId; }
 
-    /** 主线程：收到这台的新状态。同步音轨列表、开始时刻、增益、位置和总线挂载。 */
-    public void update(Song song) {
+    /** 来源种类（录音台 / 唱机）：同一位置换了种类，{@link SongPlaybacks} 重建回放。 */
+    public SongSource sourceKind() { return kind; }
+
+    /** 最近一次 {@link #update} 的朝向差（录音台为 0）。 */
+    public int yawDelta() { return yawDelta; }
+
+    /**
+     * 主线程：收到这台的新状态。同步音轨列表、开始时刻、增益、位置和总线挂载。
+     * yawDelta = {@link dev.riffcraft.jam.net.SongPayloads.SongState#yawDelta}：音轨基点（meta.offset）、逐帧偏移和朝向都绕竖轴转这么多
+     * （{@link SourceRotation}），原点仍是方块底面中心，{@link #projections} 和声源位置都是转过之后的世界坐标。
+     */
+    public void update(Song song, int yawDelta) {
         if (destroyed) return;
+        this.yawDelta = yawDelta;
         Play next = song.startedAtServerMs() < 0 ? null : new Play(song.startedAtServerMs(), song.loopSamples());
         // 音轨：按歌里的顺序重建映射，删掉没了的
         Map<UUID, Track> old = new LinkedHashMap<>(tracks);
@@ -92,7 +116,7 @@ public final class SongPlayback {
             if (tr == null) tr = new Track(m.id());
             tr.setMeta(m);
             tr.target = gainOf(m, anySolo);
-            Vec3 at = base.add(m.offset());
+            Vec3 at = base.add(SourceRotation.rotate(m.offset(), yawDelta));
             if (!at.equals(tr.base)) {   // 录音者站的地方；声源先放这里，之后由 updateSoundPositions 跟着帧走
                 tr.base = at;
                 tr.position = at;
@@ -220,7 +244,7 @@ public final class SongPlayback {
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
-            TimelineFrame f = frameAt(d, p, heard);
+            TimelineFrame f = rotated(frameAt(d, p, heard));
             out.add(new ProjectionState(t.metaWithSkin, f, t.base.add(f.offset())));
         }
         return out;
@@ -236,9 +260,14 @@ public final class SongPlayback {
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
-            Vec3 at = t.base.add(frameAt(d, p, heard).offset());
+            Vec3 at = t.base.add(rotated(frameAt(d, p, heard)).offset());
             if (!at.equals(t.position)) t.position = at;
         }
+    }
+
+    /** 帧绕来源转 yawDelta（偏移、头部 / 身体 yaw）；录音台（0）原样返回，不新建对象。 */
+    private TimelineFrame rotated(TimelineFrame f) {
+        return yawDelta == 0 ? f : SourceRotation.rotate(f, yawDelta);
     }
 
     /** 此刻正在听到的服务器时刻 = 此刻 − 总线的出声提前量（声音混完到听到的时间）。 */

@@ -231,4 +231,45 @@ class RecordPlayerBlockTest {
         RecordPlayerBlock.ejected(songs, KEY);
         assertEquals(List.of("false/OFF"), lamps);
     }
+
+    /**
+     * Task 9 复审：区块载入时登记失败（快照不在 = ABSENT、服务没起来 / 读盘出错 = RETRY）不会再试，
+     * 存下来的"在放"和电源灯不能留着（灯亮却没声音）：清掉"在放"，灯由 setLevel 排的任务熄掉。成功时照旧。
+     */
+    @Test
+    void failedChunkLoadClearsPlayingFlag() {
+        RecordPlayerBlockEntity retry = entity();
+        retry.playingChanged(true);
+        assertEquals(Registration.RETRY, retry.reload(null, KEY, disc, FACING, 1000));
+        assertFalse(retry.playing(), "no service: not playing any more");
+
+        RecordPlayerBlockEntity absent = entity();
+        absent.playingChanged(true);
+        MasterDisc foreign = new MasterDisc(UUID.randomUUID(), "From another world", 120, 4, 1, List.of("Bob"));
+        assertEquals(Registration.ABSENT, absent.reload(songs, KEY, foreign, FACING, 1000));
+        assertFalse(absent.playing(), "snapshot gone: not playing");
+        assertTrue(songs.sourceAt(KEY).isEmpty());
+
+        RecordPlayerBlockEntity ok = entity();
+        ok.playingChanged(true);
+        assertEquals(Registration.OK, ok.reload(songs, KEY, disc, FACING, 1000));
+        assertTrue(ok.playing(), "registered: keeps playing");
+        assertEquals(1000 + SongService.COUNT_IN_LEAD_MS, start());
+    }
+
+    /**
+     * Task 9 复审：创造模式放入再取出不能复制唱片。放入时总是从手里拿走一张（不按 consumeAndReturn 的"创造模式不扣"），
+     * 取出时还回来的就是那一张。
+     */
+    @Test
+    void insertTakesTheDiscFromTheHandEvenInCreative() {
+        ItemStack hand = new ItemStack(Items.MUSIC_DISC_13);
+        ItemStack slot = RecordPlayerBlock.takeFromHand(hand);
+        assertTrue(hand.isEmpty(), "the hand no longer holds the disc");
+        assertEquals(1, slot.getCount());
+        assertTrue(slot.is(Items.MUSIC_DISC_13));
+        RecordPlayerBlockEntity be = entity();
+        be.setDisc(slot);
+        assertSame(slot, be.takeDisc(), "ejecting gives back the one disc, no copy");
+    }
 }

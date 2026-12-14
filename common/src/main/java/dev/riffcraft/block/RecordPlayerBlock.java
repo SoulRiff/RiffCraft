@@ -104,7 +104,7 @@ public class RecordPlayerBlock extends MultiblockBlock {
         MasterDisc data = stack.get(ModRegistry.MASTER_DISC_DATA.get());
         Use r = useItem(SongService.get(), DeskKey.of(level, main), true, data, true, mainFacing(level, main, state), SongService.nowMs());
         if (r == Use.INSERTED) {
-            be.setDisc(stack.consumeAndReturn(1, player));
+            be.setDisc(takeFromHand(stack));
             player.displayClientMessage(Component.translatable("riffcraft.record_player.inserted", title(data)), true);
         } else {
             player.displayClientMessage(Component.translatable("riffcraft.record_player.missing"), true);
@@ -145,6 +145,11 @@ public class RecordPlayerBlock extends MultiblockBlock {
         }
         super.onRemove(state, level, pos, newState, moved);
     }
+
+    /**
+     * 放入时从手里拿走一张唱片，创造模式也拿（不用 consumeAndReturn：它在创造模式下不扣，放入再取出就复制了一张）。
+     */
+    static ItemStack takeFromHand(ItemStack held) { return held.split(1); }
 
     private static Direction mainFacing(Level level, BlockPos main, BlockState fallback) {
         BlockState s = level.getBlockState(main);
