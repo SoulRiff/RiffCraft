@@ -587,5 +587,12 @@
  "tooltip.riffcraft.master_disc.notes": "Notes: %s",
  "tooltip.riffcraft.master_disc.burned_at": "Burned on: %s",
  "tooltip.riffcraft.master_disc.burned_by": "Burned by: %s",
- "tooltip.riffcraft.master_disc.burned_imported": "Burned by: imported"
+ "tooltip.riffcraft.master_disc.burned_imported": "Burned by: imported",
+ "gui.riffcraft.desk.burn": "Burn Disc",
+ "gui.riffcraft.desk.burn_hint": "Use 1 blank disc from your inventory to burn this song to a master disc (later desk edits leave the disc unchanged)",
+ "riffcraft.disc.burned": "Burned master disc: %s",
+ "riffcraft.disc.error.no_blank": "No blank disc in your inventory",
+ "riffcraft.disc.error.nothing_to_burn": "No tracks to burn yet",
+ "riffcraft.disc.error.busy": "Recording in progress; burn when it finishes",
+ "riffcraft.disc.error.io": "Burn failed: cannot write the disc files (see the server log)"
 }

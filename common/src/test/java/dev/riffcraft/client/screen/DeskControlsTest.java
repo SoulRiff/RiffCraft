@@ -165,4 +165,22 @@ class DeskControlsTest {
         assertFalse(lead.addMember());
         assertTrue(lead.removeMember());
     }
+
+    @Test
+    void burnEnabledRules() {
+        Song s = song(true);
+        // 外人：有轨、空闲、有空白唱片也不行
+        assertFalse(new DeskControls(idle(s), OUTSIDER).burn(1));
+        // 成员、队长：有轨、空闲、有空白唱片
+        assertTrue(new DeskControls(idle(s), MEMBER).burn(1));
+        assertTrue(new DeskControls(idle(s), LEADER).burn(5));
+        // 0 轨
+        assertFalse(new DeskControls(idle(song(false)), MEMBER).burn(1), "no tracks");
+        // 在录（预备拍、录音中、上传中都算）
+        for (RecPhase ph : new RecPhase[]{RecPhase.COUNT_IN, RecPhase.RECORDING, RecPhase.UPLOADING}) {
+            assertFalse(new DeskControls(new SongState(POS, s, MEMBER2, ph, 1000), MEMBER).burn(1), ph.name());
+        }
+        // 0 张空白唱片
+        assertFalse(new DeskControls(idle(s), MEMBER).burn(0), "no blank disc");
+    }
 }

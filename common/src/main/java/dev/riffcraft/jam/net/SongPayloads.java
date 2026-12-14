@@ -307,11 +307,13 @@ public final class SongPayloads {
      * <li>RENAME：text = 歌名（≤ 48）</li>
      * <li>ADD_MEMBER / REMOVE_MEMBER：target = 玩家</li>
      * <li>RECORD / STOP_RECORD / PLAY / STOP / REWIND / CLEAR：无参数</li>
+     * <li>BURN：无参数；把这首歌刻成母带唱片（J3），扣发送者背包里的 1 张空白唱片</li>
      * </ul>
+     * 新操作只能加在末尾（线上传的是序号）。
      */
     public enum Op {
         RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO, VOLUME, DELETE_TRACK, CLEAR, SET_SETTINGS, RENAME,
-        ADD_MEMBER, REMOVE_MEMBER
+        ADD_MEMBER, REMOVE_MEMBER, BURN
     }
 
     /** 客户端 → 服务端。target 可为 null。 */

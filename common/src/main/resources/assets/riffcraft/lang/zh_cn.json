@@ -587,5 +587,12 @@
  "tooltip.riffcraft.master_disc.notes": "备注：%s",
  "tooltip.riffcraft.master_disc.burned_at": "刻录日期：%s",
  "tooltip.riffcraft.master_disc.burned_by": "刻录者：%s",
- "tooltip.riffcraft.master_disc.burned_imported": "刻录者：导入"
+ "tooltip.riffcraft.master_disc.burned_imported": "刻录者：导入",
+ "gui.riffcraft.desk.burn": "刻录唱片",
+ "gui.riffcraft.desk.burn_hint": "用背包里的 1 张空白唱片，把这首歌刻成母带唱片（之后改录音台不影响唱片）",
+ "riffcraft.disc.burned": "已刻录母带唱片：%s",
+ "riffcraft.disc.error.no_blank": "背包里没有空白唱片",
+ "riffcraft.disc.error.nothing_to_burn": "还没有音轨可以刻录",
+ "riffcraft.disc.error.busy": "正在录音，录完才能刻录",
+ "riffcraft.disc.error.io": "刻录失败：无法写入唱片文件（详见服务器日志）"
 }

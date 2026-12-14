@@ -8,7 +8,7 @@ import java.util.UUID;
  * 录音台权限（纯函数，不依赖 Minecraft）。
  * <ul>
  * <li>队长（放置者；OP 2 级视同队长）：全部操作。</li>
- * <li>乐队成员：录音、停止录音、播放、停止、回到开头、静音 / 独奏；只能调 / 删自己录的音轨。</li>
+ * <li>乐队成员：录音、停止录音、播放、停止、回到开头、静音 / 独奏、刻录唱片（§16）；只能调 / 删自己录的音轨。</li>
  * <li>其他人：只能听和看。</li>
  * </ul>
  * 红石控制播放不经过这里（有信号 = 播放，不受权限限制）。
@@ -30,7 +30,7 @@ public final class SongPermissions {
             case LEADER -> true;
             case OUTSIDER -> false;
             case MEMBER -> switch (op) {
-                case RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO -> true;
+                case RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO, BURN -> true;
                 case VOLUME, DELETE_TRACK -> ownsTrack(song, player, target);
                 case CLEAR, SET_SETTINGS, RENAME, ADD_MEMBER, REMOVE_MEMBER -> false;
             };

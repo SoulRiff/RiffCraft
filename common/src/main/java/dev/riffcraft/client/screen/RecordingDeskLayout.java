@@ -10,7 +10,8 @@ import java.util.Set;
 
 /**
  * 录音台面板的排布（纯计算，方便测试）：面板贴图（tools/gen_desk.py 生成，控件位置写在 panels/recording_desk.txt 的
- * rect / knob 行里）按整数倍放大居中，上面一行标题，下面一排原版控件（歌名输入框、导出 WAV、完成）。
+ * rect / knob 行里）按整数倍放大居中，上面一行标题，下面一排原版控件（歌名输入框、导出 WAV、刻录唱片、完成）。
+ * "刻录唱片"是 Task 7 临时放在这一排的；Task 13 改版时移进"更多"抽屉（§18）。
  * 所有坐标是 GUI 像素。
  */
 public record RecordingDeskLayout(int scale, int panelX, int panelY, int titleY, Rect frame, Map<String, Rect> controls,
@@ -23,10 +24,11 @@ public record RecordingDeskLayout(int scale, int panelX, int panelY, int titleY,
     public static final List<String> REQUIRED = List.of("bpm", "bars", "metro", "rew", "stop", "play", "rec", "status",
             "add", "remove", "band", "clear", "prev", "next", "led_metro", "led_play", "led_rec", "strips");
     /** 面板下方那一排原版控件的名字。 */
-    public static final Set<String> BELOW = Set.of("name_box", "export", "done");
+    public static final Set<String> BELOW = Set.of("name_box", "export", "burn", "done");
 
     static final int TITLE_H = 11, ROW_GAP = 4, ROW_H = 20, MARGIN = 4;
-    static final int NAME_W = 120, EXPORT_W = 90, DONE_W = 60, GAP = 4;
+    /** 四个控件加间隔共 302 像素，放得进原版最小的 320 像素宽 GUI。 */
+    static final int NAME_W = 100, EXPORT_W = 80, BURN_W = 64, DONE_W = 46, GAP = 4;
     /** 成员弹窗：标题行高、每行高。 */
     public static final int POPUP_HEADER = 13, POPUP_ROW = 14;
 
@@ -64,11 +66,15 @@ public record RecordingDeskLayout(int scale, int panelX, int panelY, int titleY,
         for (PanelLayout.Knob k : p.knobs()) c.put(k.param() == 0 ? "knob_tempo" : "knob_bars", knobBox(k, panelX, panelY, s));
 
         int rowY = frame.bottom() + ROW_GAP;
-        int rowW = NAME_W + GAP + EXPORT_W + GAP + DONE_W;
+        int rowW = NAME_W + GAP + EXPORT_W + GAP + BURN_W + GAP + DONE_W;
         int x = (width - rowW) / 2;
         c.put("name_box", new Rect(x, rowY, NAME_W, ROW_H));
-        c.put("export", new Rect(x + NAME_W + GAP, rowY, EXPORT_W, ROW_H));
-        c.put("done", new Rect(x + NAME_W + GAP + EXPORT_W + GAP, rowY, DONE_W, ROW_H));
+        x += NAME_W + GAP;
+        c.put("export", new Rect(x, rowY, EXPORT_W, ROW_H));
+        x += EXPORT_W + GAP;
+        c.put("burn", new Rect(x, rowY, BURN_W, ROW_H));
+        x += BURN_W + GAP;
+        c.put("done", new Rect(x, rowY, DONE_W, ROW_H));
 
         float[] area = p.rects().get("strips");
         Rect popup = area == null ? new Rect(panelX, panelY, 0, 0) : tex(area, panelX, panelY, s);

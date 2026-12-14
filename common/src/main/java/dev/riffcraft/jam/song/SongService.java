@@ -8,6 +8,9 @@ import dev.riffcraft.api.event.SongPlaybackEvent;
 import dev.riffcraft.api.event.TrackRecordedEvent;
 import dev.riffcraft.block.DeskRec;
 import dev.riffcraft.block.RecordingDeskBlock;
+import dev.riffcraft.jam.disc.DiscService;
+import dev.riffcraft.jam.disc.DiscStore;
+import dev.riffcraft.jam.disc.PlayerDiscHands;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.LiveAudioRelay;
 import dev.riffcraft.jam.net.SongPayloads;
@@ -22,6 +25,7 @@ import dev.riffcraft.net.RateLimiter;
 import dev.riffcraft.net.StringWear;
 import dev.riffcraft.platform.Platform;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -220,6 +224,25 @@ public final class SongService implements SongServerSink {
 
     TrackServer trackServer() { return tracks; }
 
+    /** 录音台歌的存储（刻录时从这里复制音轨）。 */
+    public SongStore store() { return store; }
+
+    /** 唱片快照库；服务器没接上（测试）时为 null。 */
+    public DiscStore discs() { return discs; }
+
+    // ───────────── 刻录（J3） ─────────────
+
+    /** 刻录唱片的出口（{@link DiscService#burn}）：null = 成功，否则是错误键。 */
+    public interface BurnHook {
+        String burn(Actor a, DeskKey key, Song song);
+    }
+
+    private BurnHook burnHook;
+    private DiscStore discs;
+
+    /** 装上刻录出口（{@link #start} 里装；测试里直接装）。没装时 BURN 一律拒绝。 */
+    public void burnHook(BurnHook hook) { burnHook = hook; }
+
     // ───────────── 方块实体用（Task 6） ─────────────
 
     /** 放置录音台：新建一首歌（队长 = 放置者）并登记。该位置若还挂着旧歌（方块被非正常替换），旧歌先转为孤立。 */
@@ -375,6 +398,8 @@ public final class SongService implements SongServerSink {
         if (!within(d, v, NEAR_RANGE)) return "too far";
         Song s = d.song;
         if (!SongPermissions.allowed(s, a.id(), a.op(), c.op(), c.target())) return "denied";
+        // 刻录不改歌、不广播（F12）：在下面的 broadcast 之前单独处理
+        if (c.op() == Op.BURN) return burn(d, a);
         String r = switch (c.op()) {
             case RECORD -> record(d, a, v, now);
             case STOP_RECORD -> {
@@ -414,9 +439,18 @@ public final class SongService implements SongServerSink {
                 m.remove(c.target());
                 yield commit(d, s.withMembers(m));
             }
+            case BURN -> throw new IllegalStateException("BURN is handled above");
         };
         if (r == null) broadcast(d);
         return r;
+    }
+
+    /** 刻录：没有音轨、有人在录（预备拍和上传中也算）都拒绝，然后交给刻录出口。 */
+    private String burn(Desk d, Actor a) {
+        if (d.song.tracks().isEmpty()) return DiscService.NOTHING_TO_BURN;
+        if (d.phase != RecordingPhase.IDLE) return DiscService.BUSY;
+        if (burnHook == null) return "no burner";
+        return burnHook.burn(a, d.key, d.song);
     }
 
     /** 播放：已经在放就不动（不回到开头）。不广播。 */
@@ -907,6 +941,14 @@ public final class SongService implements SongServerSink {
         }
         SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server), dim -> levelOf(server, dim));
         s.lamps((key, playing, rec) -> setLamps(levelOf(server, key.dim()), key.pos(), playing, rec));
+        try {
+            s.discs = new DiscStore(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/discs"));
+            DiscService discService = new DiscService(s, s.discs, id -> PlayerDiscHands.of(server.getPlayerList().getPlayer(id)),
+                    key -> deskFacing(levelOf(server, key.dim()), key.pos()));
+            s.burnHook(discService::burn);
+        } catch (RuntimeException e) {   // 清 .staging 失败等：刻录不可用，录音台照常
+            RiffCraft.LOG.error("Cannot open disc store; burning is disabled: {}", e.toString());
+        }
         instance = s;
         SongServerSink.install(s);
     }
@@ -943,6 +985,13 @@ public final class SongService implements SongServerSink {
         BlockState next = st.setValue(RecordingDeskBlock.PLAYING, playing).setValue(RecordingDeskBlock.REC, rec);
         if (next != st) level.setBlock(main, next, Block.UPDATE_CLIENTS);
         return true;
+    }
+
+    /** 录音台主格的朝向（刻录时写进快照）；读不到时按朝北。 */
+    private static Direction deskFacing(ServerLevel level, BlockPos main) {
+        if (level == null || !level.isLoaded(main)) return Direction.NORTH;
+        BlockState st = level.getBlockState(main);
+        return st.getBlock() instanceof RecordingDeskBlock ? st.getValue(RecordingDeskBlock.FACING) : Direction.NORTH;
     }
 
     /** 服务器单调时钟（毫秒）。 */

@@ -39,7 +39,7 @@ class SongPermissionsTest {
         assertTrue(SongPermissions.allowed(song(), MEMBER, false, Op.VOLUME, MY_TRACK));
         assertFalse(SongPermissions.allowed(song(), MEMBER, false, Op.VOLUME, THEIR_TRACK));
         assertFalse(SongPermissions.allowed(song(), MEMBER, false, Op.DELETE_TRACK, new UUID(7, 7)), "unknown track");
-        for (Op op : List.of(Op.RECORD, Op.STOP_RECORD, Op.PLAY, Op.STOP, Op.REWIND, Op.MUTE, Op.SOLO)) {
+        for (Op op : List.of(Op.RECORD, Op.STOP_RECORD, Op.PLAY, Op.STOP, Op.REWIND, Op.MUTE, Op.SOLO, Op.BURN)) {
             assertTrue(SongPermissions.allowed(song(), MEMBER, false, op, THEIR_TRACK), op.name());
         }
         for (Op op : List.of(Op.CLEAR, Op.SET_SETTINGS, Op.RENAME, Op.ADD_MEMBER, Op.REMOVE_MEMBER)) {
@@ -63,5 +63,13 @@ class SongPermissionsTest {
     @Test
     void outsiderCanOnlyListen() {
         for (Op op : Op.values()) assertFalse(SongPermissions.allowed(song(), OUTSIDER, false, op, THEIR_TRACK), op.name());
+    }
+
+    @Test
+    void membersMayBurn() {
+        // §16：乐队成员也可以刻录唱片（覆盖 §12 里只属于队长的写法）
+        assertTrue(SongPermissions.allowed(song(), MEMBER, false, Op.BURN, null));
+        assertTrue(SongPermissions.allowed(song(), LEADER, false, Op.BURN, null));
+        assertFalse(SongPermissions.allowed(song(), OUTSIDER, false, Op.BURN, null));
     }
 }

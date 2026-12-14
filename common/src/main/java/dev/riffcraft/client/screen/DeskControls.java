@@ -77,6 +77,14 @@ public final class DeskControls {
 
     public boolean removeMember() { return may(Op.REMOVE_MEMBER, null); }
 
+    /**
+     * 刻录唱片：成员或队长（§16）、至少 1 条音轨、没人在录（预备拍和上传中也算）、背包里有空白唱片。
+     * 和服务器 {@code SongService} 的 BURN 检查一致；空白唱片数由界面从客户端背包数。
+     */
+    public boolean burn(int blankDiscs) {
+        return may(Op.BURN, null) && !song.tracks().isEmpty() && phase == RecPhase.IDLE && blankDiscs > 0;
+    }
+
     /** 导出 WAV：Task 11 接上之前一律不可用。 */
     public boolean export() { return false; }
 

@@ -76,7 +76,7 @@ public class RecordingDeskScreen extends Screen {
     private final PanelKey[] delete = new PanelKey[RecordingDeskLayout.STRIPS];
     private final PanelFader[] faders = new PanelFader[RecordingDeskLayout.STRIPS];
     private EditBox nameBox;
-    private Button export;
+    private Button export, burn;
     /** 导出按钮上次设的提示（键 + 参数），没变就不重建 Tooltip。 */
     private String exportTip = "";
     /** 歌名输入框里用户改过、还没提交的文字（重建控件时保留）；null = 没在改。 */
@@ -154,6 +154,9 @@ public class RecordingDeskScreen extends Screen {
         Rect ex = layout.get("export");
         export = addRenderableWidget(Button.builder(tr("export"), b -> pressExport()).bounds(ex.x(), ex.y(), ex.w(), ex.h()).build());
         exportTip = "";
+        Rect bn = layout.get("burn");
+        burn = addRenderableWidget(Button.builder(tr("burn"), b -> pressBurn()).bounds(bn.x(), bn.y(), bn.w(), bn.h())
+                .tooltip(Tooltip.create(tr("burn_hint"))).build());
         Rect dn = layout.get("done");
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> onClose()).bounds(dn.x(), dn.y(), dn.w(), dn.h()).build());
 
@@ -191,7 +194,7 @@ public class RecordingDeskScreen extends Screen {
         refreshExport(st);
         if (st == null) {
             for (var w : List.of(rec, play, stop, rew, metro, clear, add, remove, prev, next)) w.active = false;
-            tempo.active = bars.active = false;
+            tempo.active = bars.active = burn.active = false;
             for (int i = 0; i < RecordingDeskLayout.STRIPS; i++) showStrip(i, false);
             nameBox.setEditable(false);
             return;
@@ -209,6 +212,7 @@ public class RecordingDeskScreen extends Screen {
         tempo.sync(song.bpm());
         bars.sync(song.bars());
         clear.active = c.clear();
+        burn.active = c.burn(blankDiscs());
         add.active = c.addMember();
         remove.active = c.removeMember();
 
@@ -268,6 +272,25 @@ public class RecordingDeskScreen extends Screen {
             int colon = tip.indexOf(':');
             export.setTooltip(Tooltip.create(colon < 0 ? tr(tip) : tr(tip.substring(0, colon), tip.substring(colon + 1))));
         }
+    }
+
+    /** 客户端背包里的空白唱片数（只用来压暗"刻录"键；真正扣卡在服务器）。 */
+    private int blankDiscs() {
+        Player p = minecraft.player;
+        if (p == null) return 0;
+        var inv = p.getInventory();
+        int n = 0;
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            var s = inv.getItem(i);
+            if (s.is(dev.riffcraft.ModRegistry.BLANK_DISC.get())) n += s.getCount();
+        }
+        return n;
+    }
+
+    /** 刻录：只发命令；成功或失败的提示由服务器显示在动作栏。 */
+    private void pressBurn() {
+        SongState st = state();
+        if (st != null && new DeskControls(st, me()).burn(blankDiscs())) send(Op.BURN);
     }
 
     /** 本机还没解码好的音轨数（回放还没建时 = 全部；回放的音轨表和歌对不上 ID 也算没好）。 */

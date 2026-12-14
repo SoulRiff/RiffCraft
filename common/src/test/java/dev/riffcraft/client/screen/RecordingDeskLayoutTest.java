@@ -102,4 +102,17 @@ class RecordingDeskLayoutTest {
             assertTrue(l.popupRows() >= 4, "member popup shows at least 4 rows at " + g[0] + "x" + g[1]);
         }
     }
+
+    @Test
+    void burnKeyInTheRowBelowAtEveryScale() throws IOException {
+        // Task 7 先把"刻录"键临时放在面板下方那一排；Task 13 改版时移进"更多"抽屉（§18）
+        assertTrue(RecordingDeskLayout.BELOW.contains("burn"));
+        PanelLayout p = panel();
+        for (int[] g : guiSizes()) {
+            RecordingDeskLayout l = RecordingDeskLayout.compute(p, g[0], g[1]);
+            Rect burn = l.get("burn");
+            assertTrue(burn.w() >= 40 && burn.h() == l.get("done").h(), "gui " + g[0] + "x" + g[1] + " burn " + burn);
+            assertEquals(l.get("export").y(), burn.y(), "same row as export");
+        }
+    }
 }
