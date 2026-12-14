@@ -1,0 +1,68 @@
+package dev.riffcraft.client.render;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * 方块实体渲染器画的"部件模型"（转盘、唱臂、磁带轴、刻纹头……）：生成器写在 models/part/*.json，
+ * 作为独立模型额外加载（NeoForge：ModelEvent.RegisterAdditional；Fabric：ModelLoadingPlugin），
+ * 所以离线预览和游戏里是同一份几何。部件坐标以自己的转轴为原点，BER 只做平移 + 旋转。
+ * 会发光的部件调用 {@link #render} 时传 {@code LightTexture.FULL_BRIGHT}。
+ */
+public final class PartModels {
+    private PartModels() {}
+
+    private static final String DIR = "models/part";
+    private static volatile Function<ResourceLocation, BakedModel> lookup = id -> null;
+
+    /** 资源文件 &lt;ns&gt;:models/part/x.json → 模型 id &lt;ns&gt;:part/x。 */
+    static ResourceLocation modelId(ResourceLocation file) {
+        String p = file.getPath();
+        return ResourceLocation.fromNamespaceAndPath(file.getNamespace(), p.substring("models/".length(), p.length() - ".json".length()));
+    }
+
+    /** 一组资源文件对应的部件模型 id（按 id 排序，列表为空也没关系）。 */
+    static List<ResourceLocation> ids(Collection<ResourceLocation> files) {
+        List<ResourceLocation> out = new ArrayList<>(files.size());
+        for (ResourceLocation f : files) out.add(modelId(f));
+        out.sort(Comparator.comparing(ResourceLocation::toString));
+        return out;
+    }
+
+    /** 资源包里所有命名空间的 models/part/**.json。模型重载时由加载器调用（资源管理器已经是新的那份）。 */
+    public static List<ResourceLocation> ids(ResourceManager rm) {
+        return ids(rm.listResources(DIR, f -> f.getPath().endsWith(".json")).keySet());
+    }
+
+    /** 列出所有部件模型 id 交给加载器的注册器。 */
+    public static void register(Consumer<ResourceLocation> sink) {
+        ids(Minecraft.getInstance().getResourceManager()).forEach(sink);
+    }
+
+    /** 加载器设置查找方式（NeoForge 用 standalone 的 ModelResourceLocation，Fabric 用 FabricBakedModelManager）。 */
+    public static void setLookup(Function<ResourceLocation, BakedModel> fn) { lookup = fn; }
+
+    /** 烘焙好的部件模型；没有这个部件时给缺失模型（紫黑块），不抛异常。 */
+    public static BakedModel get(ResourceLocation id) {
+        BakedModel m = lookup.apply(id);
+        return m != null ? m : Minecraft.getInstance().getModelManager().getMissingModel();
+    }
+
+    /** 按当前 pose 画一个部件（cutout 层）。 */
+    public static void render(PoseStack pose, MultiBufferSource buf, ResourceLocation id, int light, int overlay) {
+        Minecraft.getInstance().getBlockRenderer().getModelRenderer().renderModel(pose.last(), buf.getBuffer(RenderType.cutout()),
+                null, get(id), 1f, 1f, 1f, light, overlay);
+    }
+}

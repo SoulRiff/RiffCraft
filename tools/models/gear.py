@@ -126,8 +126,8 @@ def write_texture(img):
 
 
 def write_model(rel, elements, textures, extra=None):
-    """rel：相对 models/ 的路径（不带 .json）；textures：{key: Image}。"""
-    refs = {k: write_texture(v) for k, v in textures.items()}
+    """rel：相对 models/ 的路径（不带 .json）；textures：{key: Image}（已写好的贴图 id 字符串也行）。"""
+    refs = {k: v if isinstance(v, str) else write_texture(v) for k, v in textures.items()}
     refs.setdefault("particle", next(iter(refs.values())))
     model = {"textures": refs, "elements": elements}
     if extra:
@@ -145,3 +145,191 @@ def clear_generated():
             if f.endswith(".png"):
                 os.remove(os.path.join(TEX_DIR, f))
 
+
+# ------------------------------------------------------------------ 多方块整套摆设（J3）
+# 整套坐标系 = 朝北模型的坐标系（与 J2 一样：正面 z 小、背面 z 大，+x 是观众的左手边），J2 的模型原样沿用、不镜像。
+# 格子按 Java 的 MultiblockShape 写成 (右, 上, 后)；"右" 是观众的右手边 = 模型的 −x，所以
+#   格子 (r, u, b) 在整套坐标系里占 x ∈ [−16r, 16 − 16r]、y ∈ [16u, 16u + 16]、z ∈ [16b, 16b + 16]。
+# 每格写一个自己的方块模型（格内 0–16 坐标），blockstate 用 multipart 按 facing × cell 选。
+
+SHAPES = {                      # 与 block/multi/MultiblockShape.java 的常量一致
+    "DESK": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+    "RECORD_PLAYER": [(0, 0, 0), (0, 1, 0)],
+    "BURNER": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+}
+FACINGS = ("north", "east", "south", "west")
+FACING_Y = {"north": 0, "east": 90, "south": 180, "west": 270}
+ALL6 = ("north", "south", "east", "west", "up", "down")
+# 面在哪根轴的哪一端（切开后只有贴着原盒子那一端的段保留这个面）
+_FACE_SIDE = {"west": (0, 0), "east": (0, 1), "down": (1, 0), "up": (1, 1), "north": (2, 0), "south": (2, 1)}
+
+
+def cell_origin(cell):
+    """格子 (右, 上, 后) 的格内原点在整套坐标系里的位置。"""
+    r, u, b = cell
+    return (-16 * r, 16 * u, 16 * b)
+
+
+def _num(v):
+    v = round(float(v), 4)
+    return int(v) if v == int(v) else v
+
+
+def _translate(e, d):
+    """元素平移 d（from、to、旋转中心一起）；返回新元素。"""
+    out = json.loads(json.dumps(e))
+    out["from"] = [_num(a + b) for a, b in zip(e["from"], d)]
+    out["to"] = [_num(a + b) for a, b in zip(e["to"], d)]
+    if "rotation" in e:
+        out["rotation"]["origin"] = [_num(a + b) for a, b in zip(e["rotation"]["origin"], d)]
+    return out
+
+
+def _face_corners(d, a, b):
+    """面的四个角，顺序对应贴图 (u0,v0)、(u1,v0)、(u1,v1)、(u0,v1)，与 tools/preview.py 和游戏的 FaceInfo 一致。"""
+    x1, y1, z1 = a
+    x2, y2, z2 = b
+    return {
+        "north": [(x2, y2, z1), (x1, y2, z1), (x1, y1, z1), (x2, y1, z1)],
+        "south": [(x1, y2, z2), (x2, y2, z2), (x2, y1, z2), (x1, y1, z2)],
+        "east": [(x2, y2, z2), (x2, y2, z1), (x2, y1, z1), (x2, y1, z2)],
+        "west": [(x1, y2, z1), (x1, y2, z2), (x1, y1, z2), (x1, y1, z1)],
+        "up": [(x1, y2, z1), (x2, y2, z1), (x2, y2, z2), (x1, y2, z2)],
+        "down": [(x1, y1, z2), (x2, y1, z2), (x2, y1, z1), (x1, y1, z1)],
+    }[d]
+
+
+def _uv_map(d, a, b, face):
+    """原面的贴图坐标是面上位置的仿射函数：返回 p ↦ (u, v)。
+    面旋转 R 时，第 k 个角拿到的是未旋转时第 (k − R/90) mod 4 个角的 uv（贴图顺时针转）。"""
+    u0, v0, u1, v1 = face["uv"]                 # box() 总是写 uv（游戏缺省 uv 按元素位置算，这里不支持缺省）
+    base = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    k = face.get("rotation", 0) // 90
+    C = _face_corners(d, a, b)
+    uv = [base[(i - k) % 4] for i in range(4)]
+    e1 = [C[1][i] - C[0][i] for i in range(3)]
+    e3 = [C[3][i] - C[0][i] for i in range(3)]
+    n1, n3 = sum(v * v for v in e1), sum(v * v for v in e3)
+
+    def at(p):
+        q = [p[i] - C[0][i] for i in range(3)]
+        s = sum(q[i] * e1[i] for i in range(3)) / n1 if n1 else 0.0
+        t = sum(q[i] * e3[i] for i in range(3)) / n3 if n3 else 0.0
+        return tuple(uv[0][j] + s * (uv[1][j] - uv[0][j]) + t * (uv[3][j] - uv[0][j]) for j in range(2))
+    return at
+
+
+def _piece(e, lo, hi):
+    """原元素 e 在 [lo, hi] 里的那一段（整套坐标系）：只保留贴着原盒子外表面的面，uv 按位置裁。"""
+    a, b = e["from"], e["to"]
+    out = {k: v for k, v in e.items() if k not in ("from", "to", "faces")}
+    out["from"], out["to"] = list(lo), list(hi)
+    faces = {}
+    for d, f in e["faces"].items():
+        axis, end = _FACE_SIDE[d]
+        if (hi if end else lo)[axis] != (b if end else a)[axis]:
+            continue                                   # 切口处：原盒子这里没有面
+        at = _uv_map(d, a, b, f)
+        P = _face_corners(d, lo, hi)
+        k = f.get("rotation", 0) // 90
+        p0, p2 = at(P[k % 4]), at(P[(k + 2) % 4])
+        nf = dict(f)
+        nf["uv"] = [_num(p0[0]), _num(p0[1]), _num(p2[0]), _num(p2[1])]
+        faces[d] = nf
+    out["faces"] = faces
+    # 键的顺序和 box() 一致，方便看 JSON
+    return {k: out[k] for k in ("from", "to", "faces")} | {k: v for k, v in out.items() if k not in ("from", "to", "faces")}
+
+
+def split_cells(elements, cells):
+    """把整套坐标系里写的元素按格子裁开：跨格的盒子切成几段、uv 按比例裁，每段平移到自己格子的 0–16 坐标。
+    返回 {格号: [元素]}（每个格号都有，可能是空表）。带旋转的元素不能跨格；落在格子外面的报 ValueError。"""
+    origins = [cell_origin(c) for c in cells]
+    cellset = set(map(tuple, cells))
+    out = {i: [] for i in range(len(cells))}
+    for e in elements:
+        a, b = e["from"], e["to"]
+        pieces = []
+        for i, (o, c) in enumerate(zip(origins, cells)):
+            lo, hi, ok = [], [], True
+            for k in range(3):
+                l, h = max(a[k], o[k]), min(b[k], o[k] + 16)
+                if a[k] == b[k]:                       # 零厚度（贴纸）：落在接缝上时只给一格
+                    v = a[k]
+                    if not (o[k] <= v <= o[k] + 16):
+                        ok = False
+                    elif v == o[k] + 16:
+                        step = [0, 0, 0]
+                        step[k] = 1 if k else -1       # 沿 x 往上是 −16（右手边的格子），y、z 往上是 +1 格
+                        nb = tuple(c[j] + step[j] for j in range(3))
+                        ok = nb not in cellset
+                    l = h = v
+                elif h <= l:
+                    ok = False
+                lo.append(l)
+                hi.append(h)
+            if ok:
+                pieces.append((i, lo, hi))
+        whole = 1.0
+        for k in range(3):
+            if b[k] > a[k]:
+                whole *= b[k] - a[k]
+        got = 0.0
+        for _, lo, hi in pieces:
+            m = 1.0
+            for k in range(3):
+                if b[k] > a[k]:
+                    m *= hi[k] - lo[k]
+            got += m
+        if not pieces or abs(got - whole) > 1e-6:
+            raise ValueError(f"element {e.get('name', '')} {a}–{b} is not inside the set {cells}")
+        if len(pieces) > 1 and e.get("rotation"):
+            raise ValueError(f"rotated element {e.get('name', '')} {a}–{b} crosses a cell seam")
+        for i, lo, hi in pieces:
+            p = e if len(pieces) == 1 else _piece(e, lo, hi)
+            o = origins[i]
+            out[i].append(_translate(p, (-o[0], -o[1], -o[2])))
+    return out
+
+
+def _check_range(name, elements):
+    """游戏只认 −16…32 的模型坐标。"""
+    for e in elements:
+        pts = list(e["from"]) + list(e["to"]) + list(e.get("rotation", {}).get("origin", []))
+        if any(v < -16 or v > 32 for v in pts):
+            raise ValueError(f"{name}: element {e.get('name', '')} {e['from']}–{e['to']} is outside -16..32")
+
+
+def write_multiblock(block_id, cells, elements, textures, parts=()):
+    """多方块：每格写 block/<id>_cell<i>（格内坐标），再写 multipart blockstate——
+    每个 facing × cell 一条基础模型；parts 是 [(when 条件, 模型名)]，用于亮 / 灭的灯之类的叠加部件：
+    条件里不写 cell 时默认挂在主格（cell 0），模型名相对本模组的 models/（例如 "part/desk_lamp_play_on"），
+    部件模型本身是格内坐标（write_part 的 pivot 用 cell_origin(该格)）。"""
+    split = split_cells(elements, cells)
+    textures = {k: v if isinstance(v, str) else write_texture(v) for k, v in textures.items()}   # 各格共用，只写一次
+    models = {}
+    for i in range(len(cells)):
+        models[i] = write_model(f"block/{block_id}_cell{i}", split[i], textures, {"parent": "minecraft:block/block"})
+    mp = []
+    for f in FACINGS:
+        y = FACING_Y[f]
+        for i in range(len(cells)):
+            apply = {"model": f"{MOD}:block/{block_id}_cell{i}"} | ({"y": y} if y else {})
+            mp.append({"when": {"facing": f, "cell": str(i)}, "apply": apply})
+        for when, model in parts:
+            cond = {"facing": f, "cell": "0"} | {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in when.items()}
+            ref = model if ":" in model else f"{MOD}:{model}"
+            mp.append({"when": cond, "apply": {"model": ref} | ({"y": y} if y else {})})
+    path = os.path.join(ASSETS, "blockstates", block_id + ".json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"multipart": mp}, fh, indent=1)
+    return models
+
+
+def write_part(name, elements, textures, pivot=(0, 0, 0)):
+    """部件模型 models/part/<name>.json：坐标以 pivot 为原点（BER 只做平移 + 旋转）。
+    multipart 叠加的静态部件（灯）用 pivot = cell_origin(它所在的格子)，写出来就是格内坐标。"""
+    els = [_translate(e, (-pivot[0], -pivot[1], -pivot[2])) for e in elements]
+    _check_range(f"part/{name}", els)
+    return write_model(f"part/{name}", els, textures)

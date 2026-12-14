@@ -39,6 +39,14 @@ public final class NeoForgeClientEvents {
         }
 
         @SubscribeEvent
+        public static void additionalModels(net.neoforged.neoforge.client.event.ModelEvent.RegisterAdditional e) {
+            // 部件模型（BER 画的转盘、唱臂等）：独立加载，查找也用同一个 standalone id
+            ClientHooks.registerPartModels(id -> e.register(net.minecraft.client.resources.model.ModelResourceLocation.standalone(id)));
+            ClientHooks.setPartModelLookup(id -> net.minecraft.client.Minecraft.getInstance().getModelManager()
+                    .getModel(net.minecraft.client.resources.model.ModelResourceLocation.standalone(id)));
+        }
+
+        @SubscribeEvent
         public static void screens(RegisterMenuScreensEvent e) {
             ClientHooks.registerScreens(e::register);
         }

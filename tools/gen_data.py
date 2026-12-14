@@ -31,12 +31,16 @@ TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
 
-def loot_self(block, lower_only=False):
+def loot_self(block, lower_only=False, main_only=False):
+    """掉自己。lower_only：两格高方块只有下半格掉；main_only：多方块只有主格（cell=0）掉，其余格由代码整体拆掉。"""
     entry = {"type": "minecraft:item", "name": f"{MOD}:{block}"}
     pool = {"rolls": 1, "entries": [entry], "conditions": [{"condition": "minecraft:survives_explosion"}]}
     if lower_only:
         pool["conditions"].append({"condition": "minecraft:block_state_property", "block": f"{MOD}:{block}",
                                    "properties": {"half": "lower"}})
+    if main_only:
+        pool["conditions"].append({"condition": "minecraft:block_state_property", "block": f"{MOD}:{block}",
+                                   "properties": {"cell": "0"}})
     return {"type": "minecraft:block", "pools": [pool], "random_sequence": f"{MOD}:blocks/{block}"}
 
 

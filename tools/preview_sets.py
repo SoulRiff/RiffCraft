@@ -7,8 +7,8 @@ SETS 里每一套都有 kind，按 kind 找 RENDERERS 里的渲染函数：
 - "items"：16×16 物品贴图放大比较（和原版贴图并排一张、放在物品栏格子里一张）；带 label_colors 时再出一张
   "16 种标签颜色并排"（§19）。我们的物品写物品模型（按 layer0、layer1… 叠起来，layer1 按默认标签色染色，和游戏一样），
   原版的写贴图。
-Task 4 起加 "blocks"（多方块整套摆设的场景），只需在 RENDERERS 里加一个函数、在 SETS 里加 kind="blocks" 的条目，
-已有的套装不用改。
+- "blocks"（Task 4 起）：多方块整套摆设的场景，每个场景出正面、斜上方、暗处三张，外加一张旁边站着玩家的对照图
+  （见下面 kind = "blocks" 一节）。套装由各设备的生成器用 register() 登记。
 
 原版贴图只在出图时从本机 Gradle 缓存里的 Minecraft 客户端 jar 读取（不复制进仓库）；
 找不到时用 RIFF_VANILLA_JAR 指定 jar 路径，否则原版位置画一个问号格。
@@ -191,17 +191,173 @@ def _label_grid(ref, cols=8, zoom=10):
     return img
 
 
-RENDERERS = {"items": render_items}
+# ------------------------------------------------------------------ kind = "blocks"
+# 多方块整套摆设：每个场景 = 方块状态（朝向 + 灯之类的属性）+ 部件姿势（BER 画的会动的部件放在哪、转多少）。
+# 场景：{"name": 场景名, "block": 方块 id, "shape": 格子表（gear.SHAPES[...]）,
+#        "facing": 朝向（默认 north）, "state": {属性: 值}, "parts": [(部件名, 变换)]}
+# 部件的变换把部件坐标（以它的转轴为原点）换到整套的世界坐标，用 pose(...) 写；整套坐标以主格为 0–16。
+# 每个设备的生成器 import 时调用 register(套名, {"kind": "blocks", "scenes": [...]}) 登记，模块名写进 SET_MODULES。
+
+SET_MODULES = ()          # 登记方块套装的生成器模块（例如 "gen_turntable"）；命令行和 render() 出图前先 import
+
+_DIR = {"north": (0, 0, -1), "east": (1, 0, 0), "south": (0, 0, 1), "west": (-1, 0, 0)}
+_CCW = {"north": "west", "west": "south", "south": "east", "east": "north"}       # 观众的右手边
+_OPP = {"north": "south", "south": "north", "east": "west", "west": "east"}
+_FACING_Y = {"north": 0, "east": 90, "south": 180, "west": 270}
+BG, BG_DARK = (52, 56, 64), (10, 12, 16)
+PLAYER_H = 28.8                                              # 1.8 格高的玩家（模型单位）
+
+
+def register(name, spec):
+    SETS[name] = spec
+
+
+def _load_modules():
+    for m in SET_MODULES:
+        __import__(m)
+
+
+def cell_offset(shape, facing, i):
+    """格子 i 相对主格的平移（模型单位），与 Java 的 MultiblockShape.cellPos 一致：右 = facing 逆时针，后 = facing 反向。"""
+    r, u, b = shape[i]
+    R, B = _DIR[_CCW[facing]], _DIR[_OPP[facing]]
+    return tuple(16 * (R[k] * r + B[k] * b) + (16 * u if k == 1 else 0) for k in range(3))
+
+
+def _rot_y(deg):
+    """blockstate 的 "y" 旋转：绕方块中心 (8, ·, 8) 顺时针（从上往下看），90° 时朝北的正面转到朝东。"""
+    n = (deg // 90) % 4
+
+    def t(p):
+        x, y, z = p
+        for _ in range(n):
+            x, z = 16 - z, x
+        return (x, y, z)
+    return t
+
+
+def pose(offset, yaw=0.0, pitch=0.0):
+    """部件姿势（和 BER 一样）：先绕 x 轴转 pitch、再绕 y 轴转 yaw（右手定则，度），最后平移到 offset。"""
+    import math
+    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
+
+    def t(p):
+        x, y, z = p
+        y, z = y * cp - z * sp, y * sp + z * cp
+        x, z = x * cy + z * sy, -x * sy + z * cy
+        return (x + offset[0], y + offset[1], z + offset[2])
+    return t
+
+
+def _matches(when, props):
+    return all(str(props.get(k)) in str(v).split("|") for k, v in when.items())
+
+
+def _split_id(block_id):
+    from models import gear as Gr
+    return block_id.split(":") if ":" in block_id else (Gr.MOD, block_id)
+
+
+def assemble(block_id, shape, facing="north", parts=(), state=None, dark=False):
+    """按 blockstate 的 multipart 把每格的模型（和叠加的灯）摆到世界位置，再加上部件，返回 preview 的面列表。"""
+    import json
+    import preview as PV
+    ns, path = _split_id(block_id)
+    with open(os.path.join(PV.ASSETS, ns, "blockstates", path + ".json"), encoding="utf-8") as f:
+        mp = json.load(f)["multipart"]
+    extra = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in (state or {}).items()}
+    faces = []
+    for i in range(len(shape)):
+        props = {"facing": facing, "cell": str(i)} | extra
+        off = cell_offset(shape, facing, i)
+        for entry in mp:
+            if not _matches(entry["when"], props):
+                continue
+            apply = entry["apply"]
+            rot = _rot_y(apply.get("y", 0))
+
+            def t(p, rot=rot, off=off):
+                q = rot(p)
+                return (q[0] + off[0], q[1] + off[1], q[2] + off[2])
+            faces += PV.collect_faces(PV.load_model(apply["model"]), t, dark=dark)
+    for name, transform in parts:
+        ref = name if ":" in name else f"{ns}:part/{name}"
+        faces += PV.collect_faces(PV.load_model(ref), transform, dark=dark)
+    return faces
+
+
+def _player_faces(facing):
+    """1.8 格高的玩家色块（腿、身子、头），站在整套的左手边（观众看过去），用来对照大小。"""
+    import preview as PV
+    s = PLAYER_H / 32                                   # 每皮肤像素多少模型单位
+    x0, z0 = 16 + 4, 8 - 2 * s                          # 朝北时：主格左边（+x）空 4 单位
+    boxes = (((x0, 0, z0), (x0 + 8 * s, 12 * s, z0 + 4 * s), (60, 60, 160)),
+             ((x0, 12 * s, z0), (x0 + 8 * s, 24 * s, z0 + 4 * s), (0, 170, 170)),
+             ((x0, 24 * s, z0 - 2 * s), (x0 + 8 * s, 32 * s, z0 + 6 * s), (170, 125, 100)))
+    rot = _rot_y(_FACING_Y[facing])
+    shade = {"up": 1.0, "north": 0.8, "south": 0.8, "east": 0.62, "west": 0.62, "down": 0.5}
+    out = []
+    for a, b, rgb in boxes:
+        for d, k in shade.items():
+            img = Image.new("RGBA", (4, 4), tuple(int(v * k) for v in rgb) + (255,))
+            out.append(([rot(c) for c in PV.face_corners(d, a, b)], img))
+    return out
+
+
+def _cam(facing, x, y, z):
+    """朝北时的镜头方向 (x, y, z) 按朝向转过去（正面始终对着镜头）。"""
+    for _ in range(_FACING_Y[facing] // 90):
+        x, z = -z, x
+    return (x, y, z)
+
+
+VIEWS = (("front", (0.0, 0.0, -1.0), False), ("above", (0.55, 0.75, -1.0), False), ("dark", (0.55, 0.75, -1.0), True))
+
+
+def render_set(name, scenes, size=640):
+    """每个场景出正面、斜上方、暗处三张，外加第一个场景旁边站着 1.8 格高玩家色块的对照图。
+    返回 PIL 图，im.info["view"] 是 "<场景>_<视角>" 或 "player"。"""
+    import preview as PV
+    out = []
+    for sc in scenes:
+        f = sc.get("facing", "north")
+        for view, cam, dark in VIEWS:
+            faces = assemble(sc["block"], sc["shape"], f, sc.get("parts", ()), sc.get("state"), dark=dark)
+            im = PV.bg(PV.render(faces, _cam(f, *cam), size=size), BG_DARK if dark else BG)
+            im.info["view"] = f"{sc['name']}_{view}"
+            out.append(im)
+    sc = scenes[0]
+    f = sc.get("facing", "north")
+    faces = assemble(sc["block"], sc["shape"], f, sc.get("parts", ()), sc.get("state")) + _player_faces(f)
+    im = PV.bg(PV.render(faces, _cam(f, 0.35, 0.25, -1.0), size=size), BG)
+    im.info["view"] = "player"
+    out.append(im)
+    return out
+
+
+def render_blocks(name, spec, out):
+    paths = []
+    for im in render_set(name, spec["scenes"]):
+        p = os.path.join(out, f"j3_{name}_{im.info['view']}.png")
+        im.save(p)
+        paths.append(p)
+    return paths
+
+
+RENDERERS = {"items": render_items, "blocks": render_blocks}
 
 
 def render(name, out=DEFAULT_OUT):
     """出一套预览图，返回写出的文件路径。套名不存在时抛 KeyError。"""
+    _load_modules()
     spec = SETS[name]
     os.makedirs(out, exist_ok=True)
     return RENDERERS[spec["kind"]](name, spec, out)
 
 
 def main(argv=None):
+    _load_modules()
     ap = argparse.ArgumentParser(description="render an aesthetic-gate preview set")
     ap.add_argument("set", choices=sorted(SETS))
     ap.add_argument("--out", default=DEFAULT_OUT)

@@ -121,6 +121,23 @@ public final class ClientHooks {
         s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
     }
 
+    // ---------------- 部件模型（BER 画的转盘、唱臂等，models/part/*.json）
+
+    /** 模型重载时列出所有部件模型 id（NeoForge：ModelEvent.RegisterAdditional）。列表为空也没关系。 */
+    public static void registerPartModels(java.util.function.Consumer<ResourceLocation> sink) {
+        dev.riffcraft.client.render.PartModels.register(sink);
+    }
+
+    /** 同上，资源管理器由加载器给（Fabric：PreparableModelLoadingPlugin）。 */
+    public static java.util.List<ResourceLocation> partModelIds(net.minecraft.server.packs.resources.ResourceManager rm) {
+        return dev.riffcraft.client.render.PartModels.ids(rm);
+    }
+
+    /** 加载器的部件模型查找（id → 烘焙好的模型，没有时返回 null）。 */
+    public static void setPartModelLookup(java.util.function.Function<ResourceLocation, net.minecraft.client.resources.model.BakedModel> fn) {
+        dev.riffcraft.client.render.PartModels.setLookup(fn);
+    }
+
     public static void registerScreens(ScreenSink s) {
         s.register(ModRegistry.PEDALBOARD_MENU.get(), PedalboardScreen::new);
     }
