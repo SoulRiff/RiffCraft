@@ -13,7 +13,7 @@ class RecordPlayerRendererTest {
     @Test
     void renderBoxCoversTheSetForAllFacings() {
         BlockPos main = new BlockPos(10, 64, -20);
-        AABB box = RecordPlayerRenderer.renderBox(main);
+        AABB box = dev.riffcraft.block.RecordPlayerBlockEntity.renderBox(main);
         for (Direction f : Direction.Plane.HORIZONTAL) {
             for (int i = 0; i < MultiblockShape.RECORD_PLAYER.size(); i++) {
                 AABB cell = new AABB(MultiblockShape.RECORD_PLAYER.cellPos(main, f, i));

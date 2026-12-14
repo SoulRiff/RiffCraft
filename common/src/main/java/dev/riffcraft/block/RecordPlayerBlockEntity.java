@@ -21,6 +21,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -127,6 +128,30 @@ public class RecordPlayerBlockEntity extends BlockEntity {
 
     public void platterDeg(float deg) { platterDeg = deg; }
 
+    /**
+     * 熄灯任务的判断（{@link #scheduleLampOff}）：已经重新登记（例如取出又放入）、方块实体已移除、不是唱机主格、灯本来就灭时
+     * 返回 null（不改）；否则返回灭灯的状态。
+     */
+    static @Nullable BlockState lampOffAfterFailedLoad(boolean registered, boolean removed, BlockState s) {
+        if (registered || removed || !(s.getBlock() instanceof RecordPlayerBlock)) return null;
+        if (s.getValue(RecordPlayerBlock.CELL) != 0 || !s.getValue(RecordPlayerBlock.PLAYING)) return null;
+        return s.setValue(RecordPlayerBlock.PLAYING, false);
+    }
+
+    /** 渲染包围盒（客户端 BER 每帧要，存着不再新建；方块实体的坐标不会变）。 */
+    private AABB renderBox;
+
+    /** 整套 1 宽 × 2 高，只往上长，和朝向无关。 */
+    public static AABB renderBox(BlockPos main) {
+        return new AABB(main.getX(), main.getY(), main.getZ(), main.getX() + 1, main.getY() + 2, main.getZ() + 1);
+    }
+
+    public AABB renderBox() {
+        AABB b = renderBox;
+        if (b == null) renderBox = b = renderBox(worldPosition);
+        return b;
+    }
+
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
 
     @Override
@@ -150,11 +175,9 @@ public class RecordPlayerBlockEntity extends BlockEntity {
      */
     private void scheduleLampOff(ServerLevel sl) {
         sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
-            if (registered || isRemoved() || level != sl || !sl.isLoaded(worldPosition)) return;
-            BlockState s = sl.getBlockState(worldPosition);
-            if (s.getBlock() instanceof RecordPlayerBlock && s.getValue(RecordPlayerBlock.CELL) == 0 && s.getValue(RecordPlayerBlock.PLAYING)) {
-                sl.setBlock(worldPosition, s.setValue(RecordPlayerBlock.PLAYING, false), Block.UPDATE_CLIENTS);
-            }
+            if (level != sl || !sl.isLoaded(worldPosition)) return;
+            BlockState off = lampOffAfterFailedLoad(registered, isRemoved(), sl.getBlockState(worldPosition));
+            if (off != null) sl.setBlock(worldPosition, off, Block.UPDATE_CLIENTS);
         }));
     }
 

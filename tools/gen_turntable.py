@@ -420,12 +420,79 @@ def arm_play_deg():
     return float(best[1])
 
 
+# 转动的分工（用户在 Task 10 审美关卡选"只转标签纹路"）：唱盘、唱片是台阶圆，转到非 90° 的角度外沿会锯齿，
+# 所以它们（连同金边、黑边、同心纹路）不转；转的只有轴（turntable_spindle）和贴在唱片上的一张标签层
+# （turntable_label：红标签 + 不对称的印字条 + 纹路上的一道反光），标签层不透明的像素离外沿至少半格。
+LABEL_Y = PLATTER_H + RECORD_H + 0.05          # 标签层贴在唱片顶面上方一点（避免深度冲突）
+SPIN_LIMIT = RECORD_D / 2 - 0.5                # 标签层不透明像素的最大半径（单位）
+STRIPE = (236, 226, 196)                       # 标签上的米白印字条
+STRIPE_INK = (60, 40, 36)
+
+
 def _platter_part():
     top, side = "mat", "side"
     els = _round((0, 0, 0), PLATTER_D, 0, PLATTER_H, top, side, "platter")
-    els.append(_raw(-0.25, PLATTER_H, -0.25, 0.25, PLATTER_H + 0.75, 0.25, {f: "spindle" for f in ("north", "south", "east", "west", "up")},
-                    name="spindle"))
-    Gr.write_part("turntable_platter", els, {"mat": _mat_top(), "side": _platter_side(), "spindle": Gr.flat(CHROME, "chrome", edge=False)})
+    Gr.write_part("turntable_platter", els, {"mat": _mat_top(), "side": _platter_side()})
+
+
+def _spindle_part():
+    """唱盘中心的轴（单独一个部件，跟着唱盘的角度转）。"""
+    els = [_raw(-0.25, PLATTER_H, -0.25, 0.25, PLATTER_H + 0.75, 0.25, {f: "spindle" for f in ("north", "south", "east", "west", "up")},
+                name="spindle")]
+    Gr.write_part("turntable_spindle", els, {"spindle": Gr.flat(CHROME, "chrome", edge=False)})
+
+
+def _groove_rgb(dist):
+    """唱片顶面（_record_top）在离中心 dist 细节像素处的颜色：纹路环或黑胶（和 _record_top 同一组环）。"""
+    R = int(RECORD_D / 2 * Gr.PX)
+    for r in range(17, R - 3, 3):
+        if r * r < dist * dist <= (r + 1) * (r + 1):
+            return GROOVE
+    return VINYL
+
+
+def _label_top():
+    """标签层（RECORD_D × RECORD_D，外面透明）：红标签（和 _record_top 同色同大小）、标签上半边一条米白印字条
+    （带几个深色"字"），纹路区一道 24° 的反光（把底下的纹路提亮，纹路线还在）。都在 SPIN_LIMIT 以内。"""
+    d = RECORD_D
+    img = Gr.face(d, d, lambda i, j: None)
+    px, cv = img.load(), img.info["pbr"]
+    c = d / 2 * Gr.PX
+    lim = SPIN_LIMIT * Gr.PX
+
+    def put(x, y, rgb, mat, h):
+        px[x, y] = tuple(rgb) + (255,)
+        cv.set(x, y, mat, h)
+    for y in range(int(2 * c)):
+        for x in range(int(2 * c)):
+            dx, dy = x + 0.5 - c, y + 0.5 - c
+            dist = math.hypot(dx, dy)
+            if dist > lim:
+                continue
+            if dist <= 13:
+                rgb = LABEL
+                if 7 < dist <= 8:
+                    rgb = Gr.shade(LABEL, 0.88)                     # 标签上一圈细线
+                if -10 <= dy <= -6 and abs(dx) <= 8 and dist <= 12:  # 印字条（只在上半边：不对称）
+                    rgb = STRIPE
+                    if dy in (-8.5,) and int(dx + 8) % 3 != 2 and abs(dx) <= 6:
+                        rgb = STRIPE_INK                            # 一行小"字"
+                put(x, y, rgb, "plastic", 130)
+            elif dist <= 14:
+                put(x, y, LABEL_DARK, "plastic", 128)
+            elif dist > 17:
+                ang = math.degrees(math.atan2(dy, dx))
+                if -102 <= ang <= -78:                              # 一道反光（12 点方向，24° 宽）
+                    k = 1.0 + 0.9 * (1 - abs(ang + 90) / 12)
+                    put(x, y, Gr.shade(_groove_rgb(dist), k), "gloss", 132)
+    return img
+
+
+def _label_part():
+    """标签层：一张平面，只有顶面，以唱盘中心为原点，跟着唱盘的角度转。"""
+    r = RECORD_D / 2
+    els = [_raw(-r, LABEL_Y, -r, r, LABEL_Y, r, {"up": ("label", [0, 0, _num(RECORD_D), _num(RECORD_D)])}, name="label")]
+    Gr.write_part("turntable_label", els, {"label": _label_top()})
 
 
 def _disc_part():
@@ -468,7 +535,9 @@ def _power_lamp(on):
 
 def _parts():
     _platter_part()
+    _spindle_part()
     _disc_part()
+    _label_part()
     _tonearm_part()
     for on in (True, False):
         Gr.write_part(f"turntable_power_{'on' if on else 'off'}", *_power_lamp(on))
@@ -515,10 +584,14 @@ def _register_preview():
     import preview_sets as PS
     shape = Gr.SHAPES["RECORD_PLAYER"]
     rest, play = ARM_REST_DEG, arm_play_deg()
-    empty = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("tonearm", PS.pose(ARM_PIVOT, yaw=rest))]
-    loaded = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_disc", PS.pose(PLATTER_CENTER)),
+    # 唱盘、唱片不转；轴和标签层按 BER 的约定转（从上往下看顺时针 = 绕 +y 的负角度）
+    empty = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER)),
+             ("tonearm", PS.pose(ARM_PIVOT, yaw=rest))]
+    loaded = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER)),
+              ("turntable_disc", PS.pose(PLATTER_CENTER)), ("turntable_label", PS.pose(PLATTER_CENTER)),
               ("tonearm", PS.pose(ARM_PIVOT, yaw=rest))]
-    playing = [("turntable_platter", PS.pose(PLATTER_CENTER, yaw=30)), ("turntable_disc", PS.pose(PLATTER_CENTER, yaw=30)),
+    playing = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER, yaw=-30)),
+               ("turntable_disc", PS.pose(PLATTER_CENTER)), ("turntable_label", PS.pose(PLATTER_CENTER, yaw=-30)),
                ("tonearm", PS.pose(ARM_PIVOT, yaw=play))]
     scenes = [{"name": n, "block": PLAYER_ID, "shape": shape, "state": st, "parts": parts}
               for n, st, parts in (("empty", {"playing": False}, empty),

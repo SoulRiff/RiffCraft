@@ -138,4 +138,5 @@ final class PlaybackFixtures {
 
     static final Vec3 NEAR = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 10.5);
 
-    static SongState state(Song s) { return new SongState(DESK, s, null, RecPhase.IDLE, -1); }}
+    static SongState state(Song s) { return new SongState(DESK, s, null, RecPhase.IDLE, -1); }
+}

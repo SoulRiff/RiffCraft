@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -27,19 +28,24 @@ import net.minecraft.world.phys.AABB;
  * （models/part/turntable_*.json、tonearm.json，riffcraft_parts/record_player.json），坐标是朝北的主格坐标系，
  * 按 FACING 绕主格中心转过去（和 blockstate 的 y 旋转一样，同 {@link RecordingDeskRenderer#yRot}）。
  * <ul>
+ * <li>转动的只有轴和标签层（用户选"只转标签纹路"）：唱盘、唱片是台阶圆，转到非 90° 外沿会锯齿，所以不转。</li>
  * <li>唱盘角度：{@link DeskStates#CLIENT} 里这台的 SongState（来源 PLAYER）的开始时刻 + 同步的服务器时钟
  *     （{@link PlayerVisuals#platterDeg}），所以每个客户端看到的角度一样；没在放 / 没有状态 / 时钟没同步时停在上次的角度。
  *     从上往下看顺时针转（真唱机的方向）。</li>
  * <li>唱臂：方块状态 playing（服务器写的电源灯）且槽里有唱片时放上，否则抬起；变化时刻由方块实体按本机时间记下
  *     （{@link RecordPlayerBlockEntity#armChangedAt}），{@link PlayerVisuals#armDeg} 过渡，纯视觉。</li>
  * </ul>
- * 唱盘和唱片是阶梯状的圆，转到非 90° 的角度边缘会有锯齿（用户已接受）。
  */
 public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlockEntity> {
     static final ResourceLocation PLATTER = RiffCraft.id("part/turntable_platter");
     static final ResourceLocation DISC = RiffCraft.id("part/turntable_disc");
+    static final ResourceLocation SPINDLE = RiffCraft.id("part/turntable_spindle");
+    static final ResourceLocation LABEL = RiffCraft.id("part/turntable_label");
     static final ResourceLocation ARM = RiffCraft.id("part/tonearm");
     static final ResourceLocation LAYOUT = PartLayout.file("record_player");
+
+    /** 上面一格的坐标（取光照用；只在渲染线程用，每帧复用，不新建）。 */
+    private final BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
 
     public RecordPlayerRenderer(BlockEntityRendererProvider.Context ctx) {}
 
@@ -50,7 +56,7 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
         PartLayout.Turntable t = PartLayout.get(LAYOUT).turntable();
         if (t == null) return;   // 读不到部件位置（已记日志）：只剩方块模型
         // 部件在上面一格：用那一格的光照（主格是 Hi-Fi 柜，柜子里面暗）
-        int lightAbove = be.getLevel() == null ? light : LevelRenderer.getLightColor(be.getLevel(), be.getBlockPos().above());
+        int lightAbove = be.getLevel() == null ? light : LevelRenderer.getLightColor(be.getLevel(), above.setWithOffset(be.getBlockPos(), Direction.UP));
         boolean hasDisc = !be.disc().isEmpty();
         float platter = platterDeg(be);
         long nowMs = Util.getMillis();
@@ -63,12 +69,15 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
         pose.mulPose(Axis.YP.rotationDegrees(RecordingDeskRenderer.yRot(state.getValue(RecordPlayerBlock.FACING))));
         pose.translate(-0.5, 0, -0.5);
 
-        // 唱盘 + 唱片：绕唱盘中心转，从上往下看顺时针（绕 +y 的负角度）
+        // 唱盘、唱片（台阶圆，连同金边、黑边）不转，外沿始终干净；轴和标签层（红标签、印字条、纹路反光）
+        // 绕唱盘中心转，从上往下看顺时针（绕 +y 的负角度）
         pose.pushPose();
         translate(pose, t.platterCenter());
-        if (platter != 0f) pose.mulPose(Axis.YP.rotationDegrees(-platter));
         PartModels.render(pose, vc, PartModels.get(PLATTER), lightAbove, overlay);
         if (hasDisc) PartModels.render(pose, vc, PartModels.get(DISC), lightAbove, overlay);
+        if (platter != 0f) pose.mulPose(Axis.YP.rotationDegrees(-platter));
+        PartModels.render(pose, vc, PartModels.get(SPINDLE), lightAbove, overlay);
+        if (hasDisc) PartModels.render(pose, vc, PartModels.get(LABEL), lightAbove, overlay);
         pose.popPose();
 
         // 唱臂：绕转轴转（和 preview_sets.pose 同一个约定）
@@ -106,12 +115,8 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
     public boolean shouldRenderOffScreen(RecordPlayerBlockEntity be) { return renderOffScreen; }
 
     // 不加 @Override（见 GuitarDisplayRenderer）：NeoForge 的 IBlockEntityRendererExtension.getRenderBoundingBox 擦除后的签名。
+    // 包围盒存在方块实体上（每帧不新建）。
     public AABB getRenderBoundingBox(net.minecraft.world.level.block.entity.BlockEntity be) {
-        return renderBox(be.getBlockPos());
-    }
-
-    /** 整套 1 宽 × 2 高，只往上长，和朝向无关。 */
-    static AABB renderBox(BlockPos main) {
-        return new AABB(main.getX(), main.getY(), main.getZ(), main.getX() + 1, main.getY() + 2, main.getZ() + 1);
+        return be instanceof RecordPlayerBlockEntity rp ? rp.renderBox() : RecordPlayerBlockEntity.renderBox(be.getBlockPos());
     }
 }

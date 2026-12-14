@@ -24,9 +24,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -271,5 +273,32 @@ class RecordPlayerBlockTest {
         RecordPlayerBlockEntity be = entity();
         be.setDisc(slot);
         assertSame(slot, be.takeDisc(), "ejecting gives back the one disc, no copy");
+    }
+
+    /**
+     * 复审 Important 2：登记失败后排的熄灯任务的判断（纯函数）。已经重新登记、方块实体已移除、不是唱机主格、灯本来就灭，
+     * 都不改（null）；否则返回灭灯的状态。
+     */
+    @Test
+    void lampOffAfterFailedLoadGuard() {
+        BlockState lit = block().defaultBlockState().setValue(RecordPlayerBlock.FACING, FACING).setValue(RecordPlayerBlock.PLAYING, true);
+        BlockState off = RecordPlayerBlockEntity.lampOffAfterFailedLoad(false, false, lit);
+        assertNotNull(off);
+        assertFalse(off.getValue(RecordPlayerBlock.PLAYING));
+        assertEquals(FACING, off.getValue(RecordPlayerBlock.FACING), "only the lamp changes");
+        assertNull(RecordPlayerBlockEntity.lampOffAfterFailedLoad(true, false, lit), "registered again meanwhile (eject + insert)");
+        assertNull(RecordPlayerBlockEntity.lampOffAfterFailedLoad(false, true, lit), "block entity gone");
+        assertNull(RecordPlayerBlockEntity.lampOffAfterFailedLoad(false, false, lit.setValue(RecordPlayerBlock.PLAYING, false)), "already off");
+        assertNull(RecordPlayerBlockEntity.lampOffAfterFailedLoad(false, false, lit.setValue(RecordPlayerBlock.CELL, 1)), "not the main cell");
+        assertNull(RecordPlayerBlockEntity.lampOffAfterFailedLoad(false, false, Blocks.STONE.defaultBlockState()), "not a record player");
+    }
+
+    /** 复审 Important 1：渲染包围盒存在方块实体上，每帧不再新建。 */
+    @Test
+    void renderBoxIsCachedOnTheBlockEntity() {
+        RecordPlayerBlockEntity be = entity();
+        AABB box = be.renderBox();
+        assertSame(box, be.renderBox());
+        assertEquals(RecordPlayerBlockEntity.renderBox(MAIN), box);
     }
 }

@@ -703,8 +703,12 @@ class GenTurntableTest(unittest.TestCase):
                 self.assertEqual(len(hits), 1, (fc, playing))
 
     def test_parts(self):
-        for part in ("turntable_platter", "turntable_disc", "tonearm", "turntable_power_on", "turntable_power_off"):
+        for part in ("turntable_platter", "turntable_disc", "turntable_spindle", "turntable_label", "tonearm",
+                     "turntable_power_on", "turntable_power_off"):
             self.assertTrue(load(f"part/{part}")["elements"], part)
+            for ref in load(f"part/{part}")["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), (part, ref))
         on = load("part/turntable_power_on")["elements"]
         self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in on))
         self.assertFalse(any("neoforge_data" in e for e in load("part/turntable_power_off")["elements"]))
@@ -725,6 +729,38 @@ class GenTurntableTest(unittest.TestCase):
         platter_top = max(e["to"][1] for e in load("part/turntable_platter")["elements"] if e.get("name") == "platter")
         disc = load("part/turntable_disc")["elements"]
         self.assertEqual(min(e["from"][1] for e in disc), platter_top)
+
+    def test_only_the_inside_spins(self):
+        """用户选"只转标签纹路"：唱盘、唱片的台阶外沿（金边、黑边）不转，转的只有轴和贴在唱片上的标签层。
+        标签层是一张平面（只有顶面），不透明的像素都离外沿至少半格，转到任何角度都碰不到台阶外沿；标签上有不对称的印字条，看得出在转。"""
+        import gen_turntable as T
+        self.assertFalse([e for e in load("part/turntable_platter")["elements"] if e.get("name") == "spindle"],
+                         "the spindle spins: it is its own part")
+        spindle = load("part/turntable_spindle")["elements"]
+        self.assertTrue(all(e["from"][0] + e["to"][0] == 0 and e["from"][2] + e["to"][2] == 0 for e in spindle), "centred on the axis")
+        m = load("part/turntable_label")
+        els = m["elements"]
+        self.assertEqual(len(els), 1)
+        e = els[0]
+        self.assertEqual(list(e["faces"]), ["up"])
+        self.assertEqual(e["from"][1], e["to"][1], "a flat decal")
+        record_top = max(x["to"][1] for x in load("part/turntable_disc")["elements"])
+        self.assertGreater(e["from"][1], record_top)
+        self.assertLess(e["from"][1] - record_top, 0.1, "lies on the record")
+        self.assertEqual(e["from"][0] + e["to"][0], 0)
+        self.assertEqual(e["from"][2] + e["to"][2], 0)
+        img = Image.open(tex_path(m["textures"]["label"])).convert("RGBA")
+        n = int(T.RECORD_D * gear.PX)
+        c = n / 2
+        limit = (T.RECORD_D / 2 - 0.5) * gear.PX
+        opaque = [(x, y) for y in range(img.height) for x in range(img.width) if img.getpixel((x, y))[3]]
+        self.assertTrue(opaque)
+        far = max(((x + 0.5 - c) ** 2 + (y + 0.5 - c) ** 2) ** 0.5 for x, y in opaque)
+        self.assertLessEqual(far, limit, "never reaches the stepped rim")
+        crop = img.crop((0, 0, n, n))
+        self.assertNotEqual(list(crop.getdata()), list(crop.rotate(180).getdata()), "asymmetric: the turning is visible")
+        self.assertTrue(any(img.getpixel((x, y))[3] for x, y in opaque if ((x + 0.5 - c) ** 2 + (y + 0.5 - c) ** 2) ** 0.5 > 17),
+                        "a groove streak outside the label")
 
     def test_parts_json(self):
         import gen_turntable as T
@@ -755,6 +791,10 @@ class GenTurntableTest(unittest.TestCase):
         self.assertNotIn("turntable_disc", names["empty"])
         self.assertIn("turntable_disc", names["loaded"])
         self.assertIn("turntable_disc", names["playing"])
+        self.assertIn("turntable_label", names["playing"])
+        self.assertNotIn("turntable_label", names["empty"])
+        for n in names:
+            self.assertIn("turntable_spindle", names[n])
         self.assertEqual(scenes["playing"]["state"], {"playing": True})
         refs = [r for r, _ in spec["compare"]]
         self.assertIn("riffcraft:block/recording_desk_cell0", refs)
