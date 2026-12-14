@@ -22,7 +22,7 @@ import java.util.UUID;
  * 只在整套的主格（cell 0）上。NBT 的 multi 标记：1 = 已是 2×2 整套（J3 起新放的一开始就是）；
  * 没有标记的是 J2 的单格旧录音台，载入后让主格检查一次，补上其余三格（见 {@link RecordingDeskBlock#legacyCheck}）。
  */
-public class RecordingDeskBlockEntity extends BlockEntity {
+public class RecordingDeskBlockEntity extends BlockEntity implements RecordingDeskBlock.LegacyState {
     private static final String TAG_SONG = "song";
     private static final String TAG_MULTI = "multi";
 
@@ -63,17 +63,20 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
 
     /** 已是 2×2 整套。 */
+    @Override
     public boolean multi() { return multi; }
 
     /** 放置时、或旧录音台补完其余三格后调用。 */
-    void markMulti() {
+    @Override
+    public void markMulti() {
         if (multi) return;
         multi = true;
         setChanged();
     }
 
     /** 第一次返回 true（之后同一次载入里都是 false），用来只打一次日志。 */
-    boolean firstLoneNotice() {
+    @Override
+    public boolean firstLoneNotice() {
         if (loneNoticed) return false;
         loneNoticed = true;
         return true;

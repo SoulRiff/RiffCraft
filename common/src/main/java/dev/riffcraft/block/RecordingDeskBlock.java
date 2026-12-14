@@ -163,30 +163,54 @@ public class RecordingDeskBlock extends MultiblockBlock {
 
     // ───────────── J2 旧存档迁移 ─────────────
 
+    /** 迁移看到的主格方块实体（游戏里是 {@link RecordingDeskBlockEntity}，测试用假的）。 */
+    public interface LegacyState {
+        /** 已是 2×2 整套（NBT multi = 1）。 */
+        boolean multi();
+
+        /** 记下"已是整套"（写 multi = 1）。 */
+        void markMulti();
+
+        /** 这次载入里第一次问时返回 true，之后都是 false（只打一次日志）。 */
+        boolean firstLoneNotice();
+    }
+
     @Override
     protected boolean legacy(Level level, BlockPos main) {
-        return level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && !be.multi();
+        return level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && isLegacy(be);
     }
 
     @Override
     protected void filled(ServerLevel level, BlockPos main, BlockState state) {
-        // 只有四格真的都在（都已加载）才算长成了整套；否则下次载入再试
-        if (!(level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be)) return;
-        Direction f = state.getValue(FACING);
-        for (int i = 1; i < shape().size(); i++) {
-            BlockPos p = shape().cellPos(main, f, i);
-            BlockState s = level.getBlockState(p);
-            if (!level.isLoaded(p) || !s.is(this) || s.getValue(FACING) != f || cell(s) != i) return;
-        }
-        be.markMulti();
+        if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be) afterFill(cells(level), main, state.getValue(FACING), be);
     }
 
     @Override
     protected void keptLone(ServerLevel level, BlockPos main) {
-        if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && be.firstLoneNotice()) {
+        if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && afterLone(be)) {
             RiffCraft.LOG.warn("Recording desk at {} cannot grow to its 2x2 set (blocked); break and re-place it", main);
         }
     }
+
+    /** 没有 multi 标记的是 J2 的单格旧录音台（或 /setblock 放出来的主格）。 */
+    static boolean isLegacy(LegacyState d) { return !d.multi(); }
+
+    /** 补格之后（或旧录音台本来就完整）：四格真的都在、都已加载才写 multi；否则保持旧录音台，下次检查再补。 */
+    static void afterFill(Cells w, BlockPos main, Direction f, LegacyState d) {
+        if (grown(w, main, f)) d.markMulti();
+    }
+
+    /** 四格都已加载、都是这一套（同朝向、格号对）。先看加载再看方块，不会因为查格子去同步载入区块。 */
+    static boolean grown(Cells w, BlockPos main, Direction f) {
+        for (int i = 0; i < MultiblockShape.DESK.size(); i++) {
+            BlockPos p = MultiblockShape.DESK.cellPos(main, f, i);
+            if (!w.loaded(p) || !w.isCell(p, f, i)) return false;
+        }
+        return true;
+    }
+
+    /** 长不成整套：返回这次要不要打日志（每次载入只打一次）。 */
+    static boolean afterLone(LegacyState d) { return d.firstLoneNotice(); }
 
     /**
      * 录音台主格检查（纯逻辑，测试直接调）：multiFlag = 方块实体的 multi 标记。没有标记的是 J2 的单格旧录音台，

@@ -70,6 +70,55 @@ public final class MultiblockRules {
         return MainCheck.FILL;
     }
 
+    /** 主格检查的世界写入（游戏里是 MultiblockBlock 绑在 ServerLevel 上的实现，测试用假的）。 */
+    public interface Actions {
+        /** FILL：在 p 放第 cell 格。 */
+        void place(BlockPos p, int cell);
+
+        /** DESTROY：destroyBlock(主格, true)，主格按战利品表掉 1 个。 */
+        void destroyMain();
+
+        /** 旧方块的整套刚补完（或本来就完整）：子类可以记下"已是整套"。 */
+        void filled();
+
+        /** 旧方块缺的格子被占，只能保持只有主格。 */
+        void keptLone();
+    }
+
+    /**
+     * 主格 tick 的全部做法：按 {@link #mainCheck} 的结果拆掉、补格（只补可替换的格子，没加载的不碰）或什么都不做。
+     * 旧方块（legacy）完整时也调 filled，让本来就完整的旧方块也能记下标记。返回检查结果。
+     */
+    public static MainCheck runMainCheck(Cells w, MultiblockShape s, BlockPos main, Direction f, boolean legacy, Actions a) {
+        MainCheck c = mainCheck(w, s, main, f, legacy);
+        switch (c) {
+            case DESTROY -> a.destroyMain();
+            case FILL -> {
+                for (int i = 1; i < s.size(); i++) {
+                    BlockPos p = s.cellPos(main, f, i);
+                    if (!w.isCell(p, f, i)) a.place(p, i);       // 没加载的格子 isCell 为真，不往那里放
+                }
+                a.filled();
+            }
+            case KEEP_LONE -> a.keptLone();
+            case OK -> { if (legacy) a.filled(); }
+        }
+        return c;
+    }
+
+    /**
+     * 主格在 main、朝 f 的这一套里，除第 except 格以外真正属于它的格子（已加载、同朝向、格号对得上），按格号顺序。
+     * 玩家拆整套时只移除这些：只有主格的旧录音台旁边可能正好是另一台录音台，那台的格子不能跟着拆。
+     */
+    public static List<BlockPos> ownCells(Cells w, MultiblockShape s, BlockPos main, Direction f, int except) {
+        List<BlockPos> out = new ArrayList<>(s.size() - 1);
+        for (int i = 0; i < s.size(); i++) {
+            BlockPos p = s.cellPos(main, f, i);
+            if (i != except && w.loaded(p) && w.isCell(p, f, i)) out.add(p);
+        }
+        return out;
+    }
+
     private static boolean complete(Cells w, MultiblockShape s, BlockPos main, Direction f) {
         for (int i = 1; i < s.size(); i++) if (!w.isCell(s.cellPos(main, f, i), f, i)) return false;
         return true;

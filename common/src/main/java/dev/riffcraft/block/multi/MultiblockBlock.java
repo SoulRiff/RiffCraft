@@ -74,7 +74,7 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     /** 主格缺格时是否按旧方块处理（补格或保持只有主格），默认否；只有录音台（J2 的单格旧存档）覆盖。 */
     protected boolean legacy(Level level, BlockPos main) { return false; }
 
-    /** 旧方块（{@link #legacy}）的缺格刚在 tick 里补上之后调用（例如录音台写 multi 标记），默认什么都不做。 */
+    /** 旧方块（{@link #legacy}）的缺格刚在 tick 里补上、或检查时发现本来就完整时调用（例如录音台写 multi 标记），默认什么都不做。 */
     protected void filled(ServerLevel level, BlockPos main, BlockState mainState) {}
 
     /** 旧方块缺的格子被占、只能保持只有主格时调用（例如录音台打一次日志），默认什么都不做。 */
@@ -138,20 +138,16 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (cell(state) != 0) return;
-        Direction f = state.getValue(FACING);
-        switch (MultiblockRules.mainCheck(cells(level), shape, pos, f, legacy(level, pos))) {
-            case DESTROY -> level.destroyBlock(pos, true);       // 主格按战利品表掉 1 个；其余格子看到主格没了自己变空气
-            case FILL -> {
-                Cells w = cells(level);
-                for (int i = 1; i < shape.size(); i++) {
-                    BlockPos p = shape.cellPos(pos, f, i);
-                    if (!w.isCell(p, f, i)) level.setBlock(p, state.setValue(cellProperty(), i), Block.UPDATE_ALL);
-                }
-                filled(level, pos, state);
-            }
-            case KEEP_LONE -> keptLone(level, pos);
-            case OK -> { }
-        }
+        MultiblockRules.runMainCheck(cells(level), shape, pos, state.getValue(FACING), legacy(level, pos), new MultiblockRules.Actions() {
+            // 主格按战利品表掉 1 个；其余格子看到主格没了自己变空气
+            @Override public void place(BlockPos p, int i) { level.setBlock(p, state.setValue(cellProperty(), i), Block.UPDATE_ALL); }
+
+            @Override public void destroyMain() { level.destroyBlock(pos, true); }
+
+            @Override public void filled() { MultiblockBlock.this.filled(level, pos, state); }
+
+            @Override public void keptLone() { MultiblockBlock.this.keptLone(level, pos); }
+        });
     }
 
     @Override
@@ -159,18 +155,18 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
         if (!level.isClientSide) {
             Direction f = state.getValue(FACING);
             var plan = MultiblockRules.playerBreak(shape, pos, f, cell(state), player.isCreative());
-            if (plan.dropFrom() != null) {
-                BlockState mainState = level.getBlockState(plan.dropFrom());
+            Cells w = cells(level);
+            BlockPos main = shape.mainOf(pos, f, cell(state));
+            if (plan.dropFrom() != null && w.loaded(main) && w.isCell(main, f, 0)) {
+                BlockState mainState = level.getBlockState(main);
                 // 和原版一样：工具不对就不掉（本模组的多方块不要求工具，这里只是保持一致）
-                if (mainState.is(this) && player.hasCorrectToolForDrops(mainState)) {
-                    Block.dropResources(mainState, level, plan.dropFrom(), level.getBlockEntity(plan.dropFrom()),
-                            player, player.getMainHandItem());
+                if (player.hasCorrectToolForDrops(mainState)) {
+                    Block.dropResources(mainState, level, main, level.getBlockEntity(main), player, player.getMainHandItem());
                 }
             }
-            for (BlockPos p : plan.removeSilently()) {
-                if (level.getBlockState(p).is(this)) {
-                    level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
-                }
+            // 只移除真正属于这一套的格子（同朝向、格号对得上）：只有主格的旧录音台旁边的另一台录音台不能跟着拆
+            for (BlockPos p : MultiblockRules.ownCells(w, shape, main, f, cell(state))) {
+                level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
             }
         }
         return super.playerWillDestroy(level, pos, state, player);
