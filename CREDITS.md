@@ -32,6 +32,10 @@ Sources for body and other headstock measurements are noted inline in `tools/mod
 四轨录音台（致敬名 Tapewell TW-4）的比例取自公开规格文字，没有使用或描摹任何图片：TASCAM 424MKIII 用户手册的规格页（419 × 115 × 357 mm，[manualsdir.com](https://www.manualsdir.com/manuals/216431/tascam-424mkiii.html?page=44)）和 Sound On Sound 评测里对推子与电平表的描述（[soundonsound.com](https://www.soundonsound.com/reviews/tascam-424-mkiii-414-mkii)）。详见 `tools/gen_desk.py` 开头。
 The Four-Track Recording Desk (tribute name Tapewell TW-4) takes its proportions from published spec text only (no images): the TASCAM 424MKIII manual specifications page and the Sound On Sound review linked above. See the header of `tools/gen_desk.py`.
 
+## 唱机尺寸 / Record player proportions
+唱机（致敬名 Spinwell SW-12）的比例取自公开规格文字，没有使用或描摹任何图片：HiFi-Wiki 上 Technics SL-1200MK2 的规格表（453 × 162 × 360 mm、唱盘直径 332 mm、唱臂有效长度 230 mm、超距 15 mm，[hifi-wiki.com](https://hifi-wiki.com/index.php/Technics_SL-1200MK2)）。Hi-Fi 柜的尺寸是构建者取值。详见 `tools/gen_turntable.py` 开头。
+The Record Player (tribute name Spinwell SW-12) takes its proportions from published spec text only (no images): the Technics SL-1200MK2 specification table on HiFi-Wiki linked above. The hi-fi cabinet dimensions are builder-chosen. See the header of `tools/gen_turntable.py`.
+
 投影乐手（`tools/gen_projection.py` 生成的脚下光圈）是纯程序生成的，没有参考任何外部素材；投影用的是录音者自己的皮肤（或 Minecraft 的默认皮肤），模组不打包任何皮肤图片。
 The projected players' foot ring (`tools/gen_projection.py`) is fully procedural with no outside reference; projections wear the recorder's own skin (or Minecraft's default skin), and the mod ships no skin images.
 

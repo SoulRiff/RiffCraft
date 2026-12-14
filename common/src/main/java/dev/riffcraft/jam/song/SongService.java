@@ -8,6 +8,8 @@ import dev.riffcraft.api.event.RiffEvents;
 import dev.riffcraft.api.event.SongPlaybackEvent;
 import dev.riffcraft.api.event.TrackRecordedEvent;
 import dev.riffcraft.block.DeskRec;
+import dev.riffcraft.block.RecordPlayerBlock;
+import dev.riffcraft.block.RecordPlayerBlockEntity;
 import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.jam.disc.DiscService;
 import dev.riffcraft.jam.disc.DiscSnapshot;
@@ -191,6 +193,9 @@ public final class SongService implements SongServerSink {
 
     private record Upload(Desk desk, TrackUploadBegin begin, ChunkAssembler assembler) {}
 
+    /** 区块卸载时记下的唱机：哪张唱片、开始时刻（-1 = 停着）。同一次运行里区块再载入时沿用，loop 相位不变。 */
+    private record Parked(UUID discId, long startedAt) {}
+
     private static final class Rates {
         final RateLimiter commands = new RateLimiter(10, 1000);
         final RateLimiter chunks = new RateLimiter(40, 1000);
@@ -204,6 +209,8 @@ public final class SongService implements SongServerSink {
     private final Broadcaster out;
     private final Map<DeskKey, Desk> desks = new HashMap<>();
     private final Map<UUID, Desk> bySong = new HashMap<>();
+    /** 区块卸载了的唱机（按位置，每台一条；放入、取出、拆掉时清掉）。只在内存里，重启后从头放。 */
+    private final Map<DeskKey, Parked> parked = new HashMap<>();
     private final Map<UUID, Rates> rates = new HashMap<>();
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
     /** 本次运行里已经重定过开始时刻的歌（见类注释"重启"）。 */
@@ -257,18 +264,41 @@ public final class SongService implements SongServerSink {
     /** 唱片快照库；服务器没接上（测试）时为 null。 */
     public DiscStore discs() { return discs; }
 
-    /** 测试用：接上唱片快照库（服务器里由 {@link #start} 接）。 */
-    void discs(DiscStore d) { discs = d; }
+    /** 测试用（也给别的包的测试）：接上唱片快照库（服务器里由 {@link #start} 接）。 */
+    public void discs(DiscStore d) { discs = d; }
 
     // ───────────── 唱机（J3） ─────────────
 
     /**
-     * 唱机放入（或区块载入时带着）一张唱片：读快照，登记成只读来源。同一位置已有来源时先移除。
+     * 唱机放入一张唱片（区块载入走 {@link #loadPlayer}）：读快照，登记成只读来源。同一位置已有来源时先移除。
      * playing = 在放：开始时刻 = now + {@link #COUNT_IN_LEAD_MS}（给客户端收状态、下载音轨的时间）。
      * 广播状态，并在放的话发 SONG_PLAYBACK。快照永不改动：开始时刻只在内存里。
      * @return OK；快照不在 = ABSENT；快照库没接上或读不出 = RETRY。
      */
     public Registration registerPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now) {
+        parked.remove(key);
+        return addPlayer(key, discId, playerFacing, playing ? now + COUNT_IN_LEAD_MS : -1, true);
+    }
+
+    /**
+     * 区块载入（方块实体读完 NBT 之后）时唱机带着唱片：安静地重新登记，不算走带变化，不发 SONG_PLAYBACK（同录音台的 {@link #register}）。
+     * <ul>
+     *   <li>这个位置已经挂着同一张唱片：什么也不做（OK）。</li>
+     *   <li>本次运行里这台唱机卸载前在放同一张唱片：沿用卸载前的开始时刻，loop 相位不变。</li>
+     *   <li>否则（例如服务器重启后第一次载入）：在放的话开始时刻 = now + {@link #COUNT_IN_LEAD_MS}，同录音台的"载入时刻即开始时刻"。</li>
+     * </ul>
+     * playing = 方块实体存下来的"在放"（红石停掉的唱机重载后仍停着）。
+     */
+    public Registration loadPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now) {
+        Desk cur = desks.get(key);
+        if (cur != null && cur.kind == SongSource.PLAYER && cur.songId.equals(discId)) return Registration.OK;
+        Parked p = parked.remove(key);
+        long start = !playing ? -1 : p != null && p.discId.equals(discId) && p.startedAt >= 0 ? p.startedAt : now + COUNT_IN_LEAD_MS;
+        return addPlayer(key, discId, playerFacing, start, false);
+    }
+
+    /** 登记一个唱机来源（开始时刻 start，-1 = 停着）。event = 算走带变化（放入唱片），发 SONG_PLAYBACK；区块载入不发。 */
+    private Registration addPlayer(DeskKey key, UUID discId, Direction playerFacing, long start, boolean event) {
         if (discs == null) return Registration.RETRY;
         Optional<DiscSnapshot> snap;
         try {
@@ -284,17 +314,19 @@ public final class SongService implements SongServerSink {
             else orphan(key);   // 录音台的位置被换成了唱机（非正常替换）：歌转孤立
         }
         DiscSnapshot ds = snap.get();
-        Song song = ds.song().withStartedAt(playing ? now + COUNT_IN_LEAD_MS : -1);
+        Song song = ds.song().withStartedAt(start);
         Desk d = new Desk(key, song, SongSource.PLAYER, SourceRotation.yawDelta(ds.deskFacing(), playerFacing),
                 discs.tracks());
         desks.put(key, d);
         broadcast(d);
-        playbackChanged(d, -1);
+        if (event) playbackChanged(d, -1);
+        else publishPlaying();
         return Registration.OK;
     }
 
     /** 唱机取出唱片：告诉附近玩家这个来源没了，在放的话按停止处理，灯熄灭。快照不动。不是唱机时什么也不做。 */
     public void ejectPlayer(DeskKey key) {
+        parked.remove(key);   // 没登记上（例如快照读不出）时也清掉卸载前记下的开始时刻
         Desk d = desks.get(key);
         if (d == null || d.kind != SongSource.PLAYER) return;
         removePlayer(d, true);
@@ -302,6 +334,7 @@ public final class SongService implements SongServerSink {
 
     /** 拿掉一个唱机来源。sendRemoved = 告诉附近玩家（替换成新唱片时不发，新状态马上就到）。 */
     private void removePlayer(Desk d, boolean sendRemoved) {
+        parked.remove(d.key);
         if (sendRemoved) {
             SongPayloads.SongRemoved gone = new SongPayloads.SongRemoved(d.key.pos());
             for (UUID p : out.nearby(d.key)) out.send(p, gone);
@@ -439,6 +472,7 @@ public final class SongService implements SongServerSink {
         if (d == null || !d.songId.equals(songId)) return;
         abandon(d);
         desks.remove(key);
+        if (d.kind == SongSource.PLAYER) parked.put(key, new Parked(d.songId, d.song.startedAtServerMs()));
         if (bySong.get(d.songId) == d) bySong.remove(d.songId);
         evictIfUnused(d.songId);
         publishPlaying();   // 区块卸载不是走带变化：只更新快照，不发事件
@@ -1106,10 +1140,28 @@ public final class SongService implements SongServerSink {
     private static boolean setLamps(ServerLevel level, BlockPos main, boolean playing, DeskRec rec) {
         if (level == null || !level.isLoaded(main)) return false;
         BlockState st = level.getBlockState(main);
-        if (!(st.getBlock() instanceof RecordingDeskBlock) || st.getValue(RecordingDeskBlock.CELL) != 0) return false;
-        BlockState next = st.setValue(RecordingDeskBlock.PLAYING, playing).setValue(RecordingDeskBlock.REC, rec);
+        BlockState next = lampState(st, playing, rec);
+        if (next == null) return false;
         if (next != st) level.setBlock(main, next, Block.UPDATE_CLIENTS);
+        // 唱机的"在放"也记进方块实体（存档用：红石停掉的唱机重载后仍停着）
+        if (level.getBlockEntity(main) instanceof RecordPlayerBlockEntity be) be.playingChanged(playing);
         return true;
+    }
+
+    /**
+     * 灯要写成的方块状态：录音台主格（playing + rec）、唱机主格（只有 playing，rec 忽略）；值没变时原样返回同一个状态。
+     * 不是这两种主格时返回 null（没写成）。
+     */
+    static BlockState lampState(BlockState st, boolean playing, DeskRec rec) {
+        if (st.getBlock() instanceof RecordingDeskBlock) {
+            if (st.getValue(RecordingDeskBlock.CELL) != 0) return null;
+            return st.setValue(RecordingDeskBlock.PLAYING, playing).setValue(RecordingDeskBlock.REC, rec);
+        }
+        if (st.getBlock() instanceof RecordPlayerBlock) {
+            if (st.getValue(RecordPlayerBlock.CELL) != 0) return null;
+            return st.setValue(RecordPlayerBlock.PLAYING, playing);
+        }
+        return null;
     }
 
     /** 录音台主格的朝向（刻录时写进快照）；读不到时按朝北。 */

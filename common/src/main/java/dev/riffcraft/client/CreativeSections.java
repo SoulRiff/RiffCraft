@@ -5,6 +5,7 @@ import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.AmpHeadBlock;
 import dev.riffcraft.block.CabinetBlock;
 import dev.riffcraft.block.PedalboardBlock;
+import dev.riffcraft.block.RecordPlayerBlock;
 import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.catalog.SectionLayout;
 import dev.riffcraft.item.GuitarItem;
@@ -126,7 +127,7 @@ public final class CreativeSections {
         if (s.getItem() instanceof BlockItem b) {
             if (b.getBlock() instanceof PedalboardBlock) return 3;
             if (b.getBlock() instanceof AmpHeadBlock || b.getBlock() instanceof CabinetBlock) return 4;
-            if (b.getBlock() instanceof RecordingDeskBlock) return 5;
+            if (b.getBlock() instanceof RecordingDeskBlock || b.getBlock() instanceof RecordPlayerBlock) return 5;   // 录音台、唱机
         }
         return 6;
     }

@@ -28,7 +28,7 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
                "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
-MULTI_DROP = ["recording_desk"]                          # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
+MULTI_DROP = ["recording_desk", "record_player"]        # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
 
@@ -174,6 +174,9 @@ def gear_recipes():
                                  {"C": "black_concrete", "R": "redstone", "N": "note_block", "I": "iron_ingot"})
     # 空白唱片（J3）：两份黑色染料 + 蜜脾（蜡）+ 铁粒（轴孔），一次出 2 张；母带唱片只能刻录或导入得到
     r["blank_disc"] = shapeless("blank_disc", ["black_dye", "black_dye", "honeycomb", "iron_nugget"], count=2)
+    # 唱机（J3）：平滑石半砖 + 铁锭（唱盘与唱臂）放在橡木板 + 唱片机（Hi-Fi 柜）上
+    r["record_player"] = shaped("record_player", ["SIS", "PJP"],
+                                {"S": "smooth_stone_slab", "I": "iron_ingot", "P": "oak_planks", "J": "jukebox"})
     # 展示方块
     r["guitar_stand"] = shaped("guitar_stand", [" I ", " I ", "I I"], {"I": "iron_ingot"})
     r["guitar_wall_hanger"] = shaped("guitar_wall_hanger", ["I I", "PPP"], {"I": "iron_nugget", "P": "oak_planks"})

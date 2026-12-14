@@ -39,6 +39,11 @@ public record PlayerDiscHands(ServerPlayer player) implements DiscHands {
     @Override public void giveMaster(MasterDisc d) {
         ItemStack stack = new ItemStack(ModRegistry.MASTER_DISC.get());
         stack.set(ModRegistry.MASTER_DISC_DATA.get(), d);
+        give(player, stack);
+    }
+
+    /** 把一个不可堆叠的物品（例如从唱机取出的唱片）放进玩家背包的空格子，没有空格子就掉在脚下（见 {@link #giveOrDrop}）。 */
+    public static void give(ServerPlayer player, ItemStack stack) {
         Inventory inv = player.getInventory();
         giveOrDrop(new Pocket() {
             @Override public int freeSlot() { return inv.getFreeSlot(); }

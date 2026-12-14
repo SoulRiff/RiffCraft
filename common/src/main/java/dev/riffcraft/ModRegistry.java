@@ -158,6 +158,15 @@ public final class ModRegistry {
     public static final Reg<BlockEntityType<RecordingDeskBlockEntity>> RECORDING_DESK_BE =
             R.blockEntity("recording_desk", () -> BlockEntityType.Builder.of(RecordingDeskBlockEntity::new, RECORDING_DESK.get()).build(null));
 
+    // 唱机（J3）：Hi-Fi 柜 + 黑胶唱机，1 × 2 多方块（活塞推不动由多方块基类保证）
+    public static final Reg<RecordPlayerBlock> RECORD_PLAYER =
+            R.block("record_player", () -> new RecordPlayerBlock(BlockBehaviour.Properties.of().strength(1.5f).sound(SoundType.WOOD)
+                    .noOcclusion()));
+    public static final Reg<BlockItem> RECORD_PLAYER_ITEM = R.blockItem("record_player", RECORD_PLAYER);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<RecordPlayerBlockEntity>> RECORD_PLAYER_BE =
+            R.blockEntity("record_player", () -> BlockEntityType.Builder.of(RecordPlayerBlockEntity::new, RECORD_PLAYER.get()).build(null));
+
     // 唱片（J3）：空白唱片可堆叠 16；母带唱片不可堆叠，每张对应一份快照
     public static final Reg<Item> BLANK_DISC =
             R.item("blank_disc", () -> new Item(new Item.Properties().stacksTo(16)));
@@ -262,6 +271,7 @@ public final class ModRegistry {
                 out.accept(PEDALBOARD_LARGE_ITEM.get());
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
                 out.accept(RECORDING_DESK_ITEM.get());
+                out.accept(RECORD_PLAYER_ITEM.get());
                 out.accept(BLANK_DISC.get());
                 out.accept(MASTER_DISC.get());
             }).build());

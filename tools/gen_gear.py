@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from models import gear as Gr  # noqa: E402
 import gen_desk  # noqa: E402
+import gen_turntable  # noqa: E402
 
 # ------------------------------------------------------------------ 效果器
 X0, X1, Z0, Z1, H = 4.0, 12.0, 1.5, 14.5, 3.0           # 外壳（与旧模型一致）
@@ -747,7 +748,8 @@ def main():
         cable(*c)
     receiver()
     gen_desk.desk()
-    print(f"gear: pedals {len(PEDALS)}, amp head, cabinet, combo, pedalboard, 4 cables, receiver, recording desk")
+    gen_turntable.turntable()
+    print(f"gear: pedals {len(PEDALS)}, amp head, cabinet, combo, pedalboard, 4 cables, receiver, recording desk, record player")
 
 
 if __name__ == "__main__":

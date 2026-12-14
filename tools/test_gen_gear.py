@@ -652,6 +652,126 @@ class GenDeskTest(unittest.TestCase):
                        "properties": {"cell": "0"}}, t["pools"][0]["conditions"])
 
 
+class GenTurntableTest(unittest.TestCase):
+    """J3 唱机整套（§16 / §18）：1 宽 × 2 高；直驱唱机放大到正好 1 格宽，坐在 1 格高的 Hi-Fi 柜上。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_cells_in_range_and_pbr(self):
+        for i in range(2):
+            m = load(f"block/record_player_cell{i}")
+            self.assertTrue(m["elements"], i)
+            for e in m["elements"]:
+                for v in e["from"] + e["to"]:
+                    self.assertTrue(0 <= v <= 16, (i, e))
+            for ref in m["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+        self.assertTrue(load("item/record_player")["elements"])
+
+    def test_cabinet_is_one_block_high(self):
+        import gen_turntable as T
+        cab = [e for e in T.set_elements() if max(e["to"][1], e["from"][1]) <= 16]
+        self.assertEqual(min(e["from"][1] for e in cab), 0)
+        self.assertEqual(max(e["to"][1] for e in cab), 16)
+        self.assertEqual(T.CAB_TOP, 16)
+
+    def test_turntable_scale(self):
+        import gen_turntable as T
+        plinth = [e for e in T.set_elements() if e.get("name") == "plinth"]
+        self.assertEqual(len(plinth), 1)
+        w = plinth[0]["to"][0] - plinth[0]["from"][0]
+        self.assertTrue(abs(w - T.REAL_MM["width"] / T.MM_PER_UNIT) <= 0.5, w)
+        self.assertLessEqual(w, 16)
+        d = plinth[0]["to"][2] - plinth[0]["from"][2]
+        self.assertTrue(abs(d - T.REAL_MM["depth"] / T.MM_PER_UNIT) <= 0.5, d)
+        self.assertTrue(abs(T.PLATTER_D - T.REAL_MM["platter"] / T.MM_PER_UNIT) <= 0.5)
+        self.assertTrue(abs(T.RECORD_D - T.REAL_MM["record"] / T.MM_PER_UNIT) <= 0.5)
+        self.assertTrue(abs(T.ARM_LEN - T.REAL_MM["arm"] / T.MM_PER_UNIT) <= 0.5)
+        self.assertEqual(plinth[0]["from"][1], 16.5, "on its feet on top of the cabinet")
+
+    def test_multipart_power_lamp(self):
+        with open(os.path.join(A, "blockstates", "record_player.json"), encoding="utf-8") as f:
+            mp = json.load(f)["multipart"]
+        for fc in gear.FACINGS:
+            for i in range(2):
+                self.assertEqual(len([m for m in mp if m["when"] == {"facing": fc, "cell": str(i)}]), 1, (fc, i))
+            for playing, part in (("true", "turntable_power_on"), ("false", "turntable_power_off")):
+                when = {"facing": fc, "cell": "0", "playing": playing}
+                hits = [m for m in mp if m["when"] == when and m["apply"]["model"] == f"riffcraft:part/{part}"]
+                self.assertEqual(len(hits), 1, (fc, playing))
+
+    def test_parts(self):
+        for part in ("turntable_platter", "turntable_disc", "tonearm", "turntable_power_on", "turntable_power_off"):
+            self.assertTrue(load(f"part/{part}")["elements"], part)
+        on = load("part/turntable_power_on")["elements"]
+        self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in on))
+        self.assertFalse(any("neoforge_data" in e for e in load("part/turntable_power_off")["elements"]))
+        # 发光的电源灯：_s 的 alpha 带自发光（200），灭的不带
+        for part, glow in (("turntable_power_on", True), ("turntable_power_off", False)):
+            ref = load(f"part/{part}")["textures"]["lamp"]
+            s = Image.open(tex_path(ref)[:-4] + "_s.png").convert("RGBA")
+            alphas = {c[3] for c in s.getdata()}
+            self.assertEqual(200 in alphas, glow, part)
+            self.assertEqual(alphas <= {200} if glow else alphas <= {255}, True, (part, alphas))
+        # 唱盘、唱片以中心为原点（左右前后对称），唱片躺在唱盘上面
+        for part in ("turntable_platter", "turntable_disc"):
+            els = [e for e in load(f"part/{part}")["elements"] if e.get("name") in ("platter", "record")]
+            xs = [v for e in els for v in (e["from"][0], e["to"][0])]
+            zs = [v for e in els for v in (e["from"][2], e["to"][2])]
+            self.assertEqual(min(xs) + max(xs), 0, part)
+            self.assertEqual(min(zs) + max(zs), 0, part)
+        platter_top = max(e["to"][1] for e in load("part/turntable_platter")["elements"] if e.get("name") == "platter")
+        disc = load("part/turntable_disc")["elements"]
+        self.assertEqual(min(e["from"][1] for e in disc), platter_top)
+
+    def test_parts_json(self):
+        import gen_turntable as T
+        with open(os.path.join(A, "riffcraft_parts", "record_player.json"), encoding="utf-8") as f:
+            p = json.load(f)
+        for k in ("platterCenter", "armPivot"):
+            self.assertEqual(len(p[k]), 3, k)
+        self.assertIsInstance(p["armRestDeg"], float)
+        self.assertIsInstance(p["armPlayDeg"], float)
+        # 放下时针尖落在唱片最外圈（离中心约 GROOVE_START），静止时在唱片外面
+        import math
+        ax, _, az = p["armPivot"]
+        cx, _, cz = p["platterCenter"]
+
+        def tip(deg):
+            t = math.radians(deg)
+            return math.hypot(ax - T.ARM_LEN * math.sin(t) - cx, az - T.ARM_LEN * math.cos(t) - cz)
+        self.assertLess(abs(tip(p["armPlayDeg"]) - T.GROOVE_START), 0.35)
+        self.assertGreater(tip(p["armRestDeg"]), T.RECORD_D / 2)
+
+    def test_preview_scenes(self):
+        import preview_sets
+        preview_sets._load_modules()
+        spec = preview_sets.SETS["record_player"]
+        scenes = {s["name"]: s for s in spec["scenes"]}
+        self.assertEqual(list(scenes), ["empty", "loaded", "playing"])
+        names = {n: [p for p, _ in scenes[n]["parts"]] for n in scenes}
+        self.assertNotIn("turntable_disc", names["empty"])
+        self.assertIn("turntable_disc", names["loaded"])
+        self.assertIn("turntable_disc", names["playing"])
+        self.assertEqual(scenes["playing"]["state"], {"playing": True})
+        refs = [r for r, _ in spec["compare"]]
+        self.assertIn("riffcraft:block/recording_desk_cell0", refs)
+        self.assertTrue(any("pedal" in r for r in refs))
+
+    def test_loot_main_only_and_recipe(self):
+        import gen_data
+        t = gen_data.loot_tables()["record_player"]
+        self.assertIn({"condition": "minecraft:block_state_property", "block": "riffcraft:record_player",
+                       "properties": {"cell": "0"}}, t["pools"][0]["conditions"])
+        r = gen_data.gear_recipes()["record_player"]
+        self.assertEqual(r["pattern"], ["SIS", "PJP"])
+        self.assertEqual({k: v["item"] for k, v in r["key"].items()},
+                         {"S": "minecraft:smooth_stone_slab", "I": "minecraft:iron_ingot", "P": "minecraft:oak_planks",
+                          "J": "minecraft:jukebox"})
+
+
 class DiscItemsTest(unittest.TestCase):
     """J3 空白唱片 / 母带唱片：原版风格 16×16 物品贴图（外形和原版唱片一致，只换标签和边）。
     母带唱片的标签是单独的灰度层（layer1，按标签颜色染色，§19）；默认红染色后要和用户认可的贴图一致。"""
