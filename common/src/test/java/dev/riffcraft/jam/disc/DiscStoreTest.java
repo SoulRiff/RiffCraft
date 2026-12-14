@@ -2,6 +2,7 @@ package dev.riffcraft.jam.disc;
 
 import dev.riffcraft.ServerConfig;
 import dev.riffcraft.jam.net.ChunkAssembler;
+import dev.riffcraft.jam.song.Credits;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.SongStore;
 import dev.riffcraft.jam.song.TrackMeta;
@@ -257,5 +258,20 @@ class DiscStoreTest {
             }
         }
         return out;
+    }
+
+    @Test
+    void creditsFlowThroughBurnImportExport() throws IOException {
+        DiscStore store = new DiscStore(discs);
+        Credits c = new Credits("Kessoku Band", "Seika", "demo");
+        Song desk = deskSong().withCredits(c);
+        deskStore.save(desk);
+        DiscSnapshot burned = store.burn(desk, Direction.EAST, deskStore, owner);
+        assertEquals(c, burned.song().credits());
+        assertEquals(c, store.load(burned.discId()).orElseThrow().song().credits());
+        RiffSong exported = store.toRiffSong(burned);
+        assertEquals(c, exported.credits());
+        DiscSnapshot imported = store.importSong(RiffSongFile.read(RiffSongFile.write(exported)), owner);
+        assertEquals(c, imported.song().credits());
     }
 }

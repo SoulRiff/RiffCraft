@@ -19,7 +19,8 @@ class PreviewSetsTest(unittest.TestCase):
     def test_discs_is_item_set(self):
         spec = P.SETS["discs"]
         self.assertEqual(spec["kind"], "items")
-        self.assertEqual(spec["items"], ["riffcraft:item/disc/blank_disc", "riffcraft:item/disc/master_disc"])
+        self.assertEqual(spec["items"], ["riffcraft:item/blank_disc", "riffcraft:item/master_disc"])
+        self.assertEqual(spec["label_colors"], "riffcraft:item/master_disc")
         self.assertEqual(spec["vanilla"], ["minecraft:item/music_disc_13", "minecraft:item/music_disc_cat"])
 
     def test_render_discs(self):
@@ -28,7 +29,7 @@ class PreviewSetsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             paths = P.render("discs", out)
             names = sorted(os.path.basename(p) for p in paths)
-            self.assertEqual(names, ["j3_discs_compare.png", "j3_discs_slots.png"])
+            self.assertEqual(names, ["j3_discs_compare.png", "j3_discs_labels.png", "j3_discs_slots.png"])
             for p in paths:
                 im = Image.open(p)
                 self.assertGreaterEqual(min(im.size), 16 * 8, p)

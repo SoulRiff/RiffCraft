@@ -78,6 +78,7 @@ public final class NeoForgeClientEvents {
         @SubscribeEvent
         public static void itemColors(RegisterColorHandlersEvent.Item e) {
             e.register(ClientHooks::itemColor, ClientHooks.guitars());
+            e.register(dev.riffcraft.item.MasterDiscItem::tint, dev.riffcraft.ModRegistry.MASTER_DISC.get());   // 唱片标签颜色
         }
 
         @SubscribeEvent

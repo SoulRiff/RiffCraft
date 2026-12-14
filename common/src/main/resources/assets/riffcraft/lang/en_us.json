@@ -577,8 +577,15 @@
  "gui.riffcraft.desk.export_failed": "WAV export failed: %s",
  "item.riffcraft.blank_disc": "Blank Disc",
  "item.riffcraft.master_disc": "Master Disc",
- "tooltip.riffcraft.master_disc.bpm": "Tempo: %s BPM",
- "tooltip.riffcraft.master_disc.tracks": "Tracks: %s",
  "tooltip.riffcraft.master_disc.recorders": "Recorded by: %s",
- "tooltip.riffcraft.master_disc.untitled": "Untitled"
+ "tooltip.riffcraft.master_disc.untitled": "Untitled",
+ "tooltip.riffcraft.master_disc.summary": "%s BPM · %s bars · %s tracks",
+ "tooltip.riffcraft.master_disc.shift_hint": "Hold Shift for details",
+ "tooltip.riffcraft.master_disc.artist": "Artist: %s",
+ "tooltip.riffcraft.master_disc.producer": "Producer: %s",
+ "tooltip.riffcraft.master_disc.recorders_more": "Recorded by: %1$s and %3$s more",
+ "tooltip.riffcraft.master_disc.notes": "Notes: %s",
+ "tooltip.riffcraft.master_disc.burned_at": "Burned on: %s",
+ "tooltip.riffcraft.master_disc.burned_by": "Burned by: %s",
+ "tooltip.riffcraft.master_disc.burned_imported": "Burned by: imported"
 }

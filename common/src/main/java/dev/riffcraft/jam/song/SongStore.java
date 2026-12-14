@@ -236,6 +236,11 @@ public final class SongStore {
         JsonArray tracks = new JsonArray();
         for (TrackMeta t : s.tracks()) tracks.add(toJson(t));
         o.add("tracks", tracks);
+        JsonObject credits = new JsonObject();
+        credits.addProperty("artist", s.credits().artist());
+        credits.addProperty("producer", s.credits().producer());
+        credits.addProperty("notes", s.credits().notes());
+        o.add("credits", credits);
         return o;
     }
 
@@ -271,7 +276,15 @@ public final class SongStore {
         for (JsonElement e : o.getAsJsonArray("tracks")) tracks.add(trackFromJson(e.getAsJsonObject()));
         return new Song(parseId(o.get("id").getAsString()), o.get("name").getAsString(), o.get("bpm").getAsInt(),
                 o.get("bars").getAsInt(), o.get("metronome").getAsBoolean(), parseId(o.get("leader").getAsString()),
-                members, tracks, o.get("startedAtServerMs").getAsLong());
+                members, tracks, o.get("startedAtServerMs").getAsLong(), creditsFromJson(o));
+    }
+
+    /** J2 写的 song.json 没有 credits：读成 EMPTY。读出的值照样截断、过滤格式码。 */
+    private static Credits creditsFromJson(JsonObject o) {
+        if (!o.has("credits")) return Credits.EMPTY;
+        JsonObject c = o.getAsJsonObject("credits");
+        return new Credits(c.get("artist").getAsString(), c.get("producer").getAsString(), c.get("notes").getAsString())
+                .sanitize();
     }
 
     private static TrackMeta trackFromJson(JsonObject o) {

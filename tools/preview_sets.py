@@ -4,7 +4,9 @@
 用法：python3 tools/preview_sets.py <套名> [--out docs/preview]
 
 SETS 里每一套都有 kind，按 kind 找 RENDERERS 里的渲染函数：
-- "items"：16×16 物品贴图放大比较（和原版贴图并排一张、放在物品栏格子里一张）。
+- "items"：16×16 物品贴图放大比较（和原版贴图并排一张、放在物品栏格子里一张）；带 label_colors 时再出一张
+  "16 种标签颜色并排"（§19）。我们的物品写物品模型（按 layer0、layer1… 叠起来，layer1 按默认标签色染色，和游戏一样），
+  原版的写贴图。
 Task 4 起加 "blocks"（多方块整套摆设的场景），只需在 RENDERERS 里加一个函数、在 SETS 里加 kind="blocks" 的条目，
 已有的套装不用改。
 
@@ -30,8 +32,9 @@ DEFAULT_OUT = os.path.normpath(os.path.join(HERE, "..", "docs", "preview"))
 SETS = {
     "discs": {
         "kind": "items",
-        "items": ["riffcraft:item/disc/blank_disc", "riffcraft:item/disc/master_disc"],
+        "items": ["riffcraft:item/blank_disc", "riffcraft:item/master_disc"],
         "vanilla": ["minecraft:item/music_disc_13", "minecraft:item/music_disc_cat"],
+        "label_colors": "riffcraft:item/master_disc",
     },
 }
 
@@ -85,6 +88,32 @@ def load_texture(ref):
     return Image.open(io.BytesIO(data)).convert("RGBA")
 
 
+def load_item(ref, tints=None):
+    """物品模型（item/generated）的样子：layer0、layer1… 依次叠起来；tints[i] 给 layerN 染色（同游戏的 tintindex）。"""
+    import json
+    ns, path = ref.split(":")
+    with open(os.path.join(ASSETS, ns, "models", path + ".json"), encoding="utf-8") as f:
+        layers = json.load(f)["textures"]
+    out = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    i = 0
+    while f"layer{i}" in layers:
+        layer = load_texture(layers[f"layer{i}"])
+        if tints and i in tints:
+            import gen_accessories
+            layer = gen_accessories.tint(layer, tints[i])
+        out.alpha_composite(layer)
+        i += 1
+    return out
+
+
+def _default_tints(ref):
+    """和游戏里没有组件时一样：母带唱片的标签（tintindex 1）用默认红。"""
+    if ref.endswith("master_disc"):
+        import gen_accessories
+        return {1: gen_accessories.LABEL_DEFAULT}
+    return None
+
+
 def _label(text):
     return text.split("/")[-1].upper().replace("MUSIC_DISC_", "DISC ").replace("_", " ")
 
@@ -127,7 +156,7 @@ def _slots(textures):
 
 
 def render_items(name, spec, out):
-    ours = [load_texture(r) for r in spec["items"]]
+    ours = [load_item(r, _default_tints(r)) for r in spec["items"]]
     vanilla = [load_texture(r) for r in spec.get("vanilla", [])]
     labels = [_label(r) for r in spec["items"] + spec.get("vanilla", [])]
     paths = []
@@ -137,7 +166,29 @@ def render_items(name, spec, out):
     p = os.path.join(out, f"j3_{name}_slots.png")
     _slots(ours + vanilla).save(p)
     paths.append(p)
+    if "label_colors" in spec:
+        p = os.path.join(out, f"j3_{name}_labels.png")
+        _label_grid(spec["label_colors"]).save(p)
+        paths.append(p)
     return paths
+
+
+def _label_grid(ref, cols=8, zoom=10):
+    """16 种标签颜色：8 × 2 格（DyeColor 顺序），每格放大 zoom 倍，下面写染料名。"""
+    import gen_accessories
+    tile, pad = 16 * zoom, 16
+    names = list(gen_accessories.LABEL_COLORS)
+    rows = (len(names) + cols - 1) // cols
+    cell_h = tile + 6 + 5 * 2 + pad
+    img = Image.new("RGBA", (pad + cols * (tile + pad), pad + rows * cell_h), GUI_BG + (255,))
+    for i, n in enumerate(names):
+        x, y = pad + (i % cols) * (tile + pad), pad + (i // cols) * cell_h
+        disc = load_item(ref, {1: gen_accessories.LABEL_COLORS[n]})
+        img.alpha_composite(disc.resize((tile, tile), Image.NEAREST), (x, y))
+        text = n.upper().replace("_", " ")
+        tw = PF.text_width(text, 2)
+        PF.stamp(img, text, x + (tile - tw) // 2, y + tile + 6, INK, scale=2)
+    return img
 
 
 RENDERERS = {"items": render_items}

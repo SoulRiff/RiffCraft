@@ -433,27 +433,38 @@ class GenDeskTest(unittest.TestCase):
 
 
 class DiscItemsTest(unittest.TestCase):
-    """J3 空白唱片 / 母带唱片：原版风格 16×16 物品贴图（外形和原版唱片一致，只换标签和边）。"""
+    """J3 空白唱片 / 母带唱片：原版风格 16×16 物品贴图（外形和原版唱片一致，只换标签和边）。
+    母带唱片的标签是单独的灰度层（layer1，按标签颜色染色，§19）；默认红染色后要和用户认可的贴图一致。"""
+    FIXTURES = os.path.join(HERE, "fixtures")
+
     @classmethod
     def setUpClass(cls):
         import gen_accessories
+        cls.G = gen_accessories
         gen_accessories.disc_items()
         cls.img = {n: Image.open(os.path.join(A, "textures", "item", "disc", n + ".png")).convert("RGBA")
-                   for n in ("blank_disc", "master_disc")}
+                   for n in ("blank_disc", "master_disc", "master_disc_label")}
+        cls.master = gen_accessories.compose_disc(cls.img["master_disc"], cls.img["master_disc_label"],
+                                                  gen_accessories.LABEL_DEFAULT)
+
+    def approved(self, n):
+        return Image.open(os.path.join(self.FIXTURES, n + "_approved.png")).convert("RGBA")
 
     def test_textures_16x16(self):
         for n, im in self.img.items():
             self.assertEqual(im.size, (16, 16), n)
 
     def test_item_models(self):
-        for n in self.img:
-            m = load(f"item/{n}")
-            self.assertEqual(m["parent"], "minecraft:item/generated")
-            self.assertEqual(m["textures"]["layer0"], f"riffcraft:item/disc/{n}")
+        self.assertEqual(load("item/blank_disc"), {"parent": "minecraft:item/generated",
+                                                   "textures": {"layer0": "riffcraft:item/disc/blank_disc"}})
+        # item/generated 的 layerN 就是 tintindex N：layer1 = 标签，由物品颜色染
+        self.assertEqual(load("item/master_disc"), {"parent": "minecraft:item/generated",
+                                                    "textures": {"layer0": "riffcraft:item/disc/master_disc",
+                                                                 "layer1": "riffcraft:item/disc/master_disc_label"}})
 
     def test_vanilla_silhouette(self):
         # 原版唱片的外形：x 0–14、y 3–12 的扁椭圆（倾斜着看的唱片），左右以 x=7 对称
-        for n, im in self.img.items():
+        for n, im in (("blank_disc", self.img["blank_disc"]), ("master_disc", self.img["master_disc"])):
             box = im.getchannel("A").getbbox()
             self.assertEqual(box, (0, 3, 15, 13), n)
             for y in range(16):
@@ -462,6 +473,36 @@ class DiscItemsTest(unittest.TestCase):
         self.assertEqual(list(self.img["blank_disc"].getchannel("A").getdata()),
                          list(self.img["master_disc"].getchannel("A").getdata()))
 
+    def test_label_layer_is_grayscale_inside_disc(self):
+        lab, base = self.img["master_disc_label"], self.img["master_disc"]
+        n = 0
+        for y in range(16):
+            for x in range(16):
+                r, g, b, a = lab.getpixel((x, y))
+                if a:
+                    n += 1
+                    self.assertEqual(a, 255)
+                    self.assertTrue(r == g == b, (x, y))
+                    self.assertGreater(base.getpixel((x, y))[3], 0, (x, y))   # 标签在唱片里面
+        self.assertGreaterEqual(n, 6)
+
+    def test_default_red_matches_approved(self):
+        # 用户认可的贴图（tools/fixtures，取自提交 78a4d49）逐像素对比，误差 ±8
+        for name, got in (("master_disc", self.master), ("blank_disc", self.img["blank_disc"])):
+            ref = self.approved(name)
+            for y in range(16):
+                for x in range(16):
+                    p, q = got.getpixel((x, y)), ref.getpixel((x, y))
+                    self.assertEqual(p[3] > 0, q[3] > 0, (name, x, y))
+                    if q[3]:
+                        self.assertTrue(all(abs(a - b) <= 8 for a, b in zip(p[:3], q[:3])), (name, x, y, p, q))
+
+    def test_label_colours(self):
+        self.assertEqual(len(self.G.LABEL_COLORS), 16)
+        self.assertEqual(self.G.LABEL_COLORS["red"], self.G.LABEL_DEFAULT)
+        self.assertEqual(self.G.LABEL_DEFAULT, (206, 44, 44))   # 与 Java LabelColors.DEFAULT_RGB = 0xCE2C2C 一致
+        self.assertEqual(self.G.LABEL_COLORS["blue"], (0x3C, 0x44, 0xAA))   # 其余是原版染料色
+
     def test_label_and_rim_colours(self):
         def red(p):
             return p[3] and p[0] > 120 and p[0] > 2 * p[1] and p[0] > 2 * p[2]
@@ -469,14 +510,13 @@ class DiscItemsTest(unittest.TestCase):
         def gold(p):
             return p[3] and p[0] > 120 and p[1] > 80 and p[2] < p[1] * 0.6
 
-        px = {n: list(im.getdata()) for n, im in self.img.items()}
+        px = {"master_disc": list(self.master.getdata()), "blank_disc": list(self.img["blank_disc"].getdata())}
         self.assertGreaterEqual(sum(map(red, px["master_disc"])), 6)       # 红色标签
         self.assertEqual(sum(map(red, px["blank_disc"])), 0)
         self.assertGreaterEqual(sum(map(gold, px["master_disc"])), 20)     # 一道金边
         self.assertEqual(sum(map(gold, px["blank_disc"])), 0)
         light = [p for p in px["blank_disc"] if p[3] and min(p[:3]) > 150]   # 素色（浅色纸）标签
         self.assertGreaterEqual(len(light), 6)
-
 
 if __name__ == "__main__":
     unittest.main()

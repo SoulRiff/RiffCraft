@@ -69,7 +69,7 @@ public final class DiscStore {
             audio.add(a);
         }
         Song snap = new Song(discId, desk.name(), desk.bpm(), desk.bars(), desk.metronome(), owner, java.util.Set.of(),
-                desk.tracks(), -1L);
+                desk.tracks(), -1L, desk.credits());
         return write(new DiscSnapshot(discId, snap, deskFacing), audio);
     }
 
@@ -88,7 +88,8 @@ public final class DiscStore {
         }
         Song snap;
         try {
-            snap = new Song(discId, s.name(), s.bpm(), s.bars(), s.metronome(), owner, java.util.Set.of(), metas, -1L);
+            snap = new Song(discId, s.name(), s.bpm(), s.bars(), s.metronome(), owner, java.util.Set.of(), metas, -1L,
+                    s.credits().sanitize());
         } catch (IllegalArgumentException e) {
             throw new IOException("bad imported song: " + e.getMessage(), e);
         }
@@ -162,7 +163,9 @@ public final class DiscStore {
             verify(t, opus, timeline);
             out.add(new RiffSong.Track(t, opus, timeline));
         }
-        return new RiffSong(s.name(), s.bpm(), s.bars(), s.metronome(), d.deskFacing(), out);
+        // 标签颜色属于唱片物品、不在快照里：这里给默认值，导出时由调用方用 withLabelColor 换成物品上的颜色
+        return new RiffSong(s.name(), s.bpm(), s.bars(), s.metronome(), d.deskFacing(), out, s.credits(),
+                LabelColors.DEFAULT_RGB);
     }
 
     // ---------- 内部 ----------

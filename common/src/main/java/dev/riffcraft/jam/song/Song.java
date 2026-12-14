@@ -9,9 +9,10 @@ import java.util.UUID;
 /**
  * 一首歌（一台录音台一首）。不可变，改动用 withX 得到新对象。
  * startedAtServerMs：服务器单调时钟（毫秒）下的开始时刻，-1 表示停止。
+ * credits：制作信息（§19），刻录时随歌复制进唱片；null 读成 {@link Credits#EMPTY}。
  */
 public record Song(UUID id, String name, int bpm, int bars, boolean metronome, UUID leader,
-                   Set<UUID> members, List<TrackMeta> tracks, long startedAtServerMs) {
+                   Set<UUID> members, List<TrackMeta> tracks, long startedAtServerMs, Credits credits) {
     public static final int SAMPLE_RATE = 48000;
 
     public Song {
@@ -22,6 +23,13 @@ public record Song(UUID id, String name, int bpm, int bars, boolean metronome, U
         if (bars < SongLimits.MIN_BARS || bars > SongLimits.MAX_BARS) throw new IllegalArgumentException("bars " + bars);
         members = Set.copyOf(members);
         tracks = List.copyOf(tracks);
+        credits = credits == null ? Credits.EMPTY : credits;
+    }
+
+    /** 没有制作信息的歌（J2 的写法；制作信息为空）。 */
+    public Song(UUID id, String name, int bpm, int bars, boolean metronome, UUID leader,
+                Set<UUID> members, List<TrackMeta> tracks, long startedAtServerMs) {
+        this(id, name, bpm, bars, metronome, leader, members, tracks, startedAtServerMs, Credits.EMPTY);
     }
 
     /** 新歌：默认 120 BPM、4 小节、开节拍器，队长即放置者。 */
@@ -48,14 +56,16 @@ public record Song(UUID id, String name, int bpm, int bars, boolean metronome, U
     /** 一个 loop 的毫秒数（不取整）。 */
     public double loopMs() { return loopSamples() * 1000.0 / SAMPLE_RATE; }
 
-    public Song withName(String v) { return new Song(id, v, bpm, bars, metronome, leader, members, tracks, startedAtServerMs); }
-    public Song withBpm(int v) { return new Song(id, name, v, bars, metronome, leader, members, tracks, startedAtServerMs); }
-    public Song withBars(int v) { return new Song(id, name, bpm, v, metronome, leader, members, tracks, startedAtServerMs); }
-    public Song withMetronome(boolean v) { return new Song(id, name, bpm, bars, v, leader, members, tracks, startedAtServerMs); }
-    public Song withLeader(UUID v) { return new Song(id, name, bpm, bars, metronome, v, members, tracks, startedAtServerMs); }
-    public Song withMembers(Set<UUID> v) { return new Song(id, name, bpm, bars, metronome, leader, v, tracks, startedAtServerMs); }
-    public Song withTracks(List<TrackMeta> v) { return new Song(id, name, bpm, bars, metronome, leader, members, v, startedAtServerMs); }
-    public Song withStartedAt(long v) { return new Song(id, name, bpm, bars, metronome, leader, members, tracks, v); }
+    public Song withName(String v) { return new Song(id, v, bpm, bars, metronome, leader, members, tracks, startedAtServerMs, credits); }
+    public Song withBpm(int v) { return new Song(id, name, v, bars, metronome, leader, members, tracks, startedAtServerMs, credits); }
+    public Song withBars(int v) { return new Song(id, name, bpm, v, metronome, leader, members, tracks, startedAtServerMs, credits); }
+    public Song withMetronome(boolean v) { return new Song(id, name, bpm, bars, v, leader, members, tracks, startedAtServerMs, credits); }
+    public Song withLeader(UUID v) { return new Song(id, name, bpm, bars, metronome, v, members, tracks, startedAtServerMs, credits); }
+    public Song withMembers(Set<UUID> v) { return new Song(id, name, bpm, bars, metronome, leader, v, tracks, startedAtServerMs, credits); }
+    public Song withTracks(List<TrackMeta> v) { return new Song(id, name, bpm, bars, metronome, leader, members, v, startedAtServerMs, credits); }
+    public Song withStartedAt(long v) { return new Song(id, name, bpm, bars, metronome, leader, members, tracks, v, credits); }
+
+    public Song withCredits(Credits v) { return new Song(id, name, bpm, bars, metronome, leader, members, tracks, startedAtServerMs, v); }
 
     public Song withTrack(TrackMeta t) {
         List<TrackMeta> l = new ArrayList<>(tracks);

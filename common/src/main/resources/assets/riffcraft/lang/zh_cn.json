@@ -577,8 +577,15 @@
  "gui.riffcraft.desk.export_failed": "导出 WAV 失败：%s",
  "item.riffcraft.blank_disc": "空白唱片",
  "item.riffcraft.master_disc": "母带唱片",
- "tooltip.riffcraft.master_disc.bpm": "速度：%s BPM",
- "tooltip.riffcraft.master_disc.tracks": "音轨：%s 条",
  "tooltip.riffcraft.master_disc.recorders": "录音：%s",
- "tooltip.riffcraft.master_disc.untitled": "未命名"
+ "tooltip.riffcraft.master_disc.untitled": "未命名",
+ "tooltip.riffcraft.master_disc.summary": "%s BPM · %s 小节 · %s 轨",
+ "tooltip.riffcraft.master_disc.shift_hint": "按住 Shift 查看详情",
+ "tooltip.riffcraft.master_disc.artist": "艺人：%s",
+ "tooltip.riffcraft.master_disc.producer": "制作人：%s",
+ "tooltip.riffcraft.master_disc.recorders_more": "录音：%1$s 等 %2$s 人",
+ "tooltip.riffcraft.master_disc.notes": "备注：%s",
+ "tooltip.riffcraft.master_disc.burned_at": "刻录日期：%s",
+ "tooltip.riffcraft.master_disc.burned_by": "刻录者：%s",
+ "tooltip.riffcraft.master_disc.burned_imported": "刻录者：导入"
 }

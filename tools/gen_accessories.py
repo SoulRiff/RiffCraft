@@ -212,7 +212,24 @@ def _disc_role(x, y):
     return "body"
 
 
-def tex_disc(spec):
+# 母带唱片的标签颜色（§19）：16 种原版染料色（DyeColor 顺序），与 Java LabelColors.DYES 是同一张表，改一处要两处一起改。
+# 红色不用原版染料的 0xB02E26，而用用户认可的贴图上的标签红：游戏里染色是相乘，结果不会比染色值更亮，原版红够不到认可的 206。
+LABEL_COLORS = {
+    "white": (0xF9, 0xFF, 0xFE), "orange": (0xF9, 0x80, 0x1D), "magenta": (0xC7, 0x4E, 0xBD), "light_blue": (0x3A, 0xB3, 0xDA),
+    "yellow": (0xFE, 0xD8, 0x3D), "lime": (0x80, 0xC7, 0x1F), "pink": (0xF3, 0x8B, 0xAA), "gray": (0x47, 0x4F, 0x52),
+    "light_gray": (0x9D, 0x9D, 0x97), "cyan": (0x16, 0x9C, 0x9C), "purple": (0x89, 0x32, 0xB8), "blue": (0x3C, 0x44, 0xAA),
+    "brown": (0x83, 0x54, 0x32), "green": (0x5E, 0x7C, 0x16), "red": (206, 44, 44), "black": (0x1D, 0x1D, 0x21),
+}
+LABEL_DEFAULT = LABEL_COLORS["red"]
+
+
+def _gray_for(rgb):
+    """标签某一面的灰度：按默认红换算（亮面 = 默认红 → 255，暗面按红通道的比例），染回默认红就是原来的颜色。"""
+    return round(255 * rgb[0] / LABEL_DEFAULT[0])
+
+
+def tex_disc(spec, label_layer=False):
+    """label_layer=False：整张唱片（标签直接上色）。True：标签另出灰度层时的底层，标签位置填黑胶本色。"""
     img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
     lit, shade = spec["label"]
     rim = spec["rim"] or {}
@@ -221,7 +238,9 @@ def tex_disc(spec):
             role = _disc_role(x, y)
             if role is None:
                 continue
-            if role == "label":
+            if role in ("label", "label_shade") and label_layer:
+                c = VINYL["body"]          # 被 layer1 盖住；留黑胶色，不留透明洞（手持时的厚度面不会缺格）
+            elif role == "label":
                 c = lit
             elif role == "label_shade":
                 c = shade
@@ -233,13 +252,50 @@ def tex_disc(spec):
     return img
 
 
-def disc_items():
-    """空白唱片、母带唱片：贴图 item/disc/<id>.png + 物品模型（原版 item/generated）。"""
-    for did, spec in DISCS.items():
-        G.save(tex_disc(spec), f"item/disc/{did}", "plastic")
-        G.write_json(f"models/item/{did}", {"parent": "minecraft:item/generated",
-                                            "textures": {"layer0": f"{MOD}:item/disc/{did}"}})
+def tex_disc_label(spec):
+    """母带唱片的标签灰度层（layer1 → tintindex 1，游戏里乘上标签颜色），其余全透明。"""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    lit, shade = spec["label"]
+    for y in range(16):
+        for x in range(16):
+            role = _disc_role(x, y)
+            if role in ("label", "label_shade"):
+                g = _gray_for(lit if role == "label" else shade)
+                img.putpixel((x, y), (g, g, g, 255))
+    return img
 
+
+def tint(img, rgb):
+    """按游戏的物品染色算法相乘（每通道 c × t / 255）。"""
+    out = img.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, a = px[x, y]
+            if a:
+                px[x, y] = (r * rgb[0] // 255, g * rgb[1] // 255, b * rgb[2] // 255, a)
+    return out
+
+
+def compose_disc(base, label, rgb):
+    """底层 + 染好色的标签层，就是游戏里看到的样子（预览和测试用）。"""
+    out = base.copy()
+    out.alpha_composite(tint(label, rgb))
+    return out
+
+
+def disc_items():
+    """空白唱片：一层贴图。母带唱片：layer0 = 唱片（标签处是黑胶色），layer1 = 标签灰度层（按标签颜色染色，§19）。"""
+    blank = DISCS["blank_disc"]
+    G.save(tex_disc(blank), "item/disc/blank_disc", "plastic")
+    G.write_json("models/item/blank_disc", {"parent": "minecraft:item/generated",
+                                            "textures": {"layer0": f"{MOD}:item/disc/blank_disc"}})
+    master = DISCS["master_disc"]
+    G.save(tex_disc(master, label_layer=True), "item/disc/master_disc", "plastic")
+    G.save(tex_disc_label(master), "item/disc/master_disc_label", "plastic")
+    G.write_json("models/item/master_disc", {"parent": "minecraft:item/generated",
+                                             "textures": {"layer0": f"{MOD}:item/disc/master_disc",
+                                                          "layer1": f"{MOD}:item/disc/master_disc_label"}})
 
 def main():
     # 线材与无线接收器的模型已由 gen_gear.py（第 4b-2 期新风格）接管，这里只生成效果器方块占位和拨片

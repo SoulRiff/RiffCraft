@@ -2,6 +2,7 @@ package dev.riffcraft.jam.disc;
 
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.song.Credits;
 import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.Direction;
@@ -523,5 +524,55 @@ class RiffSongFileTest {
         long ms = (System.nanoTime() - t0) / 1_000_000;
         assertTrue(ms < 10_000, "fuzz took " + ms + " ms");
         assertTrue(accepted < 10_000, "变异应该大多被拒绝");
+    }
+
+    // ───────────── §19：制作信息与标签颜色（v1 里的可选字段） ─────────────
+
+    static RiffSong withExtras(Credits c, int label) {
+        RiffSong s = small();
+        return new RiffSong(s.name(), s.bpm(), s.bars(), s.metronome(), s.deskFacing(), s.tracks(), c, label);
+    }
+
+    @Test
+    void creditsAndLabelColorRoundTrip() throws IOException {
+        Credits c = new Credits("Kessoku Band", "Seika", "first take");
+        int blue = LabelColors.DYES.get(net.minecraft.world.item.DyeColor.BLUE);
+        RiffSong out = RiffSongFile.read(RiffSongFile.write(withExtras(c, blue)));
+        assertEquals(c, out.credits());
+        assertEquals(blue, out.labelColor());
+        // 默认值不写进文件（旧文件、golden 保持逐字节不变）
+        String json = new String(RiffSongFile.write(small()), StandardCharsets.UTF_8);
+        assertFalse(json.contains("credits"));
+        assertFalse(json.contains("labelColor"));
+    }
+
+    @Test
+    void oldFileWithoutExtrasReadsDefaults() throws IOException {
+        RiffSong s = RiffSongFile.read(golden());
+        assertEquals(Credits.EMPTY, s.credits());
+        assertEquals(LabelColors.DEFAULT_RGB, s.labelColor());
+    }
+
+    @Test
+    void rejectsBadLabelColor() {
+        String t = trackJson("");
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":1193046"), 1),
+                "bad_label_color");
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":\"red\""), 1),
+                "bad_field");
+    }
+
+    @Test
+    void creditsStrictAndSanitized() throws IOException {
+        String t = trackJson("");
+        String good = "\"credits\":{\"artist\":\"§c" + "a".repeat(40) + "\",\"producer\":\"P\",\"notes\":\"N\"}";
+        RiffSong s = RiffSongFile.read(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true," + good), 1));
+        assertEquals(new Credits("a".repeat(32), "P", "N"), s.credits());
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true",
+                "\"metronome\":true,\"credits\":{\"artist\":\"A\",\"producer\":\"P\"}"), 1), "missing_field");
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true",
+                "\"metronome\":true,\"credits\":{\"artist\":\"A\",\"producer\":\"P\",\"notes\":\"N\",\"x\":1}"), 1),
+                "unknown_field");
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"credits\":7"), 1), "bad_field");
     }
 }

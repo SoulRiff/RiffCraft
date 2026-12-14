@@ -1,19 +1,24 @@
 package dev.riffcraft.jam.disc;
 
+import dev.riffcraft.jam.song.Credits;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.TrackMeta;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -36,7 +41,8 @@ class MasterDiscTest {
 
     @Test
     void codecRoundTrip() {
-        MasterDisc d = new MasterDisc(UUID.randomUUID(), "Riff", 133, 8, 3, List.of("Kai", "Bob"));
+        MasterDisc d = new MasterDisc(UUID.randomUUID(), "Riff", 133, 8, 3, List.of("Kai", "Bob"), 2,
+                new Credits("Art", "Pro", "Notes"), LabelColors.DYES.get(DyeColor.CYAN), BURNED, "Kai");
         Tag nbt = MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
         assertEquals(d, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow());
 
@@ -79,15 +85,84 @@ class MasterDiscTest {
 
     @Test
     void tooltipLines() {
-        List<Component> lines = new MasterDisc(UUID.randomUUID(), "My Song", 120, 4, 3, List.of("A", "B", "C")).tooltip();
-        assertEquals(4, lines.size());
+        // 平时：歌名、"BPM · 小节 · 轨数"、灰色的 Shift 提示
+        List<Component> lines = new MasterDisc(UUID.randomUUID(), "My Song", 120, 4, 3, List.of("A", "B", "C")).tooltip(false);
+        assertEquals(3, lines.size());
         assertEquals("My Song", lines.get(0).getString());
-        assertKey(lines.get(1), "tooltip.riffcraft.master_disc.bpm", 120);
-        assertKey(lines.get(2), "tooltip.riffcraft.master_disc.tracks", 3);
-        assertKey(lines.get(3), "tooltip.riffcraft.master_disc.recorders", "A, B, C");
+        assertKey(lines.get(1), "tooltip.riffcraft.master_disc.summary", 120, 4, 3);
+        assertKey(lines.get(2), "tooltip.riffcraft.master_disc.shift_hint");
+        assertEquals(ChatFormatting.DARK_GRAY.getColor(), lines.get(2).getStyle().getColor().getValue());
 
-        List<Component> untitled = new MasterDisc(UUID.randomUUID(), "", 120, 4, 3, List.of("A")).tooltip();
+        List<Component> untitled = new MasterDisc(UUID.randomUUID(), "", 120, 4, 3, List.of("A")).tooltip(false);
         assertKey(untitled.get(0), "tooltip.riffcraft.master_disc.untitled");
+    }
+
+    private static final ZoneId UTC = ZoneId.of("UTC");
+    /** 2026-12-13 10:00 UTC。 */
+    private static final long BURNED = 1797156000000L;
+
+    @Test
+    void shiftTooltipLines() {
+        List<String> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) ten.add("P" + i);
+        MasterDisc full = new MasterDisc(UUID.randomUUID(), "S", 90, 8, 10, ten, 10,
+                new Credits("Kessoku Band", "Seika", "first take"), LabelColors.DEFAULT_RGB, BURNED, "Kai");
+        List<Component> l = full.tooltip(true, UTC);
+        assertEquals(8, l.size());
+        assertEquals("S", l.get(0).getString());
+        assertKey(l.get(1), "tooltip.riffcraft.master_disc.summary", 90, 8, 10);
+        assertKey(l.get(2), "tooltip.riffcraft.master_disc.artist", "Kessoku Band");
+        assertKey(l.get(3), "tooltip.riffcraft.master_disc.producer", "Seika");
+        assertKey(l.get(4), "tooltip.riffcraft.master_disc.recorders_more", "P0, P1, P2, P3, P4, P5, P6, P7", 10, 2);
+        assertKey(l.get(5), "tooltip.riffcraft.master_disc.notes", "first take");
+        assertKey(l.get(6), "tooltip.riffcraft.master_disc.burned_at", "2026-12-13");
+        assertKey(l.get(7), "tooltip.riffcraft.master_disc.burned_by", "Kai");
+
+        // 空字段那一行不出；导入的唱片（burnedBy 为空）显示"导入"；没有刻录时间就不显示日期
+        MasterDisc sparse = new MasterDisc(UUID.randomUUID(), "S", 90, 8, 1, List.of("A"), 1,
+                new Credits("", "Seika", ""), LabelColors.DEFAULT_RGB, 0L, "");
+        List<Component> m = sparse.tooltip(true, UTC);
+        assertEquals(5, m.size());
+        assertKey(m.get(2), "tooltip.riffcraft.master_disc.producer", "Seika");
+        assertKey(m.get(3), "tooltip.riffcraft.master_disc.recorders", "A");
+        assertKey(m.get(4), "tooltip.riffcraft.master_disc.burned_imported");
+    }
+
+    @Test
+    void labelColorDefaultsAndValidates() {
+        MasterDisc d = new MasterDisc(UUID.randomUUID(), "S", 120, 4, 1, List.of("A"));
+        assertEquals(LabelColors.DEFAULT_RGB, d.labelColor());
+        int blue = LabelColors.DYES.get(DyeColor.BLUE);
+        MasterDisc b = d.withLabelColor(blue);
+        assertEquals(blue, b.labelColor());
+        assertEquals(d.discId(), b.discId());
+        assertEquals(LabelColors.DEFAULT_RGB, d.withLabelColor(0x123456).labelColor());
+    }
+
+    @Test
+    void ofSnapshotCarriesCreditsAndBurner() {
+        UUID id = UUID.randomUUID();
+        Song s = new Song(id, "N", 120, 4, true, UUID.randomUUID(), Set.of(), List.of(track("A")), -1L,
+                new Credits("Art", "Pro", "Note"));
+        MasterDisc d = MasterDisc.of(new DiscSnapshot(id, s, Direction.NORTH), BURNED, "Kai");
+        assertEquals(new Credits("Art", "Pro", "Note"), d.credits());
+        assertEquals(BURNED, d.burnedAtMs());
+        assertEquals("Kai", d.burnedBy());
+        assertEquals(1, d.recorderCount());
+        assertEquals(LabelColors.DEFAULT_RGB, d.labelColor());
+    }
+
+    @Test
+    void oldComponentWithoutNewFieldsStillLoads() {
+        // Task 3 时的组件只有前 6 个字段；新字段读成默认值
+        MasterDisc d = new MasterDisc(UUID.randomUUID(), "Riff", 133, 8, 2, List.of("Kai", "Bob"));
+        CompoundTag nbt = (CompoundTag) MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
+        for (String k : List.of("recorderCount", "credits", "labelColor", "burnedAt", "burnedBy")) nbt.remove(k);
+        assertEquals(Set.of("disc", "name", "bpm", "bars", "tracks", "recorders"), nbt.getAllKeys());
+        MasterDisc back = MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow();
+        assertEquals(d, back);
+        assertEquals(2, back.recorderCount());
+        assertEquals(Credits.EMPTY, back.credits());
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.SongPayloads;
+import dev.riffcraft.jam.song.Credits;
 import dev.riffcraft.jam.song.OpusTrackFile;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.SongLimits;
@@ -38,6 +39,8 @@ import java.util.regex.Pattern;
  * 段的种类或顺序不对、少段、多出尾巴字节都拒绝。
  * <p><b>JSON</b>（严格模式）：只含公开子集 {@code format, name, bpm, bars, metronome, deskFacing, tracks[]}；
  * 每轨 {@code recorderName, samples, volume, muted, solo, offset[3], yaw, guitarId, color, strapColor, strung, slimArms}。
+ * 另有两个可选字段（§19）：{@code credits {artist, producer, notes}}（三个都要有）和 {@code labelColor}
+ * （必须是 {@link LabelColors#DYES} 之一，否则 bad_label_color）；写时只在不是默认值时写，没有这两个字段的旧文件照样能读。
  * 缺字段、重复字段、未知字段都拒绝。文件不带录音者 UUID，也不带 GameProfile 的 textures 属性（里面有 profileId，隐私）；
  * 皮肤只存 PNG 和纤细手臂标记。
  * <p><b>{@link #read} 的约定</b>：社区文件不可信。所有长度先和剩余字节、该段上限比较再分配；
@@ -65,6 +68,7 @@ public final class RiffSongFile {
     private static final Pattern GUITAR_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_.-]+(/[a-z0-9_.-]+)*");
 
     private static final List<String> SONG_FIELDS = List.of("format", "name", "bpm", "bars", "metronome", "deskFacing", "tracks");
+    private static final List<String> CREDIT_FIELDS = List.of("artist", "producer", "notes");
     private static final List<String> TRACK_FIELDS = List.of("recorderName", "samples", "volume", "muted", "solo",
             "offset", "yaw", "guitarId", "color", "strapColor", "strung", "slimArms");
 
@@ -145,6 +149,15 @@ public final class RiffSongFile {
                 w.endObject();
             }
             w.endArray();
+            if (!s.credits().isEmpty()) {   // 可选字段只在不是默认值时写：没有它们的文件逐字节不变
+                Credits c = s.credits();
+                w.name("credits").beginObject();
+                w.name("artist").value(c.artist());
+                w.name("producer").value(c.producer());
+                w.name("notes").value(c.notes());
+                w.endObject();
+            }
+            if (s.labelColor() != LabelColors.DEFAULT_RGB) w.name("labelColor").value(s.labelColor());
             w.endObject();
         } catch (IOException e) {
             throw new UncheckedIOException(e);   // StringWriter 不会抛
@@ -211,7 +224,7 @@ public final class RiffSongFile {
             tracks.add(new RiffSong.Track(meta, opus, timeline));
         }
         if (c.pos != b.length) throw fail("trailing_bytes", String.valueOf(b.length - c.pos));
-        return new RiffSong(h.name, h.bpm, h.bars, h.metronome, h.deskFacing, tracks);
+        return new RiffSong(h.name, h.bpm, h.bars, h.metronome, h.deskFacing, tracks, h.credits, h.labelColor);
     }
 
     /** 顺序读段。 */
@@ -243,7 +256,8 @@ public final class RiffSongFile {
 
     // ───────────── JSON ─────────────
 
-    private record Header(String name, int bpm, int bars, boolean metronome, Direction deskFacing, List<TrackJson> tracks) {}
+    private record Header(String name, int bpm, int bars, boolean metronome, Direction deskFacing, List<TrackJson> tracks,
+                          Credits credits, int labelColor) {}
 
     private record TrackJson(String recorderName, int samples, float volume, boolean muted, boolean solo, Vec3 offset,
                              float yaw, String guitarId, int color, int strapColor, boolean strung, boolean slimArms) {}
@@ -266,6 +280,8 @@ public final class RiffSongFile {
             boolean metronome = false;
             Direction facing = null;
             List<TrackJson> tracks = null;
+            Credits credits = Credits.EMPTY;
+            int labelColor = LabelColors.DEFAULT_RGB;
             r.beginObject();
             while (r.hasNext()) {
                 String k = field(r, seen);
@@ -279,19 +295,44 @@ public final class RiffSongFile {
                     case "metronome" -> metronome = readBool(r, k);
                     case "deskFacing" -> facing = horizontal(readString(r, k));
                     case "tracks" -> tracks = readTracks(r);
+                    case "credits" -> credits = readCredits(r);
+                    case "labelColor" -> {
+                        labelColor = readInt(r, k);
+                        if (!LabelColors.isValid(labelColor)) throw fail("bad_label_color", String.valueOf(labelColor));
+                    }
                     default -> throw fail("unknown_field", k);
                 }
             }
             r.endObject();
             missing(seen, SONG_FIELDS);
             if (r.peek() != JsonToken.END_DOCUMENT) throw fail("bad_json", "");
-            return new Header(name, bpm, bars, metronome, facing, tracks);
+            return new Header(name, bpm, bars, metronome, facing, tracks, credits, labelColor);
         } catch (RiffSongException e) {
             throw e;
         } catch (IOException | IllegalStateException e) {
             // MalformedJsonException / EOFException：语法错、宽松语法、NaN / 无穷大、截断
             throw fail("bad_json", "", e);
         }
+    }
+
+    /** 制作信息：三个字段都要有，不认识的字段拒绝；读出后截断、过滤格式码。 */
+    private static Credits readCredits(JsonReader r) throws IOException {
+        expect(r, JsonToken.BEGIN_OBJECT, "credits");
+        Set<String> seen = new HashSet<>();
+        String artist = "", producer = "", notes = "";
+        r.beginObject();
+        while (r.hasNext()) {
+            String k = field(r, seen);
+            switch (k) {
+                case "artist" -> artist = readString(r, k);
+                case "producer" -> producer = readString(r, k);
+                case "notes" -> notes = readString(r, k);
+                default -> throw fail("unknown_field", k);
+            }
+        }
+        r.endObject();
+        missing(seen, CREDIT_FIELDS);
+        return new Credits(artist, producer, notes).sanitize();
     }
 
     private static List<TrackJson> readTracks(JsonReader r) throws IOException {

@@ -185,4 +185,44 @@ class SongStoreTest {
         store.purgeOrphans(Instant.now().plus(Duration.ofDays(30)));
         assertTrue(Files.exists(dir.resolve("orphaned").resolve("not-a-uuid")));
     }
+
+    @Test
+    void creditsRoundTrip() {
+        SongStore store = new SongStore(dir);
+        Song s = song().withCredits(new Credits("Kessoku Band", "Seika", "demo"));
+        store.save(s);
+        assertEquals(Optional.of(s), store.load(s.id()));
+    }
+
+    @Test
+    void oldSongJsonReadsEmptyCredits() throws Exception {
+        SongStore store = new SongStore(dir);
+        Song s = song();
+        store.save(s);
+        Path f = dir.resolve(s.id().toString()).resolve("song.json");
+        var o = com.google.gson.JsonParser.parseString(Files.readString(f)).getAsJsonObject();
+        assertTrue(o.has("credits"));
+        o.remove("credits");   // J2 写的 song.json 没有这个字段
+        Files.writeString(f, o.toString());
+        Song back = new SongStore(dir).load(s.id()).orElseThrow();
+        assertEquals(Credits.EMPTY, back.credits());
+        assertEquals(s, back);
+    }
+
+    @Test
+    void creditsSanitizedOnRead() throws Exception {
+        SongStore store = new SongStore(dir);
+        Song s = song();
+        store.save(s);
+        Path f = dir.resolve(s.id().toString()).resolve("song.json");
+        var o = com.google.gson.JsonParser.parseString(Files.readString(f)).getAsJsonObject();
+        var c = new com.google.gson.JsonObject();
+        c.addProperty("artist", "§c" + "a".repeat(40));
+        c.addProperty("producer", "p");
+        c.addProperty("notes", "n");
+        o.add("credits", c);
+        Files.writeString(f, o.toString());
+        Credits back = new SongStore(dir).load(s.id()).orElseThrow().credits();
+        assertEquals("a".repeat(32), back.artist());
+    }
 }

@@ -62,6 +62,7 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
                 ctx.matrixStack(), ctx.camera(), ctx.tickCounter().getGameTimeDeltaPartialTick(false)));
         // RegisterColorHandlersEvent.Item
         ColorProviderRegistry.ITEM.register(ClientHooks::itemColor, ClientHooks.guitars());
+        ColorProviderRegistry.ITEM.register(dev.riffcraft.item.MasterDiscItem::tint, dev.riffcraft.ModRegistry.MASTER_DISC.get());   // 唱片标签颜色
         // RegisterGuiLayersEvent.registerAboveAll → HudRenderCallback（在原版 HUD 之后画）
         HudRenderCallback.EVENT.register(ClientHooks::renderTunerHud);
         // RegisterKeyMappingsEvent（Fabric 没有按键冲突上下文：踩钉默认键是 G）
