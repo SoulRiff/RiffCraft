@@ -8,6 +8,9 @@ import dev.riffcraft.client.ClientAudio;
 import net.minecraft.client.gui.GuiGraphics;
 import dev.riffcraft.jam.client.HeardPlayers;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
@@ -43,6 +46,20 @@ public class AudioSettingsScreen extends Screen {
     private Button retryButton;
     private float peakHoldDb = -60f;
     private long peakHoldAt;
+    /** 窗口放不下时内容竖向滚动；放在字段里，rebuildWidgets / 改窗口大小重新 init 时偏移保留。 */
+    private final ScrollState scroll = new ScrollState();
+    /** 每个控件没滚动时的 y（新建的控件都按没滚动的位置摆，第一次见到就记下来）。 */
+    private final java.util.Map<AbstractWidget, Integer> baseY = new java.util.IdentityHashMap<>();
+    private AudioScreenLayout lay;
+    private int appliedOffset = Integer.MIN_VALUE;
+    private boolean draggingThumb;
+    private double dragStartY;
+    private int dragStartOffset;
+    /** 滚轮一格滚多少像素（大约一行控件）。 */
+    private static final int SCROLL_STEP = 24;
+    /** 滚动条：细的深色轨道 + 浅色滑块，和电平表同一套平面颜色。 */
+    private static final int BAR_W = 4, BAR_GAP = 4;
+    private static final int TRACK_COLOR = 0xFF202020, THUMB_COLOR = 0xFF808080, THUMB_HOT = 0xFFB0B0B0;
 
     public AudioSettingsScreen(Screen parent) {
         super(Component.translatable("gui.riffcraft.audio_settings"));
@@ -51,12 +68,15 @@ public class AudioSettingsScreen extends Screen {
 
     @Override
     protected void init() {
+        baseY.clear();   // clearWidgets 已经把旧控件全拿掉了
+        appliedOffset = Integer.MIN_VALUE;
         reloadDevices();
         int left = width / 2 - W / 2;
         warnLines = font.split(Component.translatable("gui.riffcraft.warning_echo"), W - 12);
         warnTop = 20;
         wasapiUi = AudioEngine.usesWasapi(ClientConfig.BACKEND.get());
         AudioScreenLayout lay = AudioScreenLayout.compute(height, warnLines.size(), wasapiUi);
+        this.lay = lay;
         meterY = lay.meterY();
         int y = lay.devY();
         devY = y;
@@ -175,11 +195,43 @@ public class AudioSettingsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(left + 152, y, 148, 20).build());
         infoY = y + 26;
+        // 窗口大小 / GUI 缩放 / 行数变了：偏移重新夹住（不回到顶），控件按偏移摆好
+        updateScrollBounds();
+        applyScroll(true);
+    }
+
+    /** 底部信息区这一帧有几行（和 render 里画的条件一致）。 */
+    private int infoLineCount() {
+        int n = 1;   // 平台提示总在
+        if (wasapiUi && wasapiStatusY < 0) n++;
+        if (ClientAudio.ENGINE.isRunning()) n += 2;
+        String warn = ClientAudio.ENGINE.warning(), st = ClientAudio.ENGINE.status();
+        if (!warn.isEmpty() || (!st.isEmpty() && !"OK".equals(st))) n++;
+        if (bluetoothHandsFree()) n++;
+        if (ClientAudio.timeBasedEffectsActive()) n++;
+        return n;
+    }
+
+    private void updateScrollBounds() {
+        if (lay == null) return;
+        scroll.setBounds(AudioScreenLayout.VIEW_TOP, lay.viewBottom(height), lay.contentBottom(infoLineCount()));
+    }
+
+    /** 按当前偏移挪控件；整个滚出视口的控件设成不可用（Tab / 回车也选不中它）。 */
+    private void applyScroll(boolean force) {
+        if (!force && appliedOffset == scroll.offset()) return;
+        appliedOffset = scroll.offset();
+        for (GuiEventListener c : children()) {
+            if (!(c instanceof AbstractWidget w)) continue;
+            int by = baseY.computeIfAbsent(w, AbstractWidget::getY);
+            w.setY(scroll.toScreen(by));
+            w.active = scroll.visible(by, w.getHeight());
+        }
     }
 
     /** 只重建"其他玩家"的行按钮；不动别的控件，更不重新枚举设备。 */
     private void buildOthers() {
-        for (var w : othersWidgets) removeWidget(w);
+        for (var w : othersWidgets) { removeWidget(w); baseY.remove(w); }
         othersWidgets.clear();
         List<HeardPlayers.Row> all = HeardPlayers.rows(System.nanoTime(), HEARD_WINDOW_NANOS);
         hiddenRows = Math.max(0, all.size() - rowCap);
@@ -195,6 +247,7 @@ public class AudioSettingsScreen extends Screen {
             }).bounds(bx, by, 50, 12).build()));
         }
         shownHeard = ids;
+        applyScroll(true);   // 新的行按钮也跟着偏移
     }
 
     private Component exclusiveLabel() {
@@ -242,7 +295,7 @@ public class AudioSettingsScreen extends Screen {
             Component tip = ClientAudio.ENGINE.wasapiCrashNotice()
                     ? Component.translatable("message.riffcraft.wasapi_crash")
                     : Component.literal(sum.isEmpty() ? full : full + "\n" + sum);
-            g.renderTooltip(font, font.split(tip, 260), mouseX, mouseY);
+            setTooltipForNextRenderPass(font.split(tip, 260));   // 推迟到裁剪和平移之外再画
         }
     }
 
@@ -326,10 +379,44 @@ public class AudioSettingsScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float pt) {
-        super.render(g, mouseX, mouseY, pt);
+        updateScrollBounds();   // 信息区行数每帧可能变（警告、蓝牙提示……）：随时重新夹住
+        applyScroll(false);
+        renderBackground(g, mouseX, mouseY, pt);
         int cx = width / 2, left = cx - W / 2;
-        g.drawCenteredString(font, title, cx, 6, 0xFFFFFF);
+        g.drawCenteredString(font, title, cx, 6, 0xFFFFFF);   // 标题固定，不滚
 
+        // 视口外（标题行、滚动条上）的鼠标不算悬停在被裁掉的控件上
+        boolean inView = scroll.inViewport(mouseY) && !overScrollbar(mouseX, mouseY);
+        int my = inView ? mouseY : -10_000;
+        g.enableScissor(0, scroll.viewTop(), width, scroll.viewBottom());
+        for (Renderable r : renderables) r.render(g, mouseX, my, pt);   // 控件已经按偏移挪好了
+        g.pose().pushPose();
+        g.pose().translate(0, -scroll.offset(), 0);   // 自己画的文字、电平表用没滚动的坐标画，整体平移
+        drawContent(g, mouseX, inView ? mouseY + scroll.offset() : -10_000, cx, left);
+        g.pose().popPose();
+        g.disableScissor();
+        drawScrollbar(g, mouseX, mouseY);
+    }
+
+    private int barX() { return width / 2 + W / 2 + BAR_GAP; }
+
+    /** 滚动条的可点范围比画出来的宽一点，好抓。 */
+    private boolean overScrollbar(double mx, double my) {
+        int x = barX();
+        return scroll.scrollable() && mx >= x - 2 && mx < x + BAR_W + 2 && scroll.inViewport(my);
+    }
+
+    private void drawScrollbar(GuiGraphics g, int mouseX, int mouseY) {
+        if (!scroll.scrollable()) return;   // 放得下就不显示
+        int x = barX();
+        g.fill(x, scroll.viewTop(), x + BAR_W, scroll.viewBottom(), TRACK_COLOR);
+        int t = scroll.thumbTop(), th = scroll.thumbHeight();
+        boolean hot = draggingThumb || (overScrollbar(mouseX, mouseY) && mouseY >= t && mouseY < t + th);
+        g.fill(x, t, x + BAR_W, t + th, hot ? THUMB_HOT : THUMB_COLOR);
+    }
+
+    /** 跟着滚动的内容（内容坐标；mouseY 也已换成内容坐标，视口外是 -10000）。 */
+    private void drawContent(GuiGraphics g, int mouseX, int mouseY, int cx, int left) {
         // 防回声提醒框
         int boxBottom = warnTop + warnLines.size() * 10 + 6;
         g.fill(left, warnTop, left + W, boxBottom, 0x55FFC040);
@@ -390,8 +477,8 @@ public class AudioSettingsScreen extends Screen {
         int gx = left + 1 + (int) ((W - 2) * frac(ClientConfig.GATE_THRESHOLD_DB.get()));
         g.fill(gx, meterY - 1, gx + 1, meterY + 12, 0xFF4090FF);
         if (mouseX >= left && mouseX < left + W && mouseY >= meterY && mouseY < meterY + 11) {
-            g.renderTooltip(font, Component.translatable("gui.riffcraft.meter_tip", String.format("%.0f", peakHoldDb),
-                    String.format("%.0f", ClientConfig.GATE_THRESHOLD_DB.get())), mouseX, mouseY);
+            setTooltipForNextRenderPass(Component.translatable("gui.riffcraft.meter_tip", String.format("%.0f", peakHoldDb),
+                    String.format("%.0f", ClientConfig.GATE_THRESHOLD_DB.get())));
         }
 
         if (wasapiUi && wasapiStatusY >= 0) drawWasapiLine(g, left, wasapiStatusY, mouseX, mouseY);
@@ -418,7 +505,7 @@ public class AudioSettingsScreen extends Screen {
             int bw = font.width(bt);
             g.drawCenteredString(font, bt, cx, y, 0xFFFF55);
             if (mouseX >= cx - bw / 2 && mouseX < cx + bw / 2 + 1 && mouseY >= y - 1 && mouseY < y + 10) {
-                g.renderTooltip(font, font.split(Component.translatable(ClientAudio.bluetoothAdviceKey()), 260), mouseX, mouseY);
+                setTooltipForNextRenderPass(font.split(Component.translatable(ClientAudio.bluetoothAdviceKey()), 260));
             }
             y += 11;
         }
@@ -442,6 +529,52 @@ public class AudioSettingsScreen extends Screen {
     private void heading(GuiGraphics g, String key, int rightX, int y) {
         Component c = Component.translatable(key);
         g.drawString(font, c, rightX - font.width(c), y, 0xFFB0B0B0, false);
+    }
+
+    @Override
+    public boolean mouseClicked(double mx, double my, int button) {
+        if (button == 0 && overScrollbar(mx, my)) {
+            int t = scroll.thumbTop(), th = scroll.thumbHeight();
+            if (my < t || my >= t + th) {   // 点在轨道空白处：滑块中心跳到鼠标那里，再接着拖
+                scroll.setOffset(scroll.offsetForDrag(scroll.offset(), my - (t + th / 2.0)));
+                applyScroll(false);
+            }
+            draggingThumb = true;
+            dragStartY = my;
+            dragStartOffset = scroll.offset();
+            return true;
+        }
+        if (!scroll.inViewport(my)) return false;   // 视口外：不能点到被裁掉的那半截控件
+        return super.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (draggingThumb) {
+            scroll.setOffset(scroll.offsetForDrag(dragStartOffset, my - dragStartY));
+            applyScroll(false);
+            return true;
+        }
+        return super.mouseDragged(mx, my, button, dx, dy);   // 正在拖的滑条拖出视口也照常收到
+    }
+
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        if (draggingThumb && button == 0) {
+            draggingThumb = false;
+            return true;
+        }
+        return super.mouseReleased(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+        if (scroll.scrollable() && sy != 0) {
+            scroll.scrollBy((int) Math.round(-sy * SCROLL_STEP));
+            applyScroll(false);
+            return true;
+        }
+        return super.mouseScrolled(mx, my, sx, sy);
     }
 
     @Override
