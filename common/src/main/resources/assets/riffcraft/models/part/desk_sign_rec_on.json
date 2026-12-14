@@ -1,0 +1,1 @@
+{"textures":{"field":"riffcraft:item/gear/gen/14cbb2c3d418","particle":"riffcraft:item/gear/gen/14cbb2c3d418"},"elements":[{"from":[0.5,21.5,13.95],"to":[7,24.5,14],"faces":{"north":{"texture":"#field","uv":[0,0,6.5,3.0]}},"name":"sign_lit","neoforge_data":{"block_light":15,"sky_light":15}}]}

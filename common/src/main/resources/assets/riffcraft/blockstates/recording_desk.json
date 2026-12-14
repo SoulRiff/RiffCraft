@@ -87,6 +87,88 @@
   },
   {
    "when": {
+    "facing": "north",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_play_on"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_rec_on"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_amber_on"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "off",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_blue"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "off",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_green"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_red"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_amber"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "count_in"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_off"
+   }
+  },
+  {
+   "when": {
     "facing": "east",
     "cell": "0"
    },
@@ -181,6 +263,96 @@
   },
   {
    "when": {
+    "facing": "east",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_play_on",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_rec_on",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_amber_on",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "off",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_blue",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "off",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_green",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_red",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_amber",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "count_in"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_off",
+    "y": 90
+   }
+  },
+  {
+   "when": {
     "facing": "south",
     "cell": "0"
    },
@@ -275,6 +447,96 @@
   },
   {
    "when": {
+    "facing": "south",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_play_on",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_rec_on",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_amber_on",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "off",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_blue",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "off",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_green",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_red",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_amber",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "count_in"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_off",
+    "y": 180
+   }
+  },
+  {
+   "when": {
     "facing": "west",
     "cell": "0"
    },
@@ -364,6 +626,96 @@
    },
    "apply": {
     "model": "riffcraft:part/desk_lamp_amber_off",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_play_on",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_rec_on",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_sign_amber_on",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "off",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_blue",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "off",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_green",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_red",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_amber",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "count_in"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_spk_led_off",
     "y": 270
    }
   }
