@@ -94,4 +94,21 @@ class TrackServerTest {
         ts.forget(p);
         assertEquals(0, ts.recentRequests());
     }
+
+    @Test
+    void duplicateWindowIsPerSong() {
+        // 刻录保留音轨 id：录音台的歌和它的唱片共用同一个音轨 id，两边都要能下发
+        SongStore store = new SongStore(dir);
+        TrackMeta a = write(store, 100, false);
+        UUID disc = new UUID(6, 6);
+        store.writeTrack(disc, a.id(), store.readTrack(SONG, a.id()));
+        store.writeTimeline(disc, a.id(), store.readTimeline(SONG, a.id()));
+        TrackServer ts = new TrackServer(1 << 20);
+        List<Object> sent = new ArrayList<>();
+        UUID p = new UUID(1, 1);
+        assertNull(ts.serve(p, store, SONG, a, 0, (who, msg) -> sent.add(msg)));
+        assertNull(ts.serve(p, store, disc, a, 1, (who, msg) -> sent.add(msg)), "same track id on another song is served");
+        assertEquals("duplicate request", ts.serve(p, store, SONG, a, 2, (who, msg) -> sent.add(msg)));
+        assertEquals("duplicate request", ts.serve(p, store, disc, a, 3, (who, msg) -> sent.add(msg)));
+    }
 }

@@ -20,7 +20,7 @@ import java.util.function.BiConsumer;
  * <ul>
  * <li><b>缓存</b>：按（歌, 音轨）缓存（歌 id 在录音台库和唱片库之间不重复：都是随机 UUID）"已校验过哈希"的传输字节（opus ++ 时间线），LRU，总字节不超过上限；
  *     同一条音轨只读盘、算哈希一次。单条比上限还大的照发不缓存。删轨 / 清空 / 孤立时由 SongService 逐出。</li>
- * <li><b>去重</b>：同一玩家对同一音轨 {@value #DUPLICATE_WINDOW_MS} ms 内的重复请求直接拒绝
+ * <li><b>去重</b>：同一玩家对同一首歌的同一音轨 {@value #DUPLICATE_WINDOW_MS} ms 内的重复请求直接拒绝
  *     （分块在一次调用里全部交给网络层，这个窗口也覆盖了"还在发"的情况，不另设队列）。</li>
  * </ul>
  */
@@ -33,7 +33,8 @@ final class TrackServer {
 
     private record Key(UUID song, UUID track) {}
 
-    private record Recent(UUID player, UUID track) {}
+    /** 去重键带上歌：刻录保留音轨 id，录音台的歌和它的唱片会有相同的音轨 id。 */
+    private record Recent(UUID player, UUID song, UUID track) {}
 
     private final long capBytes;
     private final LinkedHashMap<Key, Transfer> cache = new LinkedHashMap<>(16, 0.75f, true);   // 访问顺序 = LRU
@@ -49,7 +50,7 @@ final class TrackServer {
      * store 由调用方按来源传入（录音台的歌库，或唱片快照库的只读视图）；这里只读不写。
      */
     String serve(UUID player, SongStore store, UUID song, TrackMeta t, long now, BiConsumer<UUID, CustomPacketPayload> send) {
-        Recent r = new Recent(player, t.id());
+        Recent r = new Recent(player, song, t.id());
         Long last = recent.get(r);
         if (last != null && now - last < DUPLICATE_WINDOW_MS) return "duplicate request";
         recent.put(r, now);   // 失败的请求也记下：坏文件不会被反复读盘
