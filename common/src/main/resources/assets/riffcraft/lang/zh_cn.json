@@ -583,7 +583,7 @@
  "tooltip.riffcraft.master_disc.shift_hint": "按住 Shift 查看详情",
  "tooltip.riffcraft.master_disc.artist": "艺人：%s",
  "tooltip.riffcraft.master_disc.producer": "制作人：%s",
- "tooltip.riffcraft.master_disc.recorders_more": "录音：%1$s 等 %2$s 人",
+ "tooltip.riffcraft.master_disc.recorders_more": "录音：%1$s，另有 %3$s 人",
  "tooltip.riffcraft.master_disc.notes": "备注：%s",
  "tooltip.riffcraft.master_disc.burned_at": "刻录日期：%s",
  "tooltip.riffcraft.master_disc.burned_by": "刻录者：%s",
@@ -594,5 +594,7 @@
  "riffcraft.disc.error.no_blank": "背包里没有空白唱片",
  "riffcraft.disc.error.nothing_to_burn": "还没有音轨可以刻录",
  "riffcraft.disc.error.busy": "正在录音，录完才能刻录",
- "riffcraft.disc.error.io": "刻录失败：无法写入唱片文件（详见服务器日志）"
+ "riffcraft.disc.error.io": "刻录失败：无法写入唱片文件（详见服务器日志）",
+ "riffcraft.disc.error.cooldown": "刻录太快了，请稍等几秒再刻",
+ "riffcraft.disc.error.unavailable": "这台服务器上无法刻录唱片（详见服务器日志）"
 }

@@ -29,7 +29,7 @@ import java.util.UUID;
  * 母带唱片物品上的数据组件 {@code riffcraft:master_disc}：只存快照的 UUID 和悬停要显示的摘要，音频不进物品 NBT。
  * <ul>
  * <li>构造时清洗：歌名 ≤ 48、每个录音者名字 ≤ 16（去格式码，沿用 {@link SongService#sanitize}），录音者最多存 8 个；</li>
- * <li>recorderCount：去重后的录音者总数（可能多于存下的 8 个，悬停里显示"等 N 人"）；少于存下的个数或超过 32 时退回存下的个数；</li>
+ * <li>recorderCount：去重后的录音者总数（可能多于存下的 8 个，悬停里显示"另有 N 人"，N = 没列出的人数）；少于存下的个数或超过 32 时退回存下的个数；</li>
  * <li>credits：制作信息（§19）；labelColor：标签的染料，只属于这张物品、不改快照。存的是染料名，不认识的名字（或旧的 RGB 整数）读成默认红，
  * RGB 只在染色时按 {@link LabelColors#rgb} 查；</li>
  * <li>burnedAtMs：刻录时刻（Unix 毫秒，0 = 不显示日期）；burnedBy：刻录者名字，导入的唱片为 ""（悬停显示"导入"）。</li>
@@ -137,7 +137,7 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
 
     /**
      * 平时：歌名（空则"未命名"）、"BPM · 小节 · 轨数"、灰色的 Shift 提示。
-     * 按住 Shift：歌名、"BPM · 小节 · 轨数"，再依次是艺人、制作人、录音者（多于 8 人显示"等 N 人"）、备注、刻录日期、刻录者
+     * 按住 Shift：歌名、"BPM · 小节 · 轨数"，再依次是艺人、制作人、录音者（多于 8 人时显示"另有 N 人"）、备注、刻录日期、刻录者
      * （导入的唱片显示"导入"）；空字段那一行不出。
      */
     public List<Component> tooltip(boolean shift, ZoneId zone) {

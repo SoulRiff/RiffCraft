@@ -39,14 +39,46 @@ public record PlayerDiscHands(ServerPlayer player) implements DiscHands {
     @Override public void giveMaster(MasterDisc d) {
         ItemStack stack = new ItemStack(ModRegistry.MASTER_DISC.get());
         stack.set(ModRegistry.MASTER_DISC_DATA.get(), d);
-        // 背包放不下的部分掉在脚下（add 会把放进去的部分从 stack 里扣掉）
-        if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
+        Inventory inv = player.getInventory();
+        giveOrDrop(new Pocket() {
+            @Override public int freeSlot() { return inv.getFreeSlot(); }
+
+            @Override public void put(int slot, ItemStack s) {
+                inv.setItem(slot, s);
+                inv.setChanged();
+            }
+
+            @Override public void drop(ItemStack s) { player.drop(s, false); }
+        }, stack);
+    }
+
+    /** 给物品时用到的背包操作（测试里换成假的）。 */
+    interface Pocket {
+        /** 主背包里的空格子，没有为 -1。 */
+        int freeSlot();
+
+        void put(int slot, ItemStack s);
+
+        /** 掉在玩家脚下。 */
+        void drop(ItemStack s);
+    }
+
+    /**
+     * 有空格子就放进去，没有就掉在脚下，任何游戏模式都一样。不用原版 {@code Inventory.add}：
+     * 创造模式下背包满时它会把物品数量清零并返回 true，唱片就凭空没了。母带唱片不可堆叠，所以只看空格子。
+     */
+    static void giveOrDrop(Pocket p, ItemStack s) {
+        int slot = p.freeSlot();
+        if (slot >= 0) p.put(slot, s);
+        else p.drop(s);
     }
 
     @Override public MasterDisc heldMaster() {
         ItemStack s = player.getMainHandItem();
         return s.is(ModRegistry.MASTER_DISC.get()) ? s.get(ModRegistry.MASTER_DISC_DATA.get()) : null;
     }
+
+    @Override public boolean creative() { return player.hasInfiniteMaterials(); }
 
     @Override public void tell(String key, Object... args) {
         player.displayClientMessage(Component.translatable(key, args), true);

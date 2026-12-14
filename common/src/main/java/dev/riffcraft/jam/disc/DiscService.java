@@ -18,13 +18,17 @@ import java.util.function.LongSupplier;
  * 唱片服务（服务器，主线程调用）。本任务只做"在录音台刻录"：{@link SongService} 在 BURN 命令过了权限、
  * 有音轨、没人在录之后调 {@link #burn}。
  * <p><b>扣卡顺序</b>：先原子地写好快照，再扣 1 张空白唱片，最后给母带唱片；扣卡失败就删掉刚写的快照。
- * 所以"扣了卡就一定给了唱片，没给唱片就不扣卡，不留孤儿快照"。
+ * 所以"扣了卡就一定给了唱片，没给唱片就不扣卡，不留孤儿快照"。创造模式仍要求有空白唱片，但不扣。
  */
 public final class DiscService {
     public static final String NO_BLANK = "riffcraft.disc.error.no_blank";
     public static final String NOTHING_TO_BURN = "riffcraft.disc.error.nothing_to_burn";
     public static final String BUSY = "riffcraft.disc.error.busy";
     public static final String IO = "riffcraft.disc.error.io";
+    /** 同一玩家两次刻录之间的冷却还没过（{@link SongService#BURN_COOLDOWN_MS}）。 */
+    public static final String COOLDOWN = "riffcraft.disc.error.cooldown";
+    /** 服务器上刻录不可用（唱片库打不开，见服务器日志）。 */
+    public static final String UNAVAILABLE = "riffcraft.disc.error.unavailable";
     /** 刻录成功的提示（参数：歌名）。 */
     public static final String BURNED = "riffcraft.disc.burned";
 
@@ -70,7 +74,7 @@ public final class DiscService {
             RiffCraft.LOG.warn("Cannot burn disc from desk {} for {}: {}", key.pos(), a.name(), e.toString());
             return IO;
         }
-        if (!h.consumeBlank()) {
+        if (!h.creative() && !h.consumeBlank()) {
             // 扣卡失败（例如这一瞬间被丢掉了）：快照作废，不留孤儿
             try {
                 store.delete(snap.discId());

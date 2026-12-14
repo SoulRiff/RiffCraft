@@ -594,5 +594,7 @@
  "riffcraft.disc.error.no_blank": "No blank disc in your inventory",
  "riffcraft.disc.error.nothing_to_burn": "No tracks to burn yet",
  "riffcraft.disc.error.busy": "Recording in progress; burn when it finishes",
- "riffcraft.disc.error.io": "Burn failed: cannot write the disc files (see the server log)"
+ "riffcraft.disc.error.io": "Burn failed: cannot write the disc files (see the server log)",
+ "riffcraft.disc.error.cooldown": "Burning too fast; wait a few seconds",
+ "riffcraft.disc.error.unavailable": "Disc burning is unavailable on this server (see the server log)"
 }

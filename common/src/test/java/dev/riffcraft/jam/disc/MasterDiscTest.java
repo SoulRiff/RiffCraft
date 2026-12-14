@@ -128,6 +128,29 @@ class MasterDiscTest {
         assertKey(m.get(4), "tooltip.riffcraft.master_disc.burned_imported");
     }
 
+    /** "录音：… 另有 N 人"按代码真正传的参数（名字、总人数、没列出的人数）在两种语言里都读对。 */
+    @Test
+    void recordersMoreReadsTheRightArgumentInBothLanguages() throws Exception {
+        List<String> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) ten.add("P" + i);
+        MasterDisc full = new MasterDisc(UUID.randomUUID(), "S", 90, 8, 10, ten, 10, Credits.EMPTY, DyeColor.RED, 0L, "Kai");
+        TranslatableContents tc = (TranslatableContents) full.tooltip(true, UTC).get(2).getContents();
+        assertEquals("tooltip.riffcraft.master_disc.recorders_more", tc.getKey());
+        Object[] args = tc.getArgs();
+        String en = String.format(lang("en_us").get(tc.getKey()).getAsString(), args);
+        String zh = String.format(lang("zh_cn").get(tc.getKey()).getAsString(), args);
+        assertTrue(en.endsWith("and 2 more"), en);
+        assertTrue(zh.endsWith("另有 2 人"), zh);
+    }
+
+    private static com.google.gson.JsonObject lang(String code) throws java.io.IOException {
+        try (var in = MasterDiscTest.class.getResourceAsStream("/assets/riffcraft/lang/" + code + ".json")) {
+            assertNotNull(in, code);
+            return com.google.gson.JsonParser.parseString(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+        }
+    }
+
     @Test
     void labelColorDefaultsToRed() {
         MasterDisc d = new MasterDisc(UUID.randomUUID(), "S", 120, 4, 1, List.of("A"));

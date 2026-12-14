@@ -59,6 +59,7 @@ class DiscServiceBurnTest {
     static final class FakeHands implements DiscHands {
         int blanks;
         boolean consumeWorks = true;
+        boolean creative;
         final List<MasterDisc> given = new ArrayList<>();
         final List<String> told = new ArrayList<>();
 
@@ -75,6 +76,8 @@ class DiscServiceBurnTest {
         @Override public void giveMaster(MasterDisc d) { given.add(d); }
 
         @Override public MasterDisc heldMaster() { return null; }
+
+        @Override public boolean creative() { return creative; }
 
         @Override public void tell(String key, Object... args) { told.add(key); }
     }
@@ -96,10 +99,16 @@ class DiscServiceBurnTest {
         }
     }
 
+    /** 刻录出口被调用的次数（冷却中的拒绝必须在任何 I/O 之前，出口不该被调到）。 */
+    int hookCalls;
+
     DiscService service(DiscStore store) {
         DiscService d = new DiscService(svc, store, hands::get, key -> facing);
         d.wallClock(() -> CLOCK);
-        svc.burnHook(d::burn);
+        svc.burnHook((a, k, s) -> {
+            hookCalls++;
+            return d.burn(a, k, s);
+        });
         return d;
     }
 
@@ -326,8 +335,77 @@ class DiscServiceBurnTest {
     @Test
     void noHookMeansNotAvailable() {
         deskSong(2);
-        assertNotNull(burn(LEADER, 1000));
+        assertEquals(DiscService.UNAVAILABLE, burn(LEADER, 1000));
         assertEquals(3, hands.get(LEADER.id()).blanks);
+    }
+
+    @Test
+    void tooFarCannotBurn() throws IOException {
+        service(discs());
+        deskSong(2);
+        views.put(MEMBER.id(), new PlayerView(OW, new Vec3(200, 64, 0), true, true));
+        assertEquals("too far", burn(MEMBER, 1000));
+        assertEquals(0, hookCalls);
+        assertEquals(3, hands.get(MEMBER.id()).blanks);
+        assertTrue(hands.get(MEMBER.id()).given.isEmpty());
+        assertEquals(List.of(), discDirs());
+    }
+
+    // ---------- 创造模式（原版惯例：不扣材料） ----------
+
+    @Test
+    void creativeKeepsTheBlankAndGetsTheDisc() throws IOException {
+        DiscStore store = discs();
+        service(store);
+        deskSong(2);
+        FakeHands h = hands.get(MEMBER.id());
+        h.creative = true;
+        assertNull(burn(MEMBER, 1000));
+        assertEquals(3, h.blanks, "creative does not consume the blank");
+        assertEquals(1, h.given.size());
+        assertTrue(store.load(h.given.get(0).discId()).isPresent());
+        assertEquals(1, discDirs().size());
+    }
+
+    @Test
+    void creativeStillNeedsABlankInTheInventory() throws IOException {
+        service(discs());
+        deskSong(2);
+        FakeHands h = hands.get(MEMBER.id());
+        h.creative = true;
+        h.blanks = 0;
+        assertEquals(DiscService.NO_BLANK, burn(MEMBER, 1000));
+        assertTrue(h.given.isEmpty());
+        assertEquals(List.of(), discDirs());
+    }
+
+    // ---------- 冷却（每人，I/O 之前） ----------
+
+    @Test
+    void secondBurnInsideCooldownRejectedWithoutIo() throws IOException {
+        service(discs());
+        deskSong(2);
+        assertNull(burn(MEMBER, 1000));
+        assertEquals(1, hookCalls);
+        assertEquals(DiscService.COOLDOWN, burn(MEMBER, 1000 + SongService.BURN_COOLDOWN_MS - 1));
+        assertEquals(1, hookCalls, "rejected before the burn hook (no I/O)");
+        assertEquals(2, hands.get(MEMBER.id()).blanks);
+        assertEquals(1, hands.get(MEMBER.id()).given.size());
+        assertEquals(1, discDirs().size());
+        // 冷却按人算：别人不受影响
+        assertNull(burn(LEADER, 1001));
+        assertEquals(2, discDirs().size());
+    }
+
+    @Test
+    void burnAfterCooldownSucceeds() throws IOException {
+        service(discs());
+        deskSong(2);
+        assertNull(burn(MEMBER, 1000));
+        assertNull(burn(MEMBER, 1000 + SongService.BURN_COOLDOWN_MS));
+        assertEquals(1, hands.get(MEMBER.id()).blanks);
+        assertEquals(2, hands.get(MEMBER.id()).given.size());
+        assertEquals(2, discDirs().size());
     }
 
     @Test

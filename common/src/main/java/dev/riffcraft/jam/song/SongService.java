@@ -88,6 +88,11 @@ public final class SongService implements SongServerSink {
      * 给录音者客户端收到状态（网络）、开录、打开远程输出设备的时间，预备拍第一下才不会已经过去。按 loop 对齐时不加。
      */
     public static final long COUNT_IN_LEAD_MS = 400;
+    /**
+     * 同一玩家两次刻录之间至少隔这么久（在任何 I/O 之前检查）。每次刻录都在服务器线程上同步复制整首歌（最多
+     * maxBytesPerSong），快照又永不删除；创造模式不扣空白唱片，没有冷却就能无限快地写盘。只要调用了刻录出口就开始计时。
+     */
+    public static final long BURN_COOLDOWN_MS = 3000;
     /** 皮肤 PNG 上限：只收 64×64 或 64×32、≤ 16 KB。 */
     public static final int MAX_SKIN_BYTES = 16384;
     /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格。 */
@@ -170,6 +175,8 @@ public final class SongService implements SongServerSink {
         final RateLimiter commands = new RateLimiter(10, 1000);
         final RateLimiter chunks = new RateLimiter(40, 1000);
         final RateLimiter requests = new RateLimiter(20, 1000);
+        /** 下一次允许刻录的服务器毫秒。 */
+        long nextBurn = Long.MIN_VALUE;
     }
 
     private final SongStore store;
@@ -399,7 +406,7 @@ public final class SongService implements SongServerSink {
         Song s = d.song;
         if (!SongPermissions.allowed(s, a.id(), a.op(), c.op(), c.target())) return "denied";
         // 刻录不改歌、不广播（F12）：在下面的 broadcast 之前单独处理
-        if (c.op() == Op.BURN) return burn(d, a);
+        if (c.op() == Op.BURN) return burn(d, a, now);
         String r = switch (c.op()) {
             case RECORD -> record(d, a, v, now);
             case STOP_RECORD -> {
@@ -445,11 +452,14 @@ public final class SongService implements SongServerSink {
         return r;
     }
 
-    /** 刻录：没有音轨、有人在录（预备拍和上传中也算）都拒绝，然后交给刻录出口。 */
-    private String burn(Desk d, Actor a) {
+    /** 刻录：没有音轨、有人在录（预备拍和上传中也算）、出口没装、本人冷却中都拒绝，然后交给刻录出口。 */
+    private String burn(Desk d, Actor a, long now) {
         if (d.song.tracks().isEmpty()) return DiscService.NOTHING_TO_BURN;
         if (d.phase != RecordingPhase.IDLE) return DiscService.BUSY;
-        if (burnHook == null) return "no burner";
+        if (burnHook == null) return DiscService.UNAVAILABLE;
+        Rates r = rates(a.id());
+        if (now < r.nextBurn) return DiscService.COOLDOWN;
+        r.nextBurn = now + BURN_COOLDOWN_MS;
         return burnHook.burn(a, d.key, d.song);
     }
 
