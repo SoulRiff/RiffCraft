@@ -34,6 +34,7 @@
 整套坐标系（tools/models/gear.py 的约定）：朝北、主格 x 0…16（观众左手边），格 1 在 x −16…0，上排 y 16…32。
 """
 import json
+import math
 import os
 import sys
 
@@ -697,6 +698,31 @@ def desk():
 
 
 # ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py desk）
+METER_SEGMENTS_LOGICAL, METER_GREEN, METER_YELLOW = 8, 5, 2
+
+
+def meter_leds(segments, count, yellow_from, red_from):
+    """8 段读数 → 一条表点亮几颗灯，与 Java 的 DeskVisuals.leds 相同：绿段落在绿灯里、黄段落在黄灯里、第 8 段全亮。"""
+    s = max(0, min(METER_SEGMENTS_LOGICAL, segments))
+    if s <= METER_GREEN:
+        return math.floor(s * yellow_from / METER_GREEN + 0.5)
+    if s <= METER_GREEN + METER_YELLOW:
+        return yellow_from + math.floor((s - METER_GREEN) * (red_from - yellow_from) / METER_YELLOW + 0.5)
+    return count
+
+
+def _meter_parts(segments):
+    """电平表灯段的部件姿势（和 RecordingDeskRenderer 一样按 METER_ORIGINS 一颗颗摆）。"""
+    import preview_sets as PS
+    out = []
+    for m, seg in zip(METER_ORIGINS, segments):
+        for k in range(meter_leds(seg, m["count"], m["yellow_from"], m["red_from"])):
+            colour = "r" if k >= m["red_from"] else "y" if k >= m["yellow_from"] else "g"
+            at = tuple(m["origin"][i] + k * m["step"][i] for i in range(3))
+            out.append((f"desk_meter_{colour}", PS.pose(at)))
+    return out
+
+
 def _register_preview():
     import preview_sets as PS
     shape = Gr.SHAPES["DESK"]
@@ -704,6 +730,15 @@ def _register_preview():
     scenes = [{"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": reels}
               for n, st in (("idle", {"playing": False, "rec": "off"}), ("play", {"playing": True, "rec": "off"}),
                             ("rec", {"playing": False, "rec": "recording"}))]
+    # 带动画姿势的场景（Task 6，BER 画的部件）：磁带轴转 45°，电平表第 1–4 轨亮 3 / 5 / 7 / 8 段、L R 满格，
+    # 预备拍时 REC 闪亮的那一下、上传中琥珀灯亮的那一下
+    spin = [("desk_reel", PS.pose(p, yaw=45)) for p in REEL_PIVOTS]
+    meters = _meter_parts((3, 5, 7, 8, 8, 8))
+    for n, st, lamp in (("anim_play", {"playing": True, "rec": "off"}, None),
+                        ("anim_countin", {"playing": True, "rec": "count_in"}, "desk_lamp_rec_on"),
+                        ("anim_upload", {"playing": True, "rec": "uploading"}, "desk_lamp_amber_on")):
+        lamps = [(lamp, PS.pose((0, 0, 0)))] if lamp else []
+        scenes.append({"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": spin + meters + lamps})
     # 比例对照：观众右手边放 J2 的箱头叠箱体（各 1 格），再往右地上放一个效果器（世界里按 0.5 倍画，同 PedalBlockRenderer）
     compare = [("riffcraft:block/cabinet_brit_412", PS.place((-40, 0, 0))),
                ("riffcraft:block/amp_head_brit", PS.place((-40, 16, 0))),

@@ -240,6 +240,58 @@ class SongServiceTest {
                 "clients treat a desk as stale after missing two heartbeats");
     }
 
+    /** 灯（方块状态 playing / rec）：只在值变了时通知，顺序跟着走带和录音阶段走。 */
+    @Test
+    void lampsFollowPhaseAndTransport() {
+        List<String> lamps = new ArrayList<>();
+        svc.lamps((key, playing, rec) -> {
+            assertEquals(DESK, key);
+            lamps.add(playing + "/" + rec);
+        });
+        newSong();
+        assertEquals(List.of("false/OFF"), lamps, "a new desk reports its lamps once");
+        lamps.clear();
+        assertNull(cmd(LEADER, Op.PLAY, 100));
+        tick(150);
+        assertEquals(List.of("true/OFF"), lamps);
+        lamps.clear();
+        assertNull(cmd(LEADER, Op.STOP, 200));
+        assertEquals(List.of("false/OFF"), lamps);
+        lamps.clear();
+
+        long end = recordToUploading(MEMBER, 1000);
+        Payload p = payload(100);
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, png(64, 32)), p, end + 10));
+        tick(end + 500);
+        assertEquals(List.of("true/COUNT_IN", "true/RECORDING", "true/UPLOADING", "true/OFF"), lamps,
+                "recording on a stopped song starts the transport for the take");
+        lamps.clear();
+
+        assertNull(cmd(LEADER, Op.STOP, end + 600));
+        assertEquals(List.of("false/OFF"), lamps);
+        lamps.clear();
+
+        assertNull(cmd(MEMBER, Op.RECORD, end + 1000));
+        views.remove(MEMBER.id());
+        tick(end + 1100);
+        assertEquals(List.of("true/COUNT_IN", "false/OFF"), lamps, "recorder gone: take abandoned, transport restored");
+        lamps.clear();
+        for (int i = 0; i < 5; i++) tick(end + 2000 + i * 50);
+        assertEquals(List.of(), lamps, "no repeats while nothing changes");
+    }
+
+    /** 区块重新载入后，服务里的状态是这台录音台灯的唯一来源（例如服务器停在录音中，存档里留着 rec=recording）。 */
+    @Test
+    void lampsReportedAgainAfterReload() {
+        UUID id = newSong();
+        svc.unregister(DESK, id);
+        List<String> lamps = new ArrayList<>();
+        svc.lamps((key, playing, rec) -> lamps.add(playing + "/" + rec));
+        assertEquals(SongService.Registration.OK, svc.register(DESK, id, 5000));
+        tick(5050);
+        assertEquals(List.of("false/OFF"), lamps);
+    }
+
     @Test
     void abandonsOnDisconnect() {
         newSong();

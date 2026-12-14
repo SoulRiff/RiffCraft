@@ -6,6 +6,8 @@ import dev.riffcraft.api.RecordedTrack;
 import dev.riffcraft.api.event.RiffEvents;
 import dev.riffcraft.api.event.SongPlaybackEvent;
 import dev.riffcraft.api.event.TrackRecordedEvent;
+import dev.riffcraft.block.DeskRec;
+import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.LiveAudioRelay;
 import dev.riffcraft.jam.net.SongPayloads;
@@ -25,6 +27,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
@@ -145,6 +149,9 @@ public final class SongService implements SongServerSink {
         boolean restore;
         long restoreStartedAt, takeStartedAt;
         Set<UUID> seen = Set.of();   // 上次发过状态的附近玩家
+        /** 上次报给 {@link LampSink} 的灯（null = 还没报过：新建 / 区块重新载入后第一次一定报）。 */
+        Boolean lampPlaying;
+        DeskRec lampRec;
 
         Desk(DeskKey key, Song song) {
             this.key = key;
@@ -193,6 +200,19 @@ public final class SongService implements SongServerSink {
         this.levels = levels;
         this.tracks = new TrackServer(store, TrackServer.DEFAULT_CACHE_BYTES);
     }
+
+    /**
+     * 录音台的灯（主格方块状态 playing / rec，multipart 按它换常亮的灯模型，§16）。服务只在值变了时调用；
+     * 真正的实现（{@link #start} 里装上）只改已加载的主格、值不同才 setBlock。测试换成记录调用的假实现。
+     */
+    public interface LampSink {
+        void set(DeskKey key, boolean playing, DeskRec rec);
+    }
+
+    private LampSink lamps = (key, playing, rec) -> {};
+
+    /** 换灯的出口（默认什么也不做）。 */
+    public void lamps(LampSink sink) { lamps = sink; }
 
     /** 当前在放的歌（不可变列表；{@link dev.riffcraft.api.RiffCraftApi#currentSongs()} 读它）。任何线程可调。 */
     public List<PlayingSong> playingSongs() { return playing; }
@@ -642,7 +662,10 @@ public final class SongService implements SongServerSink {
                 RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
             }
         }
-        for (Desk d : new ArrayList<>(desks.values())) advance(d, now, players);
+        for (Desk d : new ArrayList<>(desks.values())) {
+            advance(d, now, players);
+            if (desks.get(d.key) == d) pushLamps(d);   // 区块载入后的第一次、以及没走 broadcast 的变化
+        }
         if (nextHeartbeat == Long.MIN_VALUE) {
             nextHeartbeat = now + HEARTBEAT_MS;      // 第一次 tick 只定时，不发
         } else if (now >= nextHeartbeat) {
@@ -795,7 +818,32 @@ public final class SongService implements SongServerSink {
                 limits.get());
     }
 
+    /** 录音阶段 → 方块状态 rec。 */
+    static DeskRec lampRec(RecordingPhase phase) {
+        return switch (phase) {
+            case IDLE -> DeskRec.OFF;
+            case COUNT_IN -> DeskRec.COUNT_IN;
+            case RECORDING -> DeskRec.RECORDING;
+            case UPLOADING -> DeskRec.UPLOADING;
+        };
+    }
+
+    /** 灯和上次报的不一样才报。 */
+    private void pushLamps(Desk d) {
+        boolean playing = d.song.startedAtServerMs() >= 0;
+        DeskRec rec = lampRec(d.phase);
+        if (d.lampPlaying != null && d.lampPlaying == playing && d.lampRec == rec) return;
+        d.lampPlaying = playing;
+        d.lampRec = rec;
+        try {
+            lamps.set(d.key, playing, rec);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot update lamps of desk {}: {}", d.key, e.toString());
+        }
+    }
+
     private void broadcast(Desk d) {
+        pushLamps(d);
         Collection<UUID> near = out.nearby(d.key);
         if (!near.isEmpty()) {
             SongState st = state(d);
@@ -853,6 +901,7 @@ public final class SongService implements SongServerSink {
             RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
         }
         SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server), dim -> levelOf(server, dim));
+        s.lamps((key, playing, rec) -> setLamps(levelOf(server, key.dim()), key.pos(), playing, rec));
         instance = s;
         SongServerSink.install(s);
     }
@@ -876,6 +925,18 @@ public final class SongService implements SongServerSink {
     public static void serverTick(MinecraftServer server) {
         SongService s = instance;
         if (s != null) s.tick(nowMs(), id -> viewOf(server.getPlayerList().getPlayer(id)));
+    }
+
+    /**
+     * 真正的换灯：主格已加载、确实是录音台主格、值不同才 setBlock（只通知客户端，不触发邻居更新）。
+     * 同一方块换状态不会换掉方块实体，也不会让歌转孤立（{@code RecordingDeskBlock.onRemove} 只认换了方块）。
+     */
+    private static void setLamps(ServerLevel level, BlockPos main, boolean playing, DeskRec rec) {
+        if (level == null || !level.isLoaded(main)) return;
+        BlockState st = level.getBlockState(main);
+        if (!(st.getBlock() instanceof RecordingDeskBlock) || st.getValue(RecordingDeskBlock.CELL) != 0) return;
+        BlockState next = st.setValue(RecordingDeskBlock.PLAYING, playing).setValue(RecordingDeskBlock.REC, rec);
+        if (next != st) level.setBlock(main, next, Block.UPDATE_CLIENTS);
     }
 
     /** 服务器单调时钟（毫秒）。 */

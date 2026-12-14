@@ -148,7 +148,9 @@ public class RecordingDeskBlock extends MultiblockBlock {
         if (level.isClientSide || cell(state) != 0) return;
         boolean was = state.getValue(POWERED);
         boolean powered = redstoneLatch(SongService.get(), DeskKey.of(level, pos), was, level.hasNeighborSignal(pos), SongService.nowMs());
-        if (powered != was) level.setBlock(pos, state.setValue(POWERED, powered), Block.UPDATE_CLIENTS);
+        // 重新读方块状态：redstoneLatch 里歌开始 / 停止时服务已经改过灯（playing），不能用旧的 state 把灯盖回去
+        BlockState now = level.getBlockState(pos);
+        if (powered != was && now.is(this)) level.setBlock(pos, now.setValue(POWERED, powered), Block.UPDATE_CLIENTS);
     }
 
     @Override

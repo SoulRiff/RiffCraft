@@ -486,6 +486,26 @@ class GenDeskTest(unittest.TestCase):
         for part in ("desk_reel", "desk_meter_g", "desk_meter_y", "desk_meter_r"):
             self.assertTrue(load(f"part/{part}")["elements"], part)
 
+    def test_desk_meter_leds_match_java(self):
+        # 与 DeskVisualsTest.ledsKeepTheColourBands 同一张表：8 段的 5 绿 / 2 黄 / 1 红落在模型灯的颜色带上
+        import gen_desk
+        self.assertEqual([gen_desk.meter_leds(s, 33, 21, 28) for s in range(9)], [0, 4, 8, 13, 17, 21, 25, 28, 33])
+        m = gen_desk.METER_ORIGINS[0]
+        self.assertEqual(gen_desk.meter_leds(5, m["count"], m["yellow_from"], m["red_from"]), m["yellow_from"])
+        self.assertEqual(gen_desk.meter_leds(7, m["count"], m["yellow_from"], m["red_from"]), m["red_from"])
+
+    def test_desk_animated_preview_scenes(self):
+        import preview_sets
+        preview_sets._load_modules()
+        scenes = {s["name"]: s for s in preview_sets.SETS["desk"]["scenes"]}
+        for n in ("anim_play", "anim_countin", "anim_upload"):
+            names = [p for p, _ in scenes[n]["parts"]]
+            self.assertEqual(names.count("desk_reel"), 2, n)
+            self.assertTrue(any(p.startswith("desk_meter_r") for p in names), n)
+        self.assertIn("desk_lamp_rec_on", [p for p, _ in scenes["anim_countin"]["parts"]])
+        self.assertIn("desk_lamp_amber_on", [p for p, _ in scenes["anim_upload"]["parts"]])
+        self.assertNotIn("desk_lamp_rec_on", [p for p, _ in scenes["anim_play"]["parts"]])
+
     def test_desk_loot_main_only(self):
         import gen_data
         t = gen_data.loot_tables()["recording_desk"]

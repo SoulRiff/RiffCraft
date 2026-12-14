@@ -53,6 +53,7 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         });
         // NeoForge 的 getRenderBoundingBox 在 Fabric 上不存在：两格高的展示琴改为不按区块段剔除
         GuitarDisplayRenderer.setRenderOffScreen(true);
+        dev.riffcraft.client.render.RecordingDeskRenderer.setRenderOffScreen(true);   // 2 × 2 录音台的磁带轴、电平表在邻格上
         // EntityRenderersEvent.AddLayers（玩家两种皮肤模型）
         LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer instanceof PlayerRenderer r) helper.register(new GuitarBodyLayer(r));

@@ -35,7 +35,8 @@ import java.util.UUID;
  * <li><b>姿势</b>：{@link #projections} 按"此刻 − 总线的出声提前量"取帧，和听到的声音对上。</li>
  * </ul>
  * <p>线程：{@link #update}、{@link #attach}、{@link #destroy}、{@link #projections} 在主线程；
- * 各音轨的 read 在输出线程（零分配、无锁、无 I/O，只读 volatile 快照）。
+ * 各音轨的 read 在输出线程（零分配、无锁、无 I/O，只读 volatile 快照）；read 顺手记下这一路的峰值给录音台的电平表
+ * （{@link #meter}、{@link #masterMeter}，渲染线程读 volatile）。
  */
 public final class SongPlayback {
     /** 增益变化的过渡长度：5 ms。 */
@@ -56,6 +57,8 @@ public final class SongPlayback {
     private final RemoteMix.Bus bus;
     /** 按歌里的音轨顺序（主线程）。 */
     private final Map<UUID, Track> tracks = new LinkedHashMap<>();
+    /** 同一份音轨按顺序的数组（主线程；电平表每帧读它，不建迭代器）。tracks 改了就重建。 */
+    private Track[] ordered = new Track[0];
     private volatile Play play;
     /** 刚 STOP：这一次 update 先不把声源从总线拿掉（输出线程要渲染淡出）。 */
     private boolean fadingOut;
@@ -97,6 +100,7 @@ public final class SongPlayback {
             tracks.put(m.id(), tr);
         }
         for (Track gone : old.values()) bus.remove(gone);
+        ordered = tracks.values().toArray(new Track[0]);
         // 先给各路时钟定好歌，再发布 play，音频线程看到 play 时时钟已经是新的
         if (next != null) for (Track tr : tracks.values()) tr.clock.setSong(next.startedAtServerMs(), next.loopSamples());
         // STOP：这一次先把声源留在总线上渲染淡出，下一次 update 才拿掉——依赖 update 每 tick 都被调用（SongPlaybacks.tick 保证），
@@ -155,6 +159,7 @@ public final class SongPlayback {
             if (p != null) fresh.clock.setSong(p.startedAtServerMs(), p.loopSamples());
             e.setValue(fresh);
         }
+        ordered = tracks.values().toArray(new Track[0]);
     }
 
     public boolean hot() { return hot; }
@@ -189,6 +194,7 @@ public final class SongPlayback {
         play = null;
         for (Track t : tracks.values()) bus.remove(t);
         tracks.clear();
+        ordered = new Track[0];
     }
 
     /** 歌在放、数据到了的音轨挂上总线；其余拿掉（停的时候不占着输出设备；刚 STOP 的那一次先留着渲染淡出）。 */
@@ -253,6 +259,27 @@ public final class SongPlayback {
         return new TimelineFrame(f.samplePos(), false, (byte) 0, 0f, f.yaw(), f.pitch(), f.bodyYaw(), f.offset());
     }
 
+    /**
+     * 主线程（渲染）：第 trackIndex 条音轨（按歌里的顺序）此刻的电平表读数 0–1——本机听到的这一路（乘过音量 / 静音 / 独奏，
+     * 不含距离衰减）的峰值，按 {@link #METER_DECAY} 回落。没有这一轨、不热、歌停着时为 0（停着时声源已离开总线，读数不再更新）。
+     */
+    public float meter(int trackIndex) {
+        Track[] o = ordered;
+        return trackIndex < 0 || trackIndex >= o.length || !hot || play == null ? 0f : o[trackIndex].peak;
+    }
+
+    /** 主线程（渲染）：总线电平 = 所有在发声的音轨峰值之和，夹到 1（录音台的 L、R 两条表都用它）。 */
+    public float masterMeter() {
+        if (!hot || play == null) return 0f;
+        float sum = 0f;
+        for (Track t : ordered) sum += t.peak;
+        return Math.min(1f, sum);
+    }
+
+    /** 电平表回落：每 {@link #METER_DECAY_FRAMES} 个样本（10 ms）乘一次 0.85。 */
+    public static final double METER_DECAY = 0.85;
+    public static final int METER_DECAY_FRAMES = 480;
+
     /** 测试用：这条音轨在 loopPos 处的输出样本（数据 × 当前目标增益，不含过渡和距离）。没有数据为 0。 */
     public float trackSample(UUID track, long loopPos) {
         Track t = tracks.get(track);
@@ -283,6 +310,8 @@ public final class SongPlayback {
         /** 声源位置：跟着当前帧走（主线程写、音频线程读）。 */
         volatile Vec3 position;
         volatile float target;
+        /** 电平表：这一路最近输出块的峰值，带回落（音频线程写、渲染线程读）。 */
+        volatile float peak;
         // 只在音频线程
         private float gain, rampTarget, rampStep;
         private boolean live;
@@ -355,11 +384,15 @@ public final class SongPlayback {
                 nextLp = Math.floorMod(nextRaw, lastLoop);
             }
             boolean sounding = ok && !(gain == 0f && rampTarget == 0f);
-            if (!sounding && outLeft == 0) return false;
+            if (!sounding && outLeft == 0) {
+                meterBlock(0f, frames);   // 不出声的块：表照样回落
+                return false;
+            }
             float[] pcm = d == null ? null : d.pcm();
             long loop = p == null ? 1 : p.loopSamples();
             long start = d == null ? 0 : d.startSample();
             long lp = sounding && raw >= 0 ? Math.floorMod(raw, loop) : 0;
+            float blockPeak = 0f;
             for (int i = 0; i < frames; i++) {
                 float v = 0f;
                 if (sounding) {
@@ -383,8 +416,17 @@ public final class SongPlayback {
                     if (++outLp == outLoop) outLp = 0;
                 }
                 block[i] = v;
+                float a = Math.abs(v);
+                if (a > blockPeak) blockPeak = a;
             }
+            meterBlock(blockPeak, frames);
             return true;
+        }
+
+        /** 音频线程：peak = max(这一块的峰值, 旧 peak × 0.85^(frames / 480))。不分配、不加锁。 */
+        private void meterBlock(float blockPeak, int frames) {
+            float decayed = peak * (float) Math.pow(METER_DECAY, frames / (double) METER_DECAY_FRAMES);
+            peak = Math.max(blockPeak, decayed);
         }
     }
 }

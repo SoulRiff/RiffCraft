@@ -119,17 +119,20 @@ public final class ClientHooks {
         s.entity(ModRegistry.CABLE.get(), CableRenderer::new);
         s.blockEntity(ModRegistry.PEDAL_BE.get(), PedalBlockRenderer::new);
         s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
+        s.blockEntity(ModRegistry.RECORDING_DESK_BE.get(), dev.riffcraft.client.render.RecordingDeskRenderer::new);   // 磁带轴、电平表、闪灯
     }
 
     // ---------------- 部件模型（BER 画的转盘、唱臂等，models/part/*.json）
 
     /** 模型重载时列出所有部件模型 id（NeoForge：ModelEvent.RegisterAdditional）。列表为空也没关系。 */
     public static void registerPartModels(java.util.function.Consumer<ResourceLocation> sink) {
+        dev.riffcraft.client.render.PartLayout.invalidate();   // 部件位置（riffcraft_parts/*.json）随资源一起重读
         dev.riffcraft.client.render.PartModels.register(sink);
     }
 
     /** 同上，资源管理器由加载器给（Fabric：PreparableModelLoadingPlugin）。 */
     public static java.util.List<ResourceLocation> partModelIds(net.minecraft.server.packs.resources.ResourceManager rm) {
+        dev.riffcraft.client.render.PartLayout.invalidate();
         return dev.riffcraft.client.render.PartModels.ids(rm);
     }
 

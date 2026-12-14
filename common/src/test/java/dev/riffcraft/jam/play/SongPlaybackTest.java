@@ -472,6 +472,80 @@ class SongPlaybackTest {
         assertTrue(used <= 1024, "allocated " + used + " bytes");
     }
 
+    // ---------------- 电平表（录音台模型上跟着本机听到的混音跳）
+
+    private static TrackCache.Decoded sine(String sha, float amp, int samples) {
+        float[] pcm = new float[samples];
+        for (int i = 0; i < samples; i++) pcm[i] = amp * (float) Math.sin(2 * Math.PI * 440 * i / Song.SAMPLE_RATE);
+        return new TrackCache.Decoded(sha, 0, pcm, List.of(new TimelineFrame(0, true, (byte) 5, 0.3f, 10f, 0f, 10f, Vec3.ZERO)),
+                new byte[]{1, 2, 3}, "tex");
+    }
+
+    @Test void meterFollowsMixLevel() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 0.5f, false, false),
+                meta(b, sha(2), 1f, false, false), meta(c, sha(3), 1f, false, false)));
+        assertEquals(0f, r.pb.meter(0), 0f, "no data yet");
+        r.pb.update(s);
+        r.pb.attach(a, sine(sha(1), 1f, 96_000));
+        r.pb.attach(b, sine(sha(2), 1f, 96_000));
+        r.pb.attach(c, sine(sha(3), 1f, 96_000));
+        for (int i = 0; i < 10; i++) r.block();   // 100 ms
+        assertEquals(0.5f, r.pb.meter(0), 0.02f, "peak of the gained block");
+        assertEquals(1f, r.pb.meter(1), 0.02f);
+        assertEquals(0f, r.pb.meter(3), 0f, "no such track");
+        assertEquals(0f, r.pb.meter(-1), 0f);
+        assertTrue(r.pb.masterMeter() <= 1f, "sum is clamped");
+        assertEquals(1f, r.pb.masterMeter(), 1e-6);
+
+        r.pb.update(s.withTracks(List.of(meta(a, sha(1), 0.5f, true, false), meta(b, sha(2), 1f, true, false),
+                meta(c, sha(3), 1f, true, false))));
+        for (int i = 0; i < 30; i++) r.block();   // 300 ms
+        assertTrue(r.pb.meter(0) < 0.05f, "falls after mute: " + r.pb.meter(0));
+        assertTrue(r.pb.masterMeter() < 0.05f);
+
+        r.pb.update(s);
+        for (int i = 0; i < 10; i++) r.block();
+        assertTrue(r.pb.meter(0) > 0.4f);
+        r.pb.setHot(false);
+        assertEquals(0f, r.pb.meter(0), 0f, "cold desks show nothing");
+        assertEquals(0f, r.pb.masterMeter(), 0f);
+    }
+
+    @Test void meterIsZeroWhenStopped() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false)));
+        r.pb.update(s);
+        r.pb.attach(a, sine(sha(1), 1f, 96_000));
+        for (int i = 0; i < 5; i++) r.block();
+        assertTrue(r.pb.meter(0) > 0.9f);
+        r.pb.update(s.withStartedAt(-1));
+        assertEquals(0f, r.pb.meter(0), 0f, "stopped: the source leaves the bus, the meter must not freeze");
+        assertEquals(0f, r.pb.masterMeter(), 0f);
+    }
+
+    @Test void meterNoAllocation() {
+        ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        org.junit.jupiter.api.Assumptions.assumeTrue(mx.isThreadAllocatedMemorySupported());
+        mx.setThreadAllocatedMemoryEnabled(true);
+        long tid = Thread.currentThread().getId();
+        Rig r = new Rig();
+        r.bus.setSourceTap(null);
+        List<TrackMeta> metas = new ArrayList<>();
+        for (int i = 0; i < 4; i++) metas.add(meta(UUID.randomUUID(), sha(i + 1), 0.8f, false, false));
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 500, metas));
+        for (int i = 0; i < 4; i++) r.pb.attach(metas.get(i).id(), sine(sha(i + 1), 0.5f, 96_000));
+        float sink = 0;
+        for (int i = 0; i < 1000; i++) { r.bus.mix(r.out, BLOCK); sink += r.pb.meter(i % 4) + r.pb.masterMeter(); r.clk.now += 10 * MS; }
+        long before = mx.getThreadAllocatedBytes(tid);
+        for (int i = 0; i < 1000; i++) { r.bus.mix(r.out, BLOCK); sink += r.pb.meter(i % 4) + r.pb.masterMeter(); r.clk.now += 10 * MS; }
+        long used = mx.getThreadAllocatedBytes(tid) - before;
+        assertTrue(sink > 0);
+        assertTrue(used <= 1024, "allocated " + used + " bytes");
+    }
+
     // ---------------- 投影
 
     /** 投影站在录音者录音时站的地方：录音台底面中心 + TrackMeta.offset，再加上时间线帧里的移动；声音在 录音台 + offset 处。 */

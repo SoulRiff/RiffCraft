@@ -1,0 +1,77 @@
+package dev.riffcraft.client.render;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import dev.riffcraft.RiffCraft;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 方块实体渲染器用的部件位置：生成器写在 assets/&lt;ns&gt;/riffcraft_parts/&lt;方块&gt;.json（例如 tools/gen_desk.py 的
+ * REEL_PIVOTS、METER_ORIGINS），Java 只读、不手抄数字，离线预览和游戏里摆在同一个地方。
+ * 坐标是朝北、主格坐标系（1/16 格；主格 x 0…16，观众右手边那格 x −16…0）。
+ */
+public record PartLayout(List<Vec> reelPivots, List<Meter> meters) {
+    public record Vec(double x, double y, double z) {}
+
+    /** 一条电平表：第一颗灯（电平最低）的左上角、每颗的步长、灯数，从第几颗起变黄 / 变红。 */
+    public record Meter(Vec origin, Vec step, int count, int yellowFrom, int redFrom) {}
+
+    public static final PartLayout EMPTY = new PartLayout(List.of(), List.of());
+
+    private static final Map<ResourceLocation, PartLayout> CACHE = new ConcurrentHashMap<>();
+
+    /** 严格解析：缺字段、类型不对都抛 IOException。没写的列表当空。 */
+    public static PartLayout parse(Reader in) throws IOException {
+        try {
+            JsonObject o = JsonParser.parseReader(in).getAsJsonObject();
+            if (!o.has("reel_pivots") && !o.has("meters")) throw new IOException("no parts in layout");
+            List<Vec> pivots = new ArrayList<>();
+            if (o.has("reel_pivots")) for (JsonElement e : o.getAsJsonArray("reel_pivots")) pivots.add(vec(e));
+            List<Meter> meters = new ArrayList<>();
+            if (o.has("meters")) {
+                for (JsonElement e : o.getAsJsonArray("meters")) {
+                    JsonObject m = e.getAsJsonObject();
+                    meters.add(new Meter(vec(m.get("origin")), vec(m.get("step")), m.get("count").getAsInt(),
+                            m.get("yellow_from").getAsInt(), m.get("red_from").getAsInt()));
+                }
+            }
+            return new PartLayout(List.copyOf(pivots), List.copyOf(meters));
+        } catch (JsonParseException | IllegalStateException | NullPointerException | UnsupportedOperationException e) {
+            throw new IOException("bad part layout: " + e.getMessage(), e);
+        }
+    }
+
+    private static Vec vec(JsonElement e) throws IOException {
+        JsonArray a = e.getAsJsonArray();
+        if (a.size() != 3) throw new IOException("expected [x, y, z], got " + a);
+        return new Vec(a.get(0).getAsDouble(), a.get(1).getAsDouble(), a.get(2).getAsDouble());
+    }
+
+    /** 客户端：读本模组资源里的 riffcraft_parts/&lt;name&gt;.json（缓存到下一次资源重载）；读不到给 {@link #EMPTY} 并记一次日志。 */
+    public static PartLayout get(String name) {
+        return CACHE.computeIfAbsent(RiffCraft.id("riffcraft_parts/" + name + ".json"), PartLayout::load);
+    }
+
+    private static PartLayout load(ResourceLocation file) {
+        try (Reader r = Minecraft.getInstance().getResourceManager().openAsReader(file)) {
+            return parse(r);
+        } catch (IOException | RuntimeException e) {
+            RiffCraft.LOG.warn("Cannot read part layout {}: {}", file, e.toString());
+            return EMPTY;
+        }
+    }
+
+    /** 资源重载时清缓存（和部件模型一起重新读）。 */
+    public static void invalidate() { CACHE.clear(); }
+}
