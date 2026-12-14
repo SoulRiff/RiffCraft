@@ -36,6 +36,8 @@ class MultiblockRulesTest {
             return !unloaded.contains(p) && !present.containsKey(p) && !occupied.contains(p);
         }
 
+        @Override public boolean loaded(BlockPos p) { return !unloaded.contains(p); }
+
         @Override public boolean isCell(BlockPos p, Direction facing, int i) {
             if (unloaded.contains(p)) return true;
             Cell c = present.get(p);
@@ -129,6 +131,23 @@ class MultiblockRulesTest {
             assertEquals(Sibling.KEEP, MultiblockRules.siblingChanged(whole, s, s.cellPos(M, f, i), f, i));
         }
         assertEquals(MainCheck.OK, MultiblockRules.mainCheck(whole, s, M, f, false));
+    }
+
+    @Test
+    void diagonalLossChecksMainOnlyWhenLoaded() {
+        var s = MultiblockShape.BURNER;
+        Direction f = Direction.SOUTH;
+        BlockPos c1 = s.cellPos(M, f, 1), c3 = s.cellPos(M, f, 3);
+        var w = new FakeCells().fill(s, M, f);
+        w.present.remove(c3);
+        // 对角格没了：相邻的非主格替主格排检查
+        assertEquals(java.util.Optional.of(M), MultiblockRules.mainCheckFor(w, s, c1, f, 1, c3));
+        // 不是兄弟格的邻居变化、主格自己：不排
+        assertEquals(java.util.Optional.empty(), MultiblockRules.mainCheckFor(w, s, c1, f, 1, c1.below()));
+        assertEquals(java.util.Optional.empty(), MultiblockRules.mainCheckFor(w, s, M, f, 0, c1));
+        // 主格所在区块没加载：不往没加载的位置排 tick（原版会报错并丢掉）
+        w.unloaded.add(M);
+        assertEquals(java.util.Optional.empty(), MultiblockRules.mainCheckFor(w, s, c1, f, 1, c3));
     }
 
     @Test

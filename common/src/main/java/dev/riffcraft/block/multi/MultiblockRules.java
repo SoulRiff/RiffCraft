@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 多方块的全部规则（纯逻辑）：放置、相邻格变化、主格检查、玩家拆除。{@link MultiblockBlock} 只负责调用和读写世界。
@@ -40,6 +41,17 @@ public final class MultiblockRules {
         BlockPos main = s.mainOf(self, f, i);
         for (int j = 0; j < s.size(); j++) if (s.cellPos(main, f, j).equals(other)) return true;
         return false;
+    }
+
+    /**
+     * 非主格看到兄弟格（other）变了时，要替哪个主格排检查：只在 self 是非主格、other 是兄弟格、主格所在区块已加载时给出主格。
+     * 主格没加载就不排（原版会报"Trying to schedule tick in not loaded position"并丢掉）；那时缺格的情况等主格那边自己发现
+     * （F14 的固有限制，记在 jam-j3-deferred）。
+     */
+    public static Optional<BlockPos> mainCheckFor(Cells w, MultiblockShape s, BlockPos self, Direction f, int i, BlockPos other) {
+        if (i == 0 || !isSibling(s, self, f, i, other)) return Optional.empty();
+        BlockPos main = s.mainOf(self, f, i);
+        return w.loaded(main) ? Optional.of(main) : Optional.empty();
     }
 
     public enum MainCheck { OK, DESTROY, FILL, KEEP_LONE }

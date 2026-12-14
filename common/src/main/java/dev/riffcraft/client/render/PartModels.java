@@ -1,6 +1,7 @@
 package dev.riffcraft.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.riffcraft.RiffCraft;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -33,17 +34,20 @@ public final class PartModels {
         return ResourceLocation.fromNamespaceAndPath(file.getNamespace(), p.substring("models/".length(), p.length() - ".json".length()));
     }
 
-    /** 一组资源文件对应的部件模型 id（按 id 排序，列表为空也没关系）。 */
+    /**
+     * 一组资源文件对应的部件模型 id（按 id 排序，列表为空也没关系）。只收本模组命名空间：
+     * 整合包里别的模组（例如 AE2）也有 models/part/，不能把它们当独立模型再加载、烘焙一遍。
+     */
     static List<ResourceLocation> ids(Collection<ResourceLocation> files) {
         List<ResourceLocation> out = new ArrayList<>(files.size());
-        for (ResourceLocation f : files) out.add(modelId(f));
+        for (ResourceLocation f : files) if (f.getNamespace().equals(RiffCraft.MODID)) out.add(modelId(f));
         out.sort(Comparator.comparing(ResourceLocation::toString));
         return out;
     }
 
-    /** 资源包里所有命名空间的 models/part/**.json。模型重载时由加载器调用（资源管理器已经是新的那份）。 */
+    /** 本模组的 models/part/**.json。模型重载时由加载器调用（资源管理器已经是新的那份）。 */
     public static List<ResourceLocation> ids(ResourceManager rm) {
-        return ids(rm.listResources(DIR, f -> f.getPath().endsWith(".json")).keySet());
+        return ids(rm.listResources(DIR, f -> f.getNamespace().equals(RiffCraft.MODID) && f.getPath().endsWith(".json")).keySet());
     }
 
     /** 列出所有部件模型 id 交给加载器的注册器。 */

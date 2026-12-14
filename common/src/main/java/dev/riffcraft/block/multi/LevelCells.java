@@ -26,8 +26,9 @@ public final class LevelCells implements Cells {
         this.cell = cell;
     }
 
+    @Override
     @SuppressWarnings("deprecation")
-    private boolean loaded(BlockPos p) { return level.hasChunkAt(p); }
+    public boolean loaded(BlockPos p) { return level.hasChunkAt(p); }
 
     @Override
     public boolean replaceable(BlockPos p) {

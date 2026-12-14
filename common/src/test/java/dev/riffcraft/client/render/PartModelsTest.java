@@ -18,6 +18,14 @@ class PartModelsTest {
     }
 
     @Test
+    void otherModsPartFoldersIgnored() {
+        // 整合包里别的模组（例如 AE2）也有 models/part/：不能被我们当独立模型再加载、烘焙一遍
+        var ids = PartModels.ids(List.of(ResourceLocation.fromNamespaceAndPath("othermod", "models/part/x.json"),
+                ResourceLocation.fromNamespaceAndPath("riffcraft", "models/part/platter.json")));
+        assertEquals(List.of(ResourceLocation.fromNamespaceAndPath("riffcraft", "part/platter")), ids);
+    }
+
+    @Test
     void idsSortedAndEmptyIsFine() {
         assertEquals(List.of(), PartModels.ids(List.of()));
         var ids = PartModels.ids(List.of(ResourceLocation.fromNamespaceAndPath("riffcraft", "models/part/b.json"),

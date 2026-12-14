@@ -40,6 +40,7 @@ class LevelCellsTest {
         BlockPos p = new BlockPos(100, 64, 100);
         assertTrue(cells.isCell(p, Direction.NORTH, 2));
         assertFalse(cells.replaceable(p));
+        assertFalse(cells.loaded(p));
     }
 
     @Test
@@ -47,6 +48,7 @@ class LevelCellsTest {
         var cells = new LevelCells(level(true, Blocks.AIR.defaultBlockState()), Blocks.FURNACE, FurnaceBlock.FACING, CELL);
         BlockPos p = new BlockPos(0, 64, 0);
         assertTrue(cells.replaceable(p));
+        assertTrue(cells.loaded(p));
         assertFalse(cells.isCell(p, Direction.NORTH, 0));
         assertFalse(cells.replaceable(new BlockPos(0, 320, 0)), "above build height");
     }

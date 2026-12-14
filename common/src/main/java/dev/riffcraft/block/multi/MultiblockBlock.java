@@ -33,7 +33,9 @@ import org.jetbrains.annotations.Nullable;
  *   <li>玩家拆任意一格：其余格子不掉落地移除；生存模式拆非主格时从主格掉一次，拆主格由战利品表（cell=0 条件）掉。</li>
  *   <li>非玩家原因少了一格（爆炸、/setblock）：非主格看到主格没了就变空气；主格看到缺格就排 1 tick 检查，
  *       在 tick 里 destroyBlock(主格, true) 掉一次。</li>
- *   <li>活塞推不动；中键取方块给同一个物品（原版默认）。交互请用 {@link #main} 转发到主格。</li>
+ *   <li>活塞推不动；每一格都算实心，流水冲不掉；中键取方块给同一个物品（原版默认）。交互请用 {@link #main} 转发到主格。</li>
+ *   <li>因为实现了 EntityBlock，每一格的方块状态都报 {@code hasBlockEntity() == true}，但只有主格真的创建方块实体
+ *       （其余格 newBlockEntity 返回 null，原版允许）。别假设每一格都有方块实体——先用 {@link #main} 找主格。</li>
  * </ul>
  * 子类：每个子类一个静态常量 {@code CELL = IntegerProperty.create("cell", 0, n - 1)}，由 {@link #cellProperty()} 返回
  * （父类构造时就会用到，所以必须是静态常量）；加别的方块状态属性时覆盖 createBlockStateDefinition 并先调 super。
@@ -42,12 +44,20 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     private final MultiblockShape shape;
 
     protected MultiblockBlock(Properties props, MultiblockShape shape) {
-        super(props.pushReaction(PushReaction.BLOCK));
+        super(baseProperties(props));
         this.shape = shape;
         if (cellProperty().getPossibleValues().size() != shape.size()) {
             throw new IllegalArgumentException("cell property must have " + shape.size() + " values");
         }
         registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH).setValue(cellProperty(), 0));
+    }
+
+    /**
+     * 所有多方块共用的属性：活塞推不动；每一格都算实心（forceSolidOn）——上排格子的碰撞箱只包住实际部件，
+     * 不算实心的话流水会把它当成可替换的格子冲掉，整套就跟着拆了。
+     */
+    static Properties baseProperties(Properties props) {
+        return props.pushReaction(PushReaction.BLOCK).forceSolidOn();
     }
 
     public MultiblockShape shape() { return shape; }
@@ -87,6 +97,8 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
             @Override public boolean replaceable(BlockPos p) { return p.equals(clicked) || world.replaceable(p); }
 
             @Override public boolean isCell(BlockPos p, Direction facing, int i) { return world.isCell(p, facing, i); }
+
+            @Override public boolean loaded(BlockPos p) { return world.loaded(p); }
         };
         if (!MultiblockRules.canPlace(w, shape, clicked, f)) return null;
         return defaultBlockState().setValue(FACING, f).setValue(cellProperty(), 0);
@@ -110,12 +122,9 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
         switch (MultiblockRules.siblingChanged(cells(level), shape, pos, f, i)) {
             case REMOVE_SELF -> { return Blocks.AIR.defaultBlockState(); }
             case CHECK_MAIN -> level.scheduleTick(pos, this, 1);
-            case KEEP -> {
-                // 对角格（和主格不相邻）的变化只有相邻的非主格收得到：替主格排一次检查，完整就什么都不做
-                if (i != 0 && MultiblockRules.isSibling(shape, pos, f, i, neighborPos)) {
-                    level.scheduleTick(shape.mainOf(pos, f, i), this, 1);
-                }
-            }
+            // 对角格（和主格不相邻）的变化只有相邻的非主格收得到：替主格排一次检查（主格没加载时不排），完整就什么都不做
+            case KEEP -> MultiblockRules.mainCheckFor(cells(level), shape, pos, f, i, neighborPos)
+                    .ifPresent(main -> level.scheduleTick(main, this, 1));
         }
         return super.updateShape(state, dir, neighborState, level, pos, neighborPos);
     }
