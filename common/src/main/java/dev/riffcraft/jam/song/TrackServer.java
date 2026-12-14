@@ -18,7 +18,7 @@ import java.util.function.BiConsumer;
 /**
  * 给客户端下发音轨（SongService 在主线程调用）。
  * <ul>
- * <li><b>缓存</b>：按（歌, 音轨）缓存"已校验过哈希"的传输字节（opus ++ 时间线），LRU，总字节不超过上限；
+ * <li><b>缓存</b>：按（歌, 音轨）缓存（歌 id 在录音台库和唱片库之间不重复：都是随机 UUID）"已校验过哈希"的传输字节（opus ++ 时间线），LRU，总字节不超过上限；
  *     同一条音轨只读盘、算哈希一次。单条比上限还大的照发不缓存。删轨 / 清空 / 孤立时由 SongService 逐出。</li>
  * <li><b>去重</b>：同一玩家对同一音轨 {@value #DUPLICATE_WINDOW_MS} ms 内的重复请求直接拒绝
  *     （分块在一次调用里全部交给网络层，这个窗口也覆盖了"还在发"的情况，不另设队列）。</li>
@@ -35,24 +35,25 @@ final class TrackServer {
 
     private record Recent(UUID player, UUID track) {}
 
-    private final SongStore store;
     private final long capBytes;
     private final LinkedHashMap<Key, Transfer> cache = new LinkedHashMap<>(16, 0.75f, true);   // 访问顺序 = LRU
     private long cachedBytes;
     private final Map<Recent, Long> recent = new HashMap<>();
 
-    TrackServer(SongStore store, long capBytes) {
-        this.store = store;
+    TrackServer(long capBytes) {
         this.capBytes = capBytes;
     }
 
-    /** 发 TrackDataBegin + 全部分块给 player。null = 发了；否则是拒绝原因。 */
-    String serve(UUID player, UUID song, TrackMeta t, long now, BiConsumer<UUID, CustomPacketPayload> send) {
+    /**
+     * 发 TrackDataBegin + 全部分块给 player。null = 发了；否则是拒绝原因。
+     * store 由调用方按来源传入（录音台的歌库，或唱片快照库的只读视图）；这里只读不写。
+     */
+    String serve(UUID player, SongStore store, UUID song, TrackMeta t, long now, BiConsumer<UUID, CustomPacketPayload> send) {
         Recent r = new Recent(player, t.id());
         Long last = recent.get(r);
         if (last != null && now - last < DUPLICATE_WINDOW_MS) return "duplicate request";
         recent.put(r, now);   // 失败的请求也记下：坏文件不会被反复读盘
-        Transfer x = transfer(song, t);
+        Transfer x = transfer(store, song, t);
         if (x == null) return "cannot read track";
         try {
             List<byte[]> chunks = SongPayloads.split(x.bytes(), SongPayloads.CHUNK_BYTES);
@@ -68,7 +69,7 @@ final class TrackServer {
     }
 
     /** 取已校验的传输数据：先查缓存，没有就读盘并校验哈希。读不到或哈希不符返回 null（不缓存）。 */
-    Transfer transfer(UUID song, TrackMeta t) {
+    Transfer transfer(SongStore store, UUID song, TrackMeta t) {
         Key k = new Key(song, t.id());
         Transfer hit = cache.get(k);
         if (hit != null) return hit;

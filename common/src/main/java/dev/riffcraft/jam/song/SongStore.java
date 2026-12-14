@@ -52,6 +52,8 @@ public final class SongStore {
     private final Path root;
     private final Mover mover;
     private final Reader reader;
+    /** 只读视图：所有写 / 删 / 移动方法抛 UnsupportedOperationException（唱片快照用，见 {@link #readOnly()}）。 */
+    private final boolean readOnly;
 
     public SongStore(Path root) {
         this(root, ATOMIC_MOVE);
@@ -63,9 +65,25 @@ public final class SongStore {
     }
 
     SongStore(Path root, Mover mover, Reader reader) {
+        this(root, mover, reader, false);
+    }
+
+    private SongStore(Path root, Mover mover, Reader reader, boolean readOnly) {
         this.root = root;
         this.mover = mover;
         this.reader = reader;
+        this.readOnly = readOnly;
+    }
+
+    /** 同一目录的只读视图：读照常，任何写入都抛 UnsupportedOperationException（唱片快照永不修改）。 */
+    public SongStore readOnly() {
+        return readOnly ? this : new SongStore(root, mover, reader, true);
+    }
+
+    public boolean isReadOnly() { return readOnly; }
+
+    private void checkWritable() {
+        if (readOnly) throw new UnsupportedOperationException("read-only song store: " + root);
     }
 
     /** 严格解析 UUID：长度必须是 36 且是标准格式，防止 "1-1-1-1-1" 之类宽松写法和路径片段。 */
@@ -109,6 +127,7 @@ public final class SongStore {
 
     /** 原子保存：先写同目录的 .tmp 再改名；任何一步失败，旧文件原样保留，.tmp 被清掉。 */
     public void save(Song song) {
+        checkWritable();
         Path dir = songDir(song.id());
         Path tmp = dir.resolve(SONG_JSON + ".tmp");
         try {
@@ -133,6 +152,7 @@ public final class SongStore {
 
     /** 删掉一条音轨的两个文件；不存在不算错。 */
     public void deleteTrack(UUID song, UUID track) {
+        checkWritable();
         try {
             Files.deleteIfExists(songDir(song).resolve(track + ".opus"));
             Files.deleteIfExists(songDir(song).resolve(track + ".timeline"));
@@ -142,6 +162,7 @@ public final class SongStore {
     }
 
     private void writeAtomic(UUID song, String name, byte[] data) {
+        checkWritable();
         Path dir = songDir(song);
         Path tmp = dir.resolve(name + ".tmp");
         try {
@@ -166,6 +187,7 @@ public final class SongStore {
 
     /** 把歌移到 orphaned/；歌不存在则什么也不做。目录修改时间记为孤立时刻。 */
     public void orphan(UUID id) {
+        checkWritable();
         Path src = songDir(id);
         if (!Files.isDirectory(src)) return;
         Path dst = root.resolve(ORPHANED).resolve(id.toString());
@@ -185,6 +207,7 @@ public final class SongStore {
     }
 
     void purgeOrphans(Instant now, int days) {
+        checkWritable();
         Path dir = root.resolve(ORPHANED);
         if (!Files.isDirectory(dir)) return;
         Instant cutoff = now.minus(java.time.Duration.ofDays(days));

@@ -1,6 +1,7 @@
 package dev.riffcraft.jam.net;
 
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.api.SongSource;
 import dev.riffcraft.jam.song.Song;
 import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.TrackMeta;
@@ -222,9 +223,11 @@ public final class SongPayloads {
      * 服务端 → 客户端：某个录音台的状态。recorder 为 null 表示没人在录。
      * 末尾三项是服务器当前的上限设置（每首几轨、每轨几秒、每首总字节），客户端面板据此判断录音键可不可按；
      * 解码时按 {@link SongLimits} 的允许范围检查。
+     * 最后两项（J3）：来源（录音台 / 唱机）和朝向差（唱机朝向 − 录音时录音台朝向，只取 0 / 90 / 180 / 270，
+     * 客户端据此把投影绕唱机转过来，见 {@link dev.riffcraft.jam.song.SourceRotation}）。
      */
     public record SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs,
-                            int maxTracks, int maxTrackSeconds, int maxBytesPerSong)
+                            int maxTracks, int maxTrackSeconds, int maxBytesPerSong, SongSource source, int yawDelta)
             implements CustomPacketPayload {
         public static final Type<SongState> TYPE = new Type<>(RiffCraft.id("song_state"));
         public static final StreamCodec<ByteBuf, SongState> CODEC = StreamCodec.of(
@@ -238,6 +241,8 @@ public final class SongPayloads {
                     VarInt.write(b, m.maxTracks);
                     VarInt.write(b, m.maxTrackSeconds);
                     VarInt.write(b, m.maxBytesPerSong);
+                    VarInt.write(b, m.source.ordinal());
+                    VarInt.write(b, m.yawDelta);
                 },
                 b -> guard(() -> {
                     BlockPos pos = BlockPos.STREAM_CODEC.decode(b);
@@ -248,13 +253,18 @@ public final class SongPayloads {
                     int tracks = readBounded(b, SongLimits.TRACKS_MIN, SongLimits.TRACKS_MAX, "maxTracks");
                     int secs = readBounded(b, SongLimits.SECONDS_MIN, SongLimits.SECONDS_MAX, "maxTrackSeconds");
                     int bytes = readBounded(b, SongLimits.BYTES_MIN, SongLimits.BYTES_MAX, "maxBytesPerSong");
-                    return new SongState(pos, song, rec, phase, started, tracks, secs, bytes);
+                    SongSource source = readEnum(b, SongSource.values(), "source");
+                    int yaw = VarInt.read(b);
+                    if (!validYawDelta(yaw)) throw new DecoderException("yawDelta " + yaw);
+                    return new SongState(pos, song, rec, phase, started, tracks, secs, bytes, source, yaw);
                 }));
 
         public SongState {
             Objects.requireNonNull(pos);
             Objects.requireNonNull(song);
             Objects.requireNonNull(phase);
+            Objects.requireNonNull(source);
+            if (!validYawDelta(yawDelta)) throw new IllegalArgumentException("yawDelta " + yawDelta);
             if (maxTracks < SongLimits.TRACKS_MIN || maxTracks > SongLimits.TRACKS_MAX) throw new IllegalArgumentException("maxTracks " + maxTracks);
             if (maxTrackSeconds < SongLimits.SECONDS_MIN || maxTrackSeconds > SongLimits.SECONDS_MAX) {
                 throw new IllegalArgumentException("maxTrackSeconds " + maxTrackSeconds);
@@ -264,8 +274,26 @@ public final class SongPayloads {
             }
         }
 
+        public SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs, SongLimits limits,
+                         SongSource source, int yawDelta) {
+            this(pos, song, recorder, phase, phaseStartedAtServerMs, limits.maxTracks(), limits.maxTrackSeconds(),
+                    limits.maxBytesPerSong(), source, yawDelta);
+        }
+
+        /** J2 的完整写法：来源 DESK、朝向差 0。 */
+        public SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs,
+                         int maxTracks, int maxTrackSeconds, int maxBytesPerSong) {
+            this(pos, song, recorder, phase, phaseStartedAtServerMs, maxTracks, maxTrackSeconds, maxBytesPerSong, SongSource.DESK, 0);
+        }
+
+        /** 录音台的写法（J2）：来源 DESK、朝向差 0。 */
         public SongState(BlockPos pos, Song song, UUID recorder, RecPhase phase, long phaseStartedAtServerMs, SongLimits limits) {
-            this(pos, song, recorder, phase, phaseStartedAtServerMs, limits.maxTracks(), limits.maxTrackSeconds(), limits.maxBytesPerSong());
+            this(pos, song, recorder, phase, phaseStartedAtServerMs, limits, SongSource.DESK, 0);
+        }
+
+        /** 朝向差只取 90 的整数倍，0..270。 */
+        public static boolean validYawDelta(int d) {
+            return d == 0 || d == 90 || d == 180 || d == 270;
         }
 
         /** 不带上限的写法（测试用）：按默认上限。 */

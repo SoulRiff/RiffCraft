@@ -44,7 +44,7 @@ public final class DiscStore {
     public DiscStore(Path root, SongStore.Mover mover) {
         this.root = root;
         this.mover = mover;
-        this.songs = new SongStore(root, mover);
+        this.songs = new SongStore(root, mover).readOnly();   // 快照只读：只有 staging 写，整目录改名进来
         this.staging = new SongStore(root.resolve(STAGING), mover);
         try {
             deleteTree(root.resolve(STAGING));
@@ -53,7 +53,7 @@ public final class DiscStore {
         }
     }
 
-    /** 给 TrackServer 读音轨用。只读：别对它调用 save / write* / deleteTrack / orphan。 */
+    /** 给 TrackServer 读音轨用。只读视图：save / write* / deleteTrack / orphan 都抛 UnsupportedOperationException。 */
     public SongStore tracks() { return songs; }
 
     // ---------- 写：刻录 / 导入 / 删除 ----------

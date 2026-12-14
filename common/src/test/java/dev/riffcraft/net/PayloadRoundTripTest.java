@@ -232,6 +232,8 @@ class PayloadRoundTripTest {
             SongPayloads.SongState.CODEC.encode(b, ok);
             b.writerIndex(n - tailLength(ok));
             for (int v : bad) net.minecraft.network.VarInt.write(b, v);
+            net.minecraft.network.VarInt.write(b, 0);   // 来源 DESK
+            net.minecraft.network.VarInt.write(b, 0);   // 朝向差 0
             assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.SongState.CODEC.decode(b),
                     java.util.Arrays.toString(bad));
         }
@@ -244,7 +246,34 @@ class PayloadRoundTripTest {
         net.minecraft.network.VarInt.write(b, st.maxTracks());
         net.minecraft.network.VarInt.write(b, st.maxTrackSeconds());
         net.minecraft.network.VarInt.write(b, st.maxBytesPerSong());
+        net.minecraft.network.VarInt.write(b, st.source().ordinal());
+        net.minecraft.network.VarInt.write(b, st.yawDelta());
         return b.readableBytes();
+    }
+
+    @Test
+    void songStateCarriesSourceAndYawDelta() {
+        Song song = Song.create(new UUID(1, 1), new UUID(9, 9));
+        var st = new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, 5L,
+                dev.riffcraft.jam.song.SongLimits.DEFAULTS, dev.riffcraft.api.SongSource.PLAYER, 270);
+        roundTrip(SongPayloads.SongState.CODEC, st);
+        ByteBuf buf = Unpooled.buffer();
+        SongPayloads.SongState.CODEC.encode(buf, st);
+        var back = SongPayloads.SongState.CODEC.decode(buf);
+        assertEquals(dev.riffcraft.api.SongSource.PLAYER, back.source());
+        assertEquals(270, back.yawDelta());
+        // 旧构造器默认录音台、朝向差 0
+        var old = new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, -1L);
+        assertEquals(dev.riffcraft.api.SongSource.DESK, old.source());
+        assertEquals(0, old.yawDelta());
+        // 朝向差只接受 0 / 90 / 180 / 270：把末尾的 270 换成 45
+        ByteBuf bad = Unpooled.buffer();
+        SongPayloads.SongState.CODEC.encode(bad, st);
+        bad.writerIndex(bad.writerIndex() - 2);   // 270 的 VarInt 占 2 字节
+        net.minecraft.network.VarInt.write(bad, 45);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.SongState.CODEC.decode(bad));
+        assertThrows(IllegalArgumentException.class, () -> new SongPayloads.SongState(DESK, song, null,
+                SongPayloads.RecPhase.IDLE, -1L, dev.riffcraft.jam.song.SongLimits.DEFAULTS, dev.riffcraft.api.SongSource.DESK, 45));
     }
 
     @Test

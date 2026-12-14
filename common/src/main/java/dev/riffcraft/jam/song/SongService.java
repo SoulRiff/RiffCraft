@@ -3,12 +3,14 @@ package dev.riffcraft.jam.song;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.api.PlayingSong;
 import dev.riffcraft.api.RecordedTrack;
+import dev.riffcraft.api.SongSource;
 import dev.riffcraft.api.event.RiffEvents;
 import dev.riffcraft.api.event.SongPlaybackEvent;
 import dev.riffcraft.api.event.TrackRecordedEvent;
 import dev.riffcraft.block.DeskRec;
 import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.jam.disc.DiscService;
+import dev.riffcraft.jam.disc.DiscSnapshot;
 import dev.riffcraft.jam.disc.DiscStore;
 import dev.riffcraft.jam.disc.PlayerDiscHands;
 import dev.riffcraft.jam.net.ChunkAssembler;
@@ -107,6 +109,8 @@ public final class SongService implements SongServerSink {
     public static final long HEARTBEAT_MS = 2000;
     /** 被限速时各处理函数返回的原因（同一个对象，测试可以用 == 比）。 */
     public static final String RATE_LIMITED = "rate limited";
+    /** 对唱机发命令时的拒绝原因。 */
+    public static final String READ_ONLY = "read-only";
 
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
 
@@ -146,8 +150,17 @@ public final class SongService implements SongServerSink {
 
     // ───────────── 内部状态 ─────────────
 
+    /**
+     * 一个歌的来源（名字沿用 J2 的"录音台"）：kind = DESK 是可编辑的录音台；PLAYER 是唱机里的只读唱片快照
+     * （songId = 唱片 UUID，不进 bySong，开始时刻只在内存里，store 是快照库的只读视图）。
+     */
     private static final class Desk {
         final DeskKey key;
+        final SongSource kind;
+        /** 唱机朝向 − 录音时录音台朝向（0 / 90 / 180 / 270）；录音台恒为 0。 */
+        final int yawDelta;
+        /** 读这首歌音轨的库：录音台 = 歌库；唱机 = 唱片快照库（只读）。 */
+        final SongStore store;
         final UUID songId;
         Song song;
         RecordingPhase phase = RecordingPhase.IDLE;
@@ -162,8 +175,15 @@ public final class SongService implements SongServerSink {
         Boolean lampPlaying;
         DeskRec lampRec;
 
-        Desk(DeskKey key, Song song) {
+        Desk(DeskKey key, Song song, SongStore store) {
+            this(key, song, SongSource.DESK, 0, store);
+        }
+
+        Desk(DeskKey key, Song song, SongSource kind, int yawDelta, SongStore store) {
             this.key = key;
+            this.kind = kind;
+            this.yawDelta = yawDelta;
+            this.store = store;
             this.songId = song.id();
             this.song = song;
         }
@@ -209,7 +229,7 @@ public final class SongService implements SongServerSink {
         this.limits = limits;
         this.out = out;
         this.levels = levels;
-        this.tracks = new TrackServer(store, TrackServer.DEFAULT_CACHE_BYTES);
+        this.tracks = new TrackServer(TrackServer.DEFAULT_CACHE_BYTES);
     }
 
     /**
@@ -237,6 +257,78 @@ public final class SongService implements SongServerSink {
     /** 唱片快照库；服务器没接上（测试）时为 null。 */
     public DiscStore discs() { return discs; }
 
+    /** 测试用：接上唱片快照库（服务器里由 {@link #start} 接）。 */
+    void discs(DiscStore d) { discs = d; }
+
+    // ───────────── 唱机（J3） ─────────────
+
+    /**
+     * 唱机放入（或区块载入时带着）一张唱片：读快照，登记成只读来源。同一位置已有来源时先移除。
+     * playing = 在放：开始时刻 = now + {@link #COUNT_IN_LEAD_MS}（给客户端收状态、下载音轨的时间）。
+     * 广播状态，并在放的话发 SONG_PLAYBACK。快照永不改动：开始时刻只在内存里。
+     * @return OK；快照不在 = ABSENT；快照库没接上或读不出 = RETRY。
+     */
+    public Registration registerPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now) {
+        if (discs == null) return Registration.RETRY;
+        Optional<DiscSnapshot> snap;
+        try {
+            snap = discs.load(discId);
+        } catch (IOException e) {
+            RiffCraft.LOG.warn("Cannot load disc {} for record player {} (will retry): {}", discId, key.pos(), e.toString());
+            return Registration.RETRY;
+        }
+        if (snap.isEmpty()) return Registration.ABSENT;
+        Desk old = desks.get(key);
+        if (old != null) {
+            if (old.kind == SongSource.PLAYER) removePlayer(old, false);
+            else orphan(key);   // 录音台的位置被换成了唱机（非正常替换）：歌转孤立
+        }
+        DiscSnapshot ds = snap.get();
+        Song song = ds.song().withStartedAt(playing ? now + COUNT_IN_LEAD_MS : -1);
+        Desk d = new Desk(key, song, SongSource.PLAYER, SourceRotation.yawDelta(ds.deskFacing(), playerFacing),
+                discs.tracks());
+        desks.put(key, d);
+        broadcast(d);
+        playbackChanged(d, -1);
+        return Registration.OK;
+    }
+
+    /** 唱机取出唱片：告诉附近玩家这个来源没了，在放的话按停止处理，灯熄灭。快照不动。不是唱机时什么也不做。 */
+    public void ejectPlayer(DeskKey key) {
+        Desk d = desks.get(key);
+        if (d == null || d.kind != SongSource.PLAYER) return;
+        removePlayer(d, true);
+    }
+
+    /** 拿掉一个唱机来源。sendRemoved = 告诉附近玩家（替换成新唱片时不发，新状态马上就到）。 */
+    private void removePlayer(Desk d, boolean sendRemoved) {
+        if (sendRemoved) {
+            SongPayloads.SongRemoved gone = new SongPayloads.SongRemoved(d.key.pos());
+            for (UUID p : out.nearby(d.key)) out.send(p, gone);
+        }
+        desks.remove(d.key);
+        evictIfUnused(d.songId);
+        playbackGone(d);
+        // 唱机方块还在：灯熄灭（尽力而为，没写成也不重试——来源已经不在了）
+        try {
+            lamps.set(d.key, false, DeskRec.OFF);
+        } catch (RuntimeException e) {
+            RiffCraft.LOG.debug("Cannot update lamps of record player {}: {}", d.key, e.toString());
+        }
+    }
+
+    /** 这个位置的来源种类；没有来源为空。 */
+    public Optional<SongSource> sourceAt(DeskKey key) {
+        Desk d = desks.get(key);
+        return d == null ? Optional.empty() : Optional.of(d.kind);
+    }
+
+    /** 没有别的来源还在用这首歌（同一张唱片可能复制到两台唱机）时才逐出音轨缓存。 */
+    private void evictIfUnused(UUID songId) {
+        for (Desk o : desks.values()) if (o.songId.equals(songId)) return;
+        tracks.evictSong(songId);
+    }
+
     // ───────────── 刻录（J3） ─────────────
 
     /** 刻录唱片的出口（{@link DiscService#burn}）：null = 成功，否则是错误键。 */
@@ -257,7 +349,7 @@ public final class SongService implements SongServerSink {
         if (desks.containsKey(key)) orphan(key);
         Song song = Song.create(UUID.randomUUID(), leader);
         store.save(song);
-        Desk d = new Desk(key, song);
+        Desk d = new Desk(key, song, store);
         desks.put(key, d);
         bySong.put(song.id(), d);
         broadcast(d);
@@ -292,7 +384,7 @@ public final class SongService implements SongServerSink {
                 RiffCraft.LOG.warn("Cannot save re-based song {}: {}", songId, e.toString());
             }
         }
-        Desk d = new Desk(key, song);
+        Desk d = new Desk(key, song, store);
         desks.put(key, d);
         bySong.put(songId, d);
         publishPlaying();   // 区块载入不是走带变化：只更新快照，不发事件
@@ -320,6 +412,10 @@ public final class SongService implements SongServerSink {
     public void orphan(DeskKey key) {
         Desk d = desks.get(key);
         if (d == null) return;
+        if (d.kind == SongSource.PLAYER) {   // 唱机没有可孤立的歌：按取出处理，快照不动
+            removePlayer(d, true);
+            return;
+        }
         abandon(d);
         SongPayloads.SongRemoved gone = new SongPayloads.SongRemoved(key.pos());
         for (UUID p : out.nearby(key)) out.send(p, gone);
@@ -335,7 +431,7 @@ public final class SongService implements SongServerSink {
     }
 
     /**
-     * 录音台所在区块卸载：只从内存里拿掉，歌留在原处（区块再载入时方块实体会重新登记）。
+     * 录音台 / 唱机所在区块卸载：只从内存里拿掉，歌留在原处（区块再载入时方块实体会重新登记）。
      * 进行中的录音作废（录音者已经不在附近了）；songId 不符（该位置已换成别的歌）时什么也不做。
      */
     public void unregister(DeskKey key, UUID songId) {
@@ -343,13 +439,13 @@ public final class SongService implements SongServerSink {
         if (d == null || !d.songId.equals(songId)) return;
         abandon(d);
         desks.remove(key);
-        bySong.remove(d.songId);
-        tracks.evictSong(d.songId);
+        if (bySong.get(d.songId) == d) bySong.remove(d.songId);
+        evictIfUnused(d.songId);
         publishPlaying();   // 区块卸载不是走带变化：只更新快照，不发事件
     }
 
     /**
-     * 红石控制（不受权限限制）：powered = 上升沿 → 播放；false = 下降沿 → 停止。
+     * 红石控制（不受权限限制，录音台和唱机都适用）：powered = 上升沿 → 播放；false = 下降沿 → 停止。
      * 与按键 PLAY / STOP 走同一套 {@link #play} / {@link #stop}。
      * @return true = 执行了（已广播；已经在放 / 已经停着也算）。
      */
@@ -402,6 +498,7 @@ public final class SongService implements SongServerSink {
         if (v == null || !v.online()) return "offline";
         Desk d = desks.get(new DeskKey(v.dim(), c.pos()));
         if (d == null) return "no desk";
+        if (d.kind == SongSource.PLAYER) return READ_ONLY;   // 唱机里是只读快照：任何命令都不接
         if (!within(d, v, NEAR_RANGE)) return "too far";
         Song s = d.song;
         if (!SongPermissions.allowed(s, a.id(), a.op(), c.op(), c.target())) return "denied";
@@ -676,15 +773,27 @@ public final class SongService implements SongServerSink {
 
     // ───────────── 下发音轨 ─────────────
 
-    /** 回复 TrackDataBegin + 全部分块（见 {@link TrackServer}：缓存已校验的数据，10 秒内重复请求拒绝）。只服务录音台 64 格内的玩家。 */
+    /** 回复 TrackDataBegin + 全部分块（见 {@link TrackServer}：缓存已校验的数据，10 秒内重复请求拒绝）。只服务来源 64 格内的玩家。 */
     public String trackRequest(Actor a, PlayerView v, TrackRequest r, long now) {
         if (!rates(a.id()).requests.allow(now)) return RATE_LIMITED;
         Desk d = bySong.get(r.songId());
-        if (d == null) return "no such song";
+        if (d == null) {
+            // 唱机不进 bySong（同一张唱片可以在几台唱机里）：找 64 格内放着这张唱片的那台
+            boolean any = false;
+            for (Desk o : desks.values()) {
+                if (o.kind != SongSource.PLAYER || !o.songId.equals(r.songId())) continue;
+                any = true;
+                if (within(o, v, NEAR_RANGE)) {
+                    d = o;
+                    break;
+                }
+            }
+            if (d == null) return any ? "too far" : "no such song";
+        }
         if (!within(d, v, NEAR_RANGE)) return "too far";
         TrackMeta t = find(d.song, r.trackId());
         if (t == null) return "no such track";
-        return tracks.serve(a.id(), d.songId, t, now, out::send);
+        return tracks.serve(a.id(), d.store, d.songId, t, now, out::send);
     }
 
     // ───────────── tick / 下线 ─────────────
@@ -780,8 +889,14 @@ public final class SongService implements SongServerSink {
         return null;
     }
 
-    /** 保存并换上新歌；保存失败时保持旧歌，返回原因。 */
+    /** 保存并换上新歌；保存失败时保持旧歌，返回原因。唱机不落盘：快照不可变，开始时刻只在内存里（F11）。 */
     private String commit(Desk d, Song next) {
+        if (d.kind == SongSource.PLAYER) {
+            long before = d.song.startedAtServerMs();
+            d.song = next;
+            playbackChanged(d, before);
+            return null;
+        }
         try {
             store.save(next);
         } catch (RuntimeException e) {
@@ -860,7 +975,7 @@ public final class SongService implements SongServerSink {
 
     private SongState state(Desk d) {
         return new SongState(d.key.pos(), d.song, d.recorder, d.phase.wire(), d.phase == RecordingPhase.IDLE ? -1 : d.phaseStart,
-                limits.get());
+                limits.get(), d.kind, d.yawDelta);
     }
 
     /** 录音阶段 → 方块状态 rec。 */

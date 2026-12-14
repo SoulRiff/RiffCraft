@@ -35,11 +35,11 @@ class TrackServerTest {
     void lruWithinByteCap() {
         SongStore store = new SongStore(dir);
         TrackMeta a = write(store, 1000, false), b = write(store, 1000, false), c = write(store, 1000, false);
-        TrackServer ts = new TrackServer(store, 2 * a.bytes() + 100);
-        assertNotNull(ts.transfer(SONG, a));
-        assertNotNull(ts.transfer(SONG, b));
-        assertNotNull(ts.transfer(SONG, a));   // a 变成最近用过
-        assertNotNull(ts.transfer(SONG, c));   // 挤掉 b
+        TrackServer ts = new TrackServer(2 * a.bytes() + 100);
+        assertNotNull(ts.transfer(store, SONG, a));
+        assertNotNull(ts.transfer(store, SONG, b));
+        assertNotNull(ts.transfer(store, SONG, a));   // a 变成最近用过
+        assertNotNull(ts.transfer(store, SONG, c));   // 挤掉 b
         assertEquals(2, ts.cachedTracks());
         assertTrue(ts.isCached(SONG, a.id()));
         assertFalse(ts.isCached(SONG, b.id()));
@@ -51,8 +51,8 @@ class TrackServerTest {
     void oversizedTransferServedButNotCached() {
         SongStore store = new SongStore(dir);
         TrackMeta a = write(store, 1000, false);
-        TrackServer ts = new TrackServer(store, 10);
-        assertNotNull(ts.transfer(SONG, a));
+        TrackServer ts = new TrackServer(10);
+        assertNotNull(ts.transfer(store, SONG, a));
         assertEquals(0, ts.cachedTracks());
     }
 
@@ -60,8 +60,8 @@ class TrackServerTest {
     void hashMismatchIsNotServedOrCached() {
         SongStore store = new SongStore(dir);
         TrackMeta bad = write(store, 1000, true);
-        TrackServer ts = new TrackServer(store, 1 << 20);
-        assertNull(ts.transfer(SONG, bad));
+        TrackServer ts = new TrackServer(1 << 20);
+        assertNull(ts.transfer(store, SONG, bad));
         assertEquals(0, ts.cachedTracks());
     }
 
@@ -69,8 +69,8 @@ class TrackServerTest {
     void evictSongDropsOnlyThatSong() {
         SongStore store = new SongStore(dir);
         TrackMeta a = write(store, 100, false);
-        TrackServer ts = new TrackServer(store, 1 << 20);
-        ts.transfer(SONG, a);
+        TrackServer ts = new TrackServer(1 << 20);
+        ts.transfer(store, SONG, a);
         ts.evictSong(new UUID(6, 6));
         assertEquals(1, ts.cachedTracks());
         ts.evictSong(SONG);
@@ -82,15 +82,15 @@ class TrackServerTest {
     void duplicateWindowAndPrune() {
         SongStore store = new SongStore(dir);
         TrackMeta a = write(store, 100, false);
-        TrackServer ts = new TrackServer(store, 1 << 20);
+        TrackServer ts = new TrackServer(1 << 20);
         List<Object> sent = new ArrayList<>();
         UUID p = new UUID(1, 1);
-        assertNull(ts.serve(p, SONG, a, 0, (who, msg) -> sent.add(msg)));
-        assertEquals("duplicate request", ts.serve(p, SONG, a, 9_999, (who, msg) -> sent.add(msg)));
+        assertNull(ts.serve(p, store, SONG, a, 0, (who, msg) -> sent.add(msg)));
+        assertEquals("duplicate request", ts.serve(p, store, SONG, a, 9_999, (who, msg) -> sent.add(msg)));
         ts.prune(10_000);
         assertEquals(0, ts.recentRequests());
         ts.forget(p);
-        assertNull(ts.serve(p, SONG, a, 10_000, (who, msg) -> sent.add(msg)));
+        assertNull(ts.serve(p, store, SONG, a, 10_000, (who, msg) -> sent.add(msg)));
         ts.forget(p);
         assertEquals(0, ts.recentRequests());
     }
