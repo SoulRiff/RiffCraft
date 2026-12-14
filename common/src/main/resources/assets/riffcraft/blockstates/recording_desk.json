@@ -1,34 +1,371 @@
 {
- "variants": {
-  "facing=north,powered=false": {
-   "model": "riffcraft:block/recording_desk"
+ "multipart": [
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell0"
+   }
   },
-  "facing=north,powered=true": {
-   "model": "riffcraft:block/recording_desk"
+  {
+   "when": {
+    "facing": "north",
+    "cell": "1"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell1"
+   }
   },
-  "facing=east,powered=false": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 90
+  {
+   "when": {
+    "facing": "north",
+    "cell": "2"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell2"
+   }
   },
-  "facing=east,powered=true": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 90
+  {
+   "when": {
+    "facing": "north",
+    "cell": "3"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell3"
+   }
   },
-  "facing=south,powered=false": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 180
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_on"
+   }
   },
-  "facing=south,powered=true": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 180
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_off"
+   }
   },
-  "facing=west,powered=false": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 270
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_on"
+   }
   },
-  "facing=west,powered=true": {
-   "model": "riffcraft:block/recording_desk",
-   "y": 270
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0",
+    "rec": "off|count_in|uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_off"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_amber_off"
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell0",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "1"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell1",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "2"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell2",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "3"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell3",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_on",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_off",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_on",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0",
+    "rec": "off|count_in|uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_off",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_amber_off",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell0",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "1"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell1",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "2"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell2",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "3"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell3",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_on",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_off",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_on",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0",
+    "rec": "off|count_in|uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_off",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_amber_off",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell0",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "1"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell1",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "2"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell2",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "3"
+   },
+   "apply": {
+    "model": "riffcraft:block/recording_desk_cell3",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "playing": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_on",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "playing": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_play_off",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "recording"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_on",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0",
+    "rec": "off|count_in|uploading"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_rec_off",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "cell": "0"
+   },
+   "apply": {
+    "model": "riffcraft:part/desk_lamp_amber_off",
+    "y": 270
+   }
   }
- }
+ ]
 }
