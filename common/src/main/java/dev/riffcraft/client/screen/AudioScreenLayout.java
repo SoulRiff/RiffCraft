@@ -55,4 +55,18 @@ public record AudioScreenLayout(boolean compact, int rowCap, int meterY, int dev
     }
 
     public int bottom() { return testY + 20; }
+
+    /** 滚动视口的顶边：标题（y=6）固定在上面不滚，下面的全部内容都在视口里滚。 */
+    static final int VIEW_TOP = 17;
+    /** 底部信息区最多几行：WASAPI 状态（紧凑时）、延迟、在用设备、警告/状态、蓝牙提示、回声提示、平台提示。 */
+    static final int MAX_INFO_LINES = 7;
+    static final int INFO_LINE = 11;
+
+    /** 视口底边（窗口底）。 */
+    public int viewBottom(int height) { return height; }
+
+    /** 内容最下面（含底部信息区 infoLines 行，最后一行文字下面留 4 像素）。 */
+    public int contentBottom(int infoLines) {
+        return infoY + Math.max(1, infoLines) * INFO_LINE + 2;
+    }
 }
