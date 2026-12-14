@@ -74,6 +74,12 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     /** 主格缺格时是否按旧方块处理（补格或保持只有主格），默认否；只有录音台（J2 的单格旧存档）覆盖。 */
     protected boolean legacy(Level level, BlockPos main) { return false; }
 
+    /** 旧方块（{@link #legacy}）的缺格刚在 tick 里补上之后调用（例如录音台写 multi 标记），默认什么都不做。 */
+    protected void filled(ServerLevel level, BlockPos main, BlockState mainState) {}
+
+    /** 旧方块缺的格子被占、只能保持只有主格时调用（例如录音台打一次日志），默认什么都不做。 */
+    protected void keptLone(ServerLevel level, BlockPos main) {}
+
     public int cell(BlockState state) { return state.getValue(cellProperty()); }
 
     /** 交互都转发到主格：给任一格的状态和坐标，返回主格坐标（不是多方块时原样返回）。 */
@@ -141,8 +147,10 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
                     BlockPos p = shape.cellPos(pos, f, i);
                     if (!w.isCell(p, f, i)) level.setBlock(p, state.setValue(cellProperty(), i), Block.UPDATE_ALL);
                 }
+                filled(level, pos, state);
             }
-            case OK, KEEP_LONE -> { }
+            case KEEP_LONE -> keptLone(level, pos);
+            case OK -> { }
         }
     }
 

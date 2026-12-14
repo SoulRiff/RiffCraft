@@ -7,8 +7,8 @@ SETS 里每一套都有 kind，按 kind 找 RENDERERS 里的渲染函数：
 - "items"：16×16 物品贴图放大比较（和原版贴图并排一张、放在物品栏格子里一张）；带 label_colors 时再出一张
   "16 种标签颜色并排"（§19）。我们的物品写物品模型（按 layer0、layer1… 叠起来，layer1 按默认标签色染色，和游戏一样），
   原版的写贴图。
-- "blocks"（Task 4 起）：多方块整套摆设的场景，每个场景出正面、斜上方、暗处三张，外加一张旁边站着玩家的对照图
-  （见下面 kind = "blocks" 一节）。套装由各设备的生成器用 register() 登记。
+- "blocks"（Task 4 起）：多方块整套摆设的场景，每个场景出正面、斜上方、暗处三张，外加一张旁边站着玩家的对照图；
+  带 compare 时再出一张和已有设备并排的比例对照（见下面 kind = "blocks" 一节）。套装由各设备的生成器用 register() 登记。
 
 原版贴图只在出图时从本机 Gradle 缓存里的 Minecraft 客户端 jar 读取（不复制进仓库）；
 找不到时用 RIFF_VANILLA_JAR 指定 jar 路径，否则原版位置画一个问号格。
@@ -198,7 +198,7 @@ def _label_grid(ref, cols=8, zoom=10):
 # 部件的变换把部件坐标（以它的转轴为原点）换到整套的世界坐标，用 pose(...) 写；整套坐标以主格为 0–16。
 # 每个设备的生成器 import 时调用 register(套名, {"kind": "blocks", "scenes": [...]}) 登记，模块名写进 SET_MODULES。
 
-SET_MODULES = ()          # 登记方块套装的生成器模块（例如 "gen_turntable"）；命令行和 render() 出图前先 import
+SET_MODULES = ("gen_desk",)   # 登记方块套装的生成器模块；命令行和 render() 出图前先 import
 
 _DIR = {"north": (0, 0, -1), "east": (1, 0, 0), "south": (0, 0, 1), "west": (-1, 0, 0)}
 _CCW = {"north": "west", "west": "south", "south": "east", "east": "north"}       # 观众的右手边
@@ -213,6 +213,8 @@ def register(name, spec):
 
 
 def _load_modules():
+    # 命令行运行时本模块叫 __main__：让生成器里的 "import preview_sets" 拿到同一个模块，登记到同一份 SETS
+    sys.modules.setdefault("preview_sets", sys.modules[__name__])
     for m in SET_MODULES:
         __import__(m)
 
@@ -247,6 +249,15 @@ def pose(offset, yaw=0.0, pitch=0.0):
         y, z = y * cp - z * sp, y * sp + z * cp
         x, z = x * cy + z * sy, -x * sy + z * cy
         return (x + offset[0], y + offset[1], z + offset[2])
+    return t
+
+
+def place(offset, scale=1.0):
+    """比例对照里摆一个别的模型：按 scale 绕模型中心 (8, 8, 8) 缩放、底面仍贴地，再平移 offset（整套坐标）。
+    scale = 0.5 就是 PedalBlockRenderer 在世界里画效果器的样子。"""
+    def t(p):
+        x, y, z = p
+        return ((x - 8) * scale + 8 + offset[0], y * scale + offset[1], (z - 8) * scale + 8 + offset[2])
     return t
 
 
@@ -315,9 +326,10 @@ def _cam(facing, x, y, z):
 VIEWS = (("front", (0.0, 0.0, -1.0), False), ("above", (0.55, 0.75, -1.0), False), ("dark", (0.55, 0.75, -1.0), True))
 
 
-def render_set(name, scenes, size=640):
+def render_set(name, scenes, size=640, compare=()):
     """每个场景出正面、斜上方、暗处三张，外加第一个场景旁边站着 1.8 格高玩家色块的对照图。
-    返回 PIL 图，im.info["view"] 是 "<场景>_<视角>" 或 "player"。"""
+    compare（[(模型 id, place(...) 变换)]）不为空时再出一张比例对照："scale"——第一个场景 + 玩家 + 这些已有设备并排。
+    返回 PIL 图，im.info["view"] 是 "<场景>_<视角>"、"player" 或 "scale"。"""
     import preview as PV
     out = []
     for sc in scenes:
@@ -333,12 +345,18 @@ def render_set(name, scenes, size=640):
     im = PV.bg(PV.render(faces, _cam(f, 0.35, 0.25, -1.0), size=size), BG)
     im.info["view"] = "player"
     out.append(im)
+    if compare:
+        for ref, transform in compare:
+            faces += PV.collect_faces(PV.load_model(ref), transform)
+        im = PV.bg(PV.render(faces, _cam(f, 0.35, 0.25, -1.0), size=size * 3 // 2), BG)
+        im.info["view"] = "scale"
+        out.append(im)
     return out
 
 
 def render_blocks(name, spec, out):
     paths = []
-    for im in render_set(name, spec["scenes"]):
+    for im in render_set(name, spec["scenes"], compare=spec.get("compare", ())):
         p = os.path.join(out, f"j3_{name}_{im.info['view']}.png")
         im.save(p)
         paths.append(p)

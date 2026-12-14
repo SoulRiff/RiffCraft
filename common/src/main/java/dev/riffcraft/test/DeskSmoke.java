@@ -110,13 +110,14 @@ public final class DeskSmoke {
         return true;
     }
 
-    /** 玩家周围 {@link #SEARCH} 格内最近的录音台。 */
+    /** 玩家周围 {@link #SEARCH} 格内最近的录音台（主格）。 */
     private static BlockPos findDesk(Minecraft mc) {
         BlockPos at = mc.player.blockPosition();
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
         for (BlockPos p : BlockPos.betweenClosed(at.offset(-SEARCH, -SEARCH, -SEARCH), at.offset(SEARCH, SEARCH, SEARCH))) {
-            if (!(mc.level.getBlockState(p).getBlock() instanceof RecordingDeskBlock)) continue;
+            var s = mc.level.getBlockState(p);
+            if (!(s.getBlock() instanceof RecordingDeskBlock) || s.getValue(RecordingDeskBlock.CELL) != 0) continue;   // 只认主格
             double d = p.distSqr(at);
             if (d < bestD) {
                 bestD = d;

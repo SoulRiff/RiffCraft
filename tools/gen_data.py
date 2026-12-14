@@ -26,8 +26,9 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 
 # ------------------------------------------------------------------ 掉落表
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
-               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger", "recording_desk"]
+               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
+MULTI_DROP = ["recording_desk"]                          # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
 
@@ -47,6 +48,7 @@ def loot_self(block, lower_only=False, main_only=False):
 def loot_tables():
     out = {b: loot_self(b) for b in SIMPLE_DROP}
     out.update({b: loot_self(b, lower_only=True) for b in TALL_DROP})
+    out.update({b: loot_self(b, main_only=True) for b in MULTI_DROP})
     return out
 
 

@@ -1,22 +1,37 @@
 #!/usr/bin/env python3
 """
-J2 录音台（"四轨录音台"）：参考台式 4 轨卡带多轨录音机 / 小调音台，生成方块模型 + 贴图 + LabPBR。
+录音台整套摆设（J3 §18，2 宽 × 2 高）：J2 的 4 轨机（"TAPEWELL TW-4"）原样居中坐在真实高度的录音桌上，两侧各一只放大的监听音箱。
 与其他设备同一套（tools/models/gear.py：0.5 单位一格的格子层 → 细分质感 → _n/_s 贴图），不手画。
 由 gen_gear.main() 调用（它会先清空 gear/gen 贴图目录，所以录音台必须跟着它一起重新生成）：
     python3 tools/gen_gear.py
+审美关卡预览：python3 tools/preview_sets.py desk --out docs/preview
 
-尺寸来源（只用公开的规格文字，没有下载或描摹任何图片）：
+比例（§18）：家具按真实高度（1 格 = 1 m），器材按放大倍数 MM_PER_UNIT ≈ 26.2 mm/单位（约 2.4 倍），4 轨机和音箱共用。
+
+4 轨机（J2 几何原样沿用，只平移；尺寸只用公开的规格文字，没有下载或描摹任何图片）：
 - TASCAM 424MKIII 用户手册"Specifications"页：外形 419 × 115 × 357 mm（W × H × D），4.9 kg。
   https://www.manualsdir.com/manuals/216431/tascam-424mkiii.html?page=44
 - Sound On Sound 评测 "Tascam 424 MkIII & 414 MkII"：每个通道条末端是声像旋钮 + 50 mm 推子；
   柱状电平表在显示窗下方，只显示 1–4 轨和立体声总线；走带键是轻触按键。
   https://www.soundonsound.com/reviews/tascam-424-mkiii-414-mkii
-规格里没有写面板分区，分区按任务给的典型台式 4 轨：推子在前、走带键在右、电平表窗在后。
+  规格里没有写面板分区，分区按任务给的典型台式 4 轨：推子在前、走带键在右、电平表窗在后。
+  换算：宽 419 mm → 16 单位（MM_PER_UNIT = 419 / 16）；深 357 mm → 13.6 → 13.5 单位；后沿高 115 mm → 4.4 → 4.5 单位。
+  前沿高度规格没给，取 2.5 单位（构建者取值），台面分四级台阶向后升高（对齐 0.5 格，不用旋转元素）。
+  50 mm 推子行程 ≈ 1.9 单位 → 推子槽画 2 单位长。
 
-换算：宽 419 mm → 16 单位（1 单位 ≈ 26 mm）；深 357 mm → 13.6 → 13.5 单位；后沿高 115 mm → 4.4 → 4.5 单位。
-前沿高度规格没给，取 2.5 单位，台面分四级台阶向后升高（像调音台那样略微倾斜；台阶对齐 0.5 格，不用旋转元素）。
-50 mm 推子行程 ≈ 1.9 单位 → 推子槽画 2 单位长。
+监听音箱（方形 5 英寸近场监听）：
+- Fostex PM0.5d 官方规格页（fostex.jp）：270 (H) × 165 (W) × 215 (D) mm；5 英寸锥盆低音 + 3/4 英寸软球顶高音。
+  https://www.fostex.jp/?p=18725
+  换算：宽 165 → 6.3 → 6.5 单位；高 270 → 10.3 → 10 单位（取用户认可的正视示意图的 10）；深 215 → 8.2 → 8 单位。
+  5 英寸低音框约 4.8 单位，画成 4.5 单位的圆（9 格，居中对得上 0.5 格）；高音 3/4 英寸 ≈ 0.7 单位，放大画成 1.5 单位的圆环（看得清）。
+  面板上的电源灯、品牌字的位置：构建者取值。向内转角用 0.5 单位的台阶近似（外侧 1 单位、中间 4.5、内侧 1 单位各退 0.5），不用旋转元素。
+
+录音桌（家具，按真实尺寸）：
+- 高 0.75 m（常见工作台高度）→ 12 单位；2 格宽（2 m）、1 格深（放得下 4 轨机 13.5 单位的深度）。
+- 桌面板厚 1 单位、两侧深灰钢管桌腿（前后立柱 + 底横梁 + 上横梁）、后挡板：构建者取值。
+
 名字是致敬名 "TAPEWELL TW-4"，不用任何真实品牌、型号或 logo。
+整套坐标系（tools/models/gear.py 的约定）：朝北、主格 x 0…16（观众左手边），格 1 在 x −16…0，上排 y 16…32。
 """
 import json
 import os
@@ -27,6 +42,8 @@ sys.path.insert(0, HERE)
 from models import gear as Gr  # noqa: E402
 
 DESK_ID = "recording_desk"
+MM_PER_UNIT = 419 / 16              # 4 轨机宽 419 mm → 16 单位；音箱同一倍数
+FOUR_TRACK_OFFSET = (-8, 12, 0)     # J2 4 轨机（格内 x 0…16）→ 整套正中、坐在桌面上
 BRAND = "TAPEWELL"
 MODEL = "TW-4"
 
@@ -64,6 +81,13 @@ CASSETTE = (10.5, 15.5, 6.5, 9.5)   # u0, u1, z0, z1（卡带仓门，在 EQ 区
 COUNTER = (11.0, 15.0, 10.5, 12.0)  # 计数器显示窗（u0, u1, z0, z1）
 METER = (0.5, 10.0)                 # 电平表窗 u 范围（立在电平表桥的前立面上）
 METER_Y = (3.5, 4.5)
+# 电平表灯段（细节层像素，每单位 Gr.PX = 8）：6 行各 1 像素高（上下留 1 像素窗框），每隔 1 像素一段
+METER_ROWS = 6
+METER_PX0 = 5                                         # 第一段的 x（窗左框 4 像素 + 1）
+METER_PX_STEP = 2
+METER_SEGMENTS = (int((METER[1] - METER[0]) * 8) - 5 - METER_PX0 + METER_PX_STEP - 1) // METER_PX_STEP   # 到右框前
+METER_YELLOW_FROM = next(k for k in range(METER_SEGMENTS) if k / (METER_SEGMENTS - 1) > 0.65)
+METER_RED_FROM = next(k for k in range(METER_SEGMENTS) if k / (METER_SEGMENTS - 1) > 0.85)
 
 ALL6 = ("north", "south", "east", "west", "up", "down")
 
@@ -119,7 +143,7 @@ def _bridge_tier(img, z1):
 
 
 def _meter_face():
-    """电平表窗（正面）：4 轨 + 左右总线共 6 条横向 LED 柱，左低右高：绿 → 黄 → 红。"""
+    """电平表窗（正面）：4 轨 + 左右总线共 6 条横向 LED 柱，全灭（暗色灯段）；亮的灯段由 BER 按 METER_ORIGINS 盖上去。"""
     W, Hh = METER[1] - METER[0], METER_Y[1] - METER_Y[0]
     cw = int(W * 2)
 
@@ -130,22 +154,22 @@ def _meter_face():
     img = Gr.face(W, Hh, paint)
     px = img.load()
     cv = img.info["pbr"]
-    # 细节层上画 6 条 LED 柱（每条 1 像素高，上下各留 1 像素窗框），亮到不同长度
-    levels = (0.7, 0.55, 0.8, 0.45, 0.75, 0.72)
-    x0, x1 = int(Gr.PX) // 2 + 1, int(W * Gr.PX) - int(Gr.PX) // 2 - 1
-    for row, lv in enumerate(levels):
-        y = 1 + row
-        for x in range(x0, x1, 2):
-            t = (x - x0) / (x1 - x0)
-            col = LED_R if t > 0.85 else LED_Y if t > 0.65 else LED_G
-            on = t <= lv
-            px[x, y] = (col if on else Gr.shade(col, 0.25)) + (255,)
-            cv.set(x, y, "led_on" if on else "glass", 130)
+    for row in range(METER_ROWS):
+        for k in range(METER_SEGMENTS):
+            x, y = METER_PX0 + METER_PX_STEP * k, 1 + row
+            col = _meter_colour(k)
+            px[x, y] = Gr.shade(col, 0.25) + (255,)
+            cv.set(x, y, "glass", 130)
     return img
 
 
+def _meter_colour(k):
+    """第 k 段的颜色：左低右高，绿 → 黄 → 红（和 J2 一样按位置 85% / 65% 分界）。"""
+    return LED_R if k >= METER_RED_FROM else LED_Y if k >= METER_YELLOW_FROM else LED_G
+
+
 def _cassette_top():
-    """卡带仓门：灰框 + 深色透明窗，窗里两个卷盘（孔）和磁带。"""
+    """卡带仓门：灰框 + 深色透明窗，窗里两卷磁带（棕色圆盘）。卷盘轴是会转的部件（part/desk_reel，BER 画），不画在这里。"""
     u0, u1, z0, z1 = CASSETTE
     W, D = u1 - u0, z1 - z0
     cw, ch = int(W * 2), int(D * 2)
@@ -155,11 +179,11 @@ def _cassette_top():
             return ((84, 86, 92), "plastic", 132)
         return ((26, 24, 22), "glass", 124)
     img = Gr.face(W, D, paint)
-    # 窗里的磁带卷：左卷绕得多、右卷绕得少（棕色圆盘），中间白色卷盘轴
-    for cu, r in ((W * 0.3, 9), (W * 0.7, 6)):
-        _disc(img, cu * Gr.PX, D / 2 * Gr.PX, r, (92, 64, 44), "matte", 126)
-        _disc(img, cu * Gr.PX, D / 2 * Gr.PX, 3, (214, 210, 200), "plastic", 136)
-        _disc(img, cu * Gr.PX, D / 2 * Gr.PX, 1, (20, 20, 20), "plastic", 120)
+    # 左卷绕得多、右卷绕得少；圆心和卷盘轴的转轴对齐（贴图 u = 观众从左到右，v = z1 − z）
+    for (x, _, z), r in zip(REEL_PIVOTS, (9, 6)):
+        cu = 8 - x - u0                       # 整套 x → J2 的 x（+8）→ u = 16 − x
+        _disc(img, cu * Gr.PX, (z1 - z) * Gr.PX, r, (92, 64, 44), "matte", 126)
+        _disc(img, cu * Gr.PX, (z1 - z) * Gr.PX, 2, (40, 30, 22), "matte", 120)
     return img
 
 
@@ -197,7 +221,8 @@ def _front_face():
     return img
 
 
-def textures():
+def four_track_textures():
+    """J2 4 轨机的贴图（键名和 four_track_elements 对应）。"""
     extras = (_fader_tier, _knob_tier, _pan_tier, _bridge_tier)
     t = {f"tier{k}": _top(z0, z1, extras[k]) for k, (z0, z1, _) in enumerate(TIERS)}
     t.update({
@@ -218,7 +243,8 @@ def textures():
     return t
 
 
-def elements():
+def four_track_elements():
+    """J2 4 轨机的几何（格内坐标 x 0…16，朝北），J3 原样沿用、只平移 FOUR_TRACK_OFFSET。"""
     els = []
     # 机身：四级台阶
     for k, (z0, z1, top) in enumerate(TIERS):
@@ -441,23 +467,251 @@ def panel():
     gen_gear.write_panel(DESK_ID, Gr.write_texture(img), (0, 0, PANEL_W, PANEL_H), knob, rects=rects)
 
 
-def _blockstate():
-    """朝向 × 红石信号：信号只用于检测边沿，外观不变。"""
-    v = {}
-    for f, r in (("north", 0), ("east", 90), ("south", 180), ("west", 270)):
-        for p in ("false", "true"):
-            v[f"facing={f},powered={p}"] = {"model": f"{Gr.MOD}:block/{DESK_ID}"} | ({"y": r} if r else {})
-    path = os.path.join(Gr.ASSETS, "blockstates", DESK_ID + ".json")
+# ------------------------------------------------------------------ J3 整套摆设（§18）
+# 下面的坐标都是整套坐标系（朝北；主格 x 0…16 在观众左手边，格 1 在 x −16…0；上排 y 16…32）。
+
+TABLE_TOP = 12                      # 录音桌 0.75 m
+TABLE_SLAB = 1                      # 桌面板厚
+WOOD = (150, 106, 66)               # 橡木色桌面
+WOOD_GRAIN = (132, 92, 56)
+WOOD_EDGE = (112, 78, 48)           # 桌面前沿封边（略深）
+FRAME = (52, 54, 58)                # 深灰钢管桌腿
+BACKBOARD = (44, 46, 50)
+
+SPEAKER_W, SPEAKER_H, SPEAKER_D = 6.5, 10, 8
+SPEAKER_Z = 3                       # 音箱最靠前的那一条（外侧）的前沿
+# 向内转：从外侧到内侧的三条（宽度），每条比外侧那条退后 0.5
+SPEAKER_SLICES = (1, 4.5, 1)
+SPK_BODY = (34, 34, 38)             # 黑色乙烯皮面
+SPK_BAFFLE = (42, 42, 46)
+SPK_CONE = (222, 220, 210)          # 白色锥盆（经典近场监听的样子，在黑箱体上也看得清）
+SPK_SURROUND = (20, 20, 22)
+SPK_CAP = (70, 70, 74)
+SPK_RING = (190, 192, 198)
+SPK_LED = (80, 170, 255)
+
+# 卷盘轴（BER 转的部件 part/desk_reel）的转轴：卡带仓门顶面上，左右两卷；x、z 落在 0.25 上，让 1.5 × 0.5 的十字轴两臂都对齐 0.5 格
+REEL_PIVOTS = ((-3.75, TABLE_TOP + TIERS[1][2] + 0.5, 7.75), (-6.25, TABLE_TOP + TIERS[1][2] + 0.5, 7.75))
+
+# 指示灯（走带键上方一排，观众从左到右：上传 琥珀 / 播放 绿 / 录音 红），各在停止、播放、录音键的正后方
+LAMPS = {"amber": (13.0, (236, 150, 40)), "play": (14.0, LED_G), "rec": (15.0, LED_R)}
+LAMP_Z = (4.5, 5.0)
+
+
+def _x(u):
+    """J2 4 轨机贴图的 u（观众从左到右）→ 整套的 x。"""
+    return 16 - u + FOUR_TRACK_OFFSET[0]
+
+
+def _meter_origins():
+    """6 条电平表：第一段（最左、电平最低）左上角的位置和每段的步长（整套坐标，第一段在 x 最大处，往右是 −x）。
+    灯段是 1 × 1 细节像素（1/8 单位）的小方片，贴在电平表窗前面；颜色从第几段起变黄 / 变红一起写出。"""
+    m0, _ = METER
+    x_left = _x(m0)                               # 窗的左沿（观众看）
+    y_top = METER_Y[1] + FOUR_TRACK_OFFSET[1]
+    z = TIERS[3][0] - 0.5 + FOUR_TRACK_OFFSET[2]  # 窗的正面
+    out = []
+    for row in range(METER_ROWS):
+        out.append({"origin": [x_left - METER_PX0 / Gr.PX, y_top - (1 + row) / Gr.PX, z],
+                    "step": [-METER_PX_STEP / Gr.PX, 0, 0], "count": METER_SEGMENTS,
+                    "yellow_from": METER_YELLOW_FROM, "red_from": METER_RED_FROM})
+    return out
+
+
+METER_ORIGINS = _meter_origins()
+
+
+def _wood_top(w, d):
+    """桌面顶面：木纹顺着长边（x）——每三行一条略深的纹。"""
+    return Gr.face(w, d, lambda i, j: (WOOD_GRAIN if j % 3 == 1 else WOOD, "wood", 128))
+
+
+def _wood_edge(w):
+    return Gr.face(w, TABLE_SLAB, lambda i, j: (WOOD_EDGE, "wood", 124))
+
+
+def _backboard():
+    """后挡板：深灰钢板，上下各一道压筋。"""
+    Hh = 5.5
+    ch = int(Hh * 2)
+    return Gr.face(16, Hh, lambda i, j: (Gr.shade(BACKBOARD, 0.8) if j in (1, ch - 2) else BACKBOARD, "black_metal", 120 if j in (1, ch - 2) else 128))
+
+
+def _baffle():
+    """音箱正面（6.5 × 10 单位，13 × 20 格）：上面高音圆环、中间白色锥盆低音、下面品牌字；电源灯另起一个发光小块。"""
+    img = Gr.face(SPEAKER_W, SPEAKER_H, lambda i, j: (Gr.shade(SPK_BAFFLE, 0.85) if j in (0, 19) or i in (0, 12) else SPK_BAFFLE,
+                                                      "matte", 118 if j in (0, 19) or i in (0, 12) else 128))
+    cx = SPEAKER_W / 2 * Gr.PX
+    # 高音：银色圆环 + 深色软球顶（中心在第 3 行，1.5 单位的圆）
+    ty = 1.75 * Gr.PX
+    _disc(img, cx, ty, 6, SPK_RING, "chrome", 136)
+    _disc(img, cx, ty, 4, (28, 28, 30), "cloth", 128)
+    _disc(img, cx - 1, ty - 1, 1, (90, 90, 96), "cloth", 132)       # 球顶上一点高光
+    # 低音：9 格（4.5 单位）的圆：黑色橡胶折环、白色锥盆、灰色防尘罩
+    wy = 5.25 * Gr.PX
+    _disc(img, cx, wy, 18, SPK_SURROUND, "rubber", 120)
+    _disc(img, cx, wy, 15, SPK_CONE, "matte", 130)
+    _disc(img, cx, wy, 13, Gr.shade(SPK_CONE, 0.93), "matte", 128)  # 锥盆往里略暗一圈
+    _disc(img, cx, wy, 5, SPK_CAP, "plastic", 136)
+    Gr.text(img, BRAND, SPEAKER_W / 2, 8.4, (200, 200, 196))
+    return img
+
+
+def _set_textures():
+    t = four_track_textures()
+    t.update({
+        "wood_top": _wood_top(16, 16),
+        "wood_edge": _wood_edge(16),
+        "frame": Gr.flat(FRAME, "black_metal"),
+        "backboard": _backboard(),
+        "spk_front": _baffle(),
+        "spk_body": Gr.flat(SPK_BODY, "matte", edge=False),
+        "spk_led": Gr.flat(SPK_LED, "led_on", edge=False),
+    })
+    return t
+
+
+def _table():
+    els = []
+    y0 = TABLE_TOP - TABLE_SLAB
+    for x0 in (-16, 0):                     # 桌面分左右两块（贴图一张 16 单位宽），木纹对得上
+        els.append(Gr.box(x0, y0, 0, x0 + 16, TABLE_TOP, 16,
+                          {"up": ("wood_top", [0, 0, 16, 16]), "down": "frame",
+                           "north": ("wood_edge", [0, 0, 16, TABLE_SLAB]), "south": ("wood_edge", [0, 0, 16, TABLE_SLAB]),
+                           "east": ("wood_edge", [0, 0, 16, TABLE_SLAB]), "west": ("wood_edge", [0, 0, 16, TABLE_SLAB])},
+                          name="table_top"))
+    frame = {f: "frame" for f in ALL6}
+    for x0, x1 in ((14.5, 15.5), (-15.5, -14.5)):
+        for z0 in (1, 14):                  # 前后立柱
+            els.append(Gr.box(x0, 1, z0, x1, y0, z0 + 1, frame, name="leg"))
+        els.append(Gr.box(x0, 0, 0.5, x1, 1, 15.5, frame, name="leg_foot"))          # 底横梁（落地）
+        els.append(Gr.box(x0, y0 - 1, 1, x1, y0, 15, frame, name="leg_rail"))      # 上横梁（托着桌面）
+    # 后挡板：两腿之间，从桌面下沿往下 5.5 单位
+    els.append(Gr.box(-14.5, y0 - 5.5, 14.5, 14.5, y0, 15,
+                      {"north": ("backboard", [0, 0, 16, 5.5]), "south": ("backboard", [0, 0, 16, 5.5]),
+                       "up": "frame", "down": "frame"}, name="backboard"))
+    return els
+
+
+def _speaker(side):
+    """一只监听音箱，side = "l"（观众左手边，+x）或 "r"。三条竖条拼成向内转的箱体（外侧在前、内侧各退 0.5），
+    正面贴图按条裁开；每条都带四个侧面（相邻条之间的侧面被另一条的体积挡住，只露出台阶那 0.5）。"""
+    els = []
+    y0, y1 = TABLE_TOP, TABLE_TOP + SPEAKER_H
+    widths = SPEAKER_SLICES                     # 外、中、内（两只对称，外侧都 1 单位）
+    setback = (0, 0.5, 1) if side == "l" else (1, 0.5, 0)            # 按观众从左到右
+    x_left = 16 if side == "l" else -16 + SPEAKER_W                    # 观众看的左沿（x 大）
+    u = 0.0
+    for k, (w, back) in enumerate(zip(widths, setback)):
+        x1, x0 = x_left - u, x_left - u - w
+        z0 = SPEAKER_Z + back
+        faces = {"north": ("spk_front", [u, 0, u + w, SPEAKER_H]), "south": "spk_body", "up": "spk_body",
+                 "down": "spk_body", "east": "spk_body", "west": "spk_body"}
+        els.append(Gr.box(x0, y0, z0, x1, y1, z0 + SPEAKER_D, faces, name=f"speaker_{side}{k}"))
+        u += w
+    # 电源灯：高音右边（观众看），一个发光小块，贴在中间那条的正面
+    lu = 4.5
+    els.append(Gr.box(x_left - lu - 0.5, y1 - 2, SPEAKER_Z, x_left - lu, y1 - 1.5, SPEAKER_Z + 0.5,
+                      {f: "spk_led" for f in ("north", "east", "west", "up", "down")}, name=f"speaker_{side}_led", emissive=True))
+    return els
+
+
+def set_elements():
+    """整套的静态几何（整套坐标系）：录音桌 + 居中的 J2 4 轨机 + 两只音箱。会动 / 会亮的部件另见 _parts()。"""
+    els = _table()
+    els += [Gr._translate(e, FOUR_TRACK_OFFSET) for e in four_track_elements()]
+    els += _speaker("l") + _speaker("r")
+    return els
+
+
+def _lamp(name, rgb, on):
+    """一颗指示灯：1 × 0.5 × 0.5 的灯罩。亮的稍大一圈（0.05），盖住灭的那颗，BER 闪灯时不打架。"""
+    x = _x(LAMPS[name][0])
+    y0 = TABLE_TOP + TIERS[0][2]
+    e = Gr.box(x - 0.5, y0, LAMP_Z[0], x + 0.5, y0 + 0.5, LAMP_Z[1], {f: "lamp" for f in ("north", "east", "west", "up", "south")},
+               name=f"lamp_{name}", emissive=on)
+    if on:
+        g = 0.05
+        e["from"] = [Gr._num(v - g) for v in e["from"]]
+        e["to"] = [Gr._num(v + g) for v in e["to"]]
+    tex = Gr.flat(rgb, "led_on", edge=False) if on else Gr.flat(Gr.shade(rgb, 0.3), "glass", edge=False)
+    return [e], {"lamp": tex}
+
+
+def _parts():
+    """部件模型：multipart 叠加的灯（主格坐标 = 整套坐标），BER 画的卷盘轴、电平表灯段、闪灯。"""
+    for name, (u, rgb) in LAMPS.items():
+        for on in (True, False):
+            els, tex = _lamp(name, rgb, on)
+            Gr.write_part(f"desk_lamp_{name}_{'on' if on else 'off'}", els, tex)
+    # 卷盘轴：白色十字（1.5 × 0.5 两臂），以转轴为原点
+    px, py, pz = REEL_PIVOTS[0]
+    hub = {f: "hub" for f in ("north", "south", "east", "west", "up")}
+    reel = [Gr.box(px - 0.75, py, pz - 0.25, px + 0.75, py + 0.5, pz + 0.25, hub, name="reel"),
+            Gr.box(px - 0.25, py, pz - 0.75, px + 0.25, py + 0.5, pz + 0.75, hub, name="reel")]
+    Gr.write_part("desk_reel", reel, {"hub": Gr.flat((214, 210, 200), "plastic", edge=False)}, pivot=REEL_PIVOTS[0])
+    # 电平表灯段：1/8 × 1/8 的小方片，贴在窗前 0.02；原点在灯段的左上角（观众看），向 −x、−y 长
+    s = 1 / Gr.PX
+    seg = {"from": [-s, -s, -0.02], "to": [0, 0, 0], "faces": {"north": {"texture": "#led", "uv": [0, 0, 1, 1]}},
+           "name": "meter_segment", "neoforge_data": {"block_light": 15, "sky_light": 15}}
+    for k, rgb in (("g", LED_G), ("y", LED_Y), ("r", LED_R)):
+        Gr.write_part(f"desk_meter_{k}", [seg], {"led": Gr.flat(rgb, "led_on", edge=False)})
+
+
+def _parts_json():
+    """BER 用的坐标（Task 6 的 Java 读这个文件，不手抄数字）。"""
+    data = {"frame": "north-facing set coordinates in 1/16 block; main cell spans x 0..16, the cell to the viewer's right x -16..0",
+            "reel_pivots": [list(p) for p in REEL_PIVOTS], "meters": METER_ORIGINS}
+    path = os.path.join(Gr.ASSETS, "riffcraft_parts", DESK_ID + ".json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"variants": v}, fh, indent=1)
+        json.dump(data, fh, indent=1)
+
+
+ITEM_DISPLAY = {     # 物品显示整套（2 × 2 格）：比单格方块缩小一半左右
+    "gui": {"rotation": [30, 225, 0], "translation": [0, -1, 0], "scale": [0.32, 0.32, 0.32]},
+    "ground": {"rotation": [0, 0, 0], "translation": [0, 2, 0], "scale": [0.12, 0.12, 0.12]},
+    "fixed": {"rotation": [0, 180, 0], "translation": [0, -1, 0], "scale": [0.3, 0.3, 0.3]},
+    "thirdperson_righthand": {"rotation": [75, 45, 0], "translation": [0, 2, 0], "scale": [0.18, 0.18, 0.18]},
+    "firstperson_righthand": {"rotation": [0, 45, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
+    "firstperson_lefthand": {"rotation": [0, 225, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
+}
 
 
 def desk():
-    Gr.write_model(f"block/{DESK_ID}", elements(), textures(), {"parent": "minecraft:block/block"})
-    _blockstate()
+    els, tex = set_elements(), _set_textures()
+    lamps = [({"playing": True}, "part/desk_lamp_play_on"), ({"playing": False}, "part/desk_lamp_play_off"),
+             ({"rec": "recording"}, "part/desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "part/desk_lamp_rec_off"),
+             ({}, "part/desk_lamp_amber_off")]
+    Gr.write_multiblock(DESK_ID, Gr.SHAPES["DESK"], els, tex, parts=lamps)
+    _parts()
+    _parts_json()
     panel()
-    with open(os.path.join(Gr.ASSETS, "models", "item", DESK_ID + ".json"), "w", encoding="utf-8") as fh:
-        json.dump({"parent": f"{Gr.MOD}:block/{DESK_ID}"}, fh, indent=1)
+    # 物品：整套居中（x 往 +8 挪，整套 −16…16 → −8…24，在模型允许的 −16…32 里）
+    refs = {k: v if isinstance(v, str) else Gr.write_texture(v) for k, v in tex.items()}
+    Gr.write_model(f"item/{DESK_ID}", [Gr._translate(e, (8, 0, 0)) for e in els], refs,
+                   {"parent": "minecraft:block/block", "display": ITEM_DISPLAY})
+    old = os.path.join(Gr.ASSETS, "models", "block", DESK_ID + ".json")      # J2 的单格模型已不用
+    if os.path.exists(old):
+        os.remove(old)
+
+
+# ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py desk）
+def _register_preview():
+    import preview_sets as PS
+    shape = Gr.SHAPES["DESK"]
+    reels = [("desk_reel", PS.pose(p)) for p in REEL_PIVOTS]           # 静止姿势：卷盘轴 0°，电平表全灭
+    scenes = [{"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": reels}
+              for n, st in (("idle", {"playing": False, "rec": "off"}), ("play", {"playing": True, "rec": "off"}),
+                            ("rec", {"playing": False, "rec": "recording"}))]
+    # 比例对照：观众右手边放 J2 的箱头叠箱体（各 1 格），再往右地上放一个效果器（世界里按 0.5 倍画，同 PedalBlockRenderer）
+    compare = [("riffcraft:block/cabinet_brit_412", PS.place((-40, 0, 0))),
+               ("riffcraft:block/amp_head_brit", PS.place((-40, 16, 0))),
+               ("riffcraft:item/pedal_verdant_od", PS.place((-52, 0, -2), scale=0.5))]
+    PS.register("desk", {"kind": "blocks", "scenes": scenes, "compare": compare})
+
+
+_register_preview()
 
 
 if __name__ == "__main__":

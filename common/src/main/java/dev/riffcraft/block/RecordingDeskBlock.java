@@ -1,92 +1,143 @@
 package dev.riffcraft.block;
 
 import com.mojang.serialization.MapCodec;
+import dev.riffcraft.RiffCraft;
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockBlock;
+import dev.riffcraft.block.multi.MultiblockRules;
+import dev.riffcraft.block.multi.MultiblockShape;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
  * 四轨录音台：一台录音台 = 一首歌（歌存在世界目录，方块实体只记歌的 UUID）。
- * 放置者成为队长；拆掉时歌移到 orphaned/。红石：上升沿 = 播放，下降沿 = 停止，不受权限限制。
+ * J3 起是 2 宽 × 2 高的整套摆设（§18：录音桌 + 居中的 4 轨机 + 两侧监听音箱，{@link MultiblockShape#DESK}），
+ * 只有主格（cell 0）有方块实体，歌的 DeskKey 就是主格坐标；任一格右键都转发到主格。
+ * 放置者成为队长；拆掉时歌移到 orphaned/。红石（只看主格）：上升沿 = 播放，下降沿 = 停止，不受权限限制。
  * 右键：服务端保证有歌并把当前状态立即发给这个玩家；客户端打开操作面板（RecordingDeskScreen，不用容器菜单）。
+ * 方块状态 playing / rec 只在主格上有意义（multipart 按它们换灯），由服务器在状态变化时改。
+ * J2 的单格旧存档：方块实体没有 multi 标记，载入后主格检查一次，能长成整套就补上其余三格，否则保持只有主格（构建者决定 13）。
  */
-public class RecordingDeskBlock extends HorizontalDirectionalBlock implements EntityBlock {
+public class RecordingDeskBlock extends MultiblockBlock {
     public static final MapCodec<RecordingDeskBlock> CODEC = simpleCodec(RecordingDeskBlock::new);
+    public static final IntegerProperty CELL = IntegerProperty.create("cell", 0, 3);
     /** 上一次看到的红石信号，用来判断边沿（外观不变）。 */
     public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
-    /** 与 tools/gen_desk.py 的四级台阶一致（朝北）。 */
-    private static final Map<Direction, VoxelShape> SHAPES = Shapes.horizontal(
-            new double[]{0, 0, 1.5, 16, 2.5, 15},
-            new double[]{0, 0, 6, 16, 3, 15},
-            new double[]{0, 0, 10, 16, 3.5, 15},
-            new double[]{0, 0, 12.5, 16, 4.5, 15});
+    /** 在放：PLAY 绿灯常亮。 */
+    public static final BooleanProperty PLAYING = BooleanProperty.create("playing");
+    /** 录音状态：recording 时 REC 红灯常亮；预备拍、上传中的闪灯由方块实体渲染器画。 */
+    public static final EnumProperty<DeskRec> REC = EnumProperty.create("rec", DeskRec.class);
+
+    // 整套的尺寸（朝北、格内坐标，单位 1/16 格），与 tools/gen_desk.py 一致
+    private static final double TABLE_TOP = 12;                       // 录音桌 0.75 m
+    private static final double[] TABLE = {0, 0, 0, 16, TABLE_TOP, 16};
+    private static final double SPEAKER_TOP = TABLE_TOP + 10 - 16;    // 音箱高 10，伸进上排 6
+    private static final double SPEAKER_Z0 = 3, SPEAKER_Z1 = 12;      // 音箱深 8，向内转的台阶再退 1
+    private static final double[] SPEAKER_LOW_L = {9.5, TABLE_TOP, SPEAKER_Z0, 16, 16, SPEAKER_Z1};
+    private static final double[] SPEAKER_LOW_R = {0, TABLE_TOP, SPEAKER_Z0, 6.5, 16, SPEAKER_Z1};
+    private static final double[] SPEAKER_HIGH_L = {9.5, 0, SPEAKER_Z0, 16, SPEAKER_TOP, SPEAKER_Z1};
+    private static final double[] SPEAKER_HIGH_R = {0, 0, SPEAKER_Z0, 6.5, SPEAKER_TOP, SPEAKER_Z1};
+
+    /** 4 轨机的四级台阶（J2 的 TIERS：前后范围、顶面高度，坐在桌面上），最后一级伸进上排 0.5。 */
+    private static final double[][] TIERS = {{1.5, 6, 2.5}, {6, 10, 3}, {10, 12.5, 3.5}, {12.5, 15, 4.5}};
+
+    /** 一格的碰撞箱：extra 加上 4 轨机台阶在本格里 x0…x1 的那一段（下排到 16 为止，上排是伸出来的部分）。 */
+    private static Map<Direction, VoxelShape> cellBoxes(boolean upper, double x0, double x1, double[]... extra) {
+        List<double[]> boxes = new ArrayList<>(List.of(extra));
+        for (double[] t : TIERS) {
+            double top = TABLE_TOP + t[2];
+            if (!upper) boxes.add(new double[]{x0, TABLE_TOP, t[0], x1, Math.min(top, 16), t[1]});
+            else if (top > 16) boxes.add(new double[]{x0, 0, t[0], x1, top - 16, t[1]});
+        }
+        return Shapes.horizontal(boxes.toArray(double[][]::new));
+    }
+
+    /**
+     * 各格的碰撞箱（朝北、格内坐标），与 tools/gen_desk.py 一致：下排是录音桌（实心到桌面）+ 桌面上的 4 轨机台阶和音箱下部；
+     * 上排只包住音箱上部和 4 轨机露出来的电平表桥顶，玩家从中间仍能看到、够到 4 轨机。
+     * 整套坐标里 4 轨机在 x −8…8，左音箱（观众左手边，主格）x 9.5…16，右音箱（格 1）x −16…−9.5。
+     */
+    private static final List<Map<Direction, VoxelShape>> SHAPES = List.of(
+            cellBoxes(false, 0, 8, TABLE, SPEAKER_LOW_L),
+            cellBoxes(false, 8, 16, TABLE, SPEAKER_LOW_R),
+            cellBoxes(true, 0, 8, SPEAKER_HIGH_L),
+            cellBoxes(true, 8, 16, SPEAKER_HIGH_R));
 
     public RecordingDeskBlock(Properties props) {
-        super(props);
-        registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH).setValue(POWERED, false));
+        super(props, MultiblockShape.DESK);
+        registerDefaultState(defaultBlockState().setValue(POWERED, false).setValue(PLAYING, false).setValue(REC, DeskRec.OFF));
     }
 
     @Override
     protected MapCodec<? extends HorizontalDirectionalBlock> codec() { return CODEC; }
 
     @Override
-    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, POWERED); }
+    public IntegerProperty cellProperty() { return CELL; }
 
     @Override
-    public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) {
+        super.createBlockStateDefinition(b);
+        b.add(POWERED, PLAYING, REC);
+    }
+
+    @Override
+    public @Nullable BlockState getStateForPlacement(BlockPlaceContext ctx) {
+        BlockState s = super.getStateForPlacement(ctx);
         // 放在已有信号旁边（或在有信号时新建歌）不会自动播放：新歌是空的，记下当前信号，之后的变化才触发
-        return defaultBlockState().setValue(FACING, ctx.getHorizontalDirection().getOpposite())
-                .setValue(POWERED, ctx.getLevel().hasNeighborSignal(ctx.getClickedPos()));
+        return s == null ? null : s.setValue(POWERED, ctx.getLevel().hasNeighborSignal(ctx.getClickedPos()));
     }
 
     @Override
-    protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
-        return SHAPES.get(state.getValue(FACING));
-    }
+    protected VoxelShape cellShape(Direction facing, int cell) { return SHAPES.get(cell).get(facing); }
 
     @Override
-    public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new RecordingDeskBlockEntity(pos, state); }
+    protected BlockEntity newMainEntity(BlockPos pos, BlockState state) { return new RecordingDeskBlockEntity(pos, state); }
 
     @Override
-    public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
-        super.setPlacedBy(level, pos, state, placer, stack);
-        if (level.isClientSide || !(placer instanceof Player p)) return;
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);       // 先补上其余三格
+        if (level.isClientSide || cell(state) != 0) return;
+        if (!(level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be)) return;
+        be.markMulti();                                            // 新放的一开始就是整套
         SongService songs = SongService.get();
-        if (songs != null && level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be) {
-            be.setSong(placed(songs, DeskKey.of(level, pos), p.getUUID()));
-        }
+        if (songs != null && placer instanceof Player p) be.setSong(placed(songs, DeskKey.of(level, pos), p.getUUID()));
     }
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        BlockPos main = main(state, pos);
         if (level.isClientSide) {
-            dev.riffcraft.client.ClientAccess.openRecordingDesk(pos);
-        } else if (level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be) {
+            dev.riffcraft.client.ClientAccess.openRecordingDesk(main);
+        } else if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be) {
             be.ensureSong(player.getUUID());       // 例如 /setblock 放出来的录音台：第一个右键的人当队长
             SongService songs = SongService.get();
-            if (songs != null) songs.sendState(DeskKey.of(level, pos), player.getUUID());   // 不等补发，面板马上有内容
+            if (songs != null) songs.sendState(DeskKey.of(level, main), player.getUUID());   // 不等补发，面板马上有内容
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
@@ -94,7 +145,7 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
     @Override
     protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block block, BlockPos from, boolean moving) {
         super.neighborChanged(state, level, pos, block, from, moving);
-        if (level.isClientSide) return;
+        if (level.isClientSide || cell(state) != 0) return;
         boolean was = state.getValue(POWERED);
         boolean powered = redstoneLatch(SongService.get(), DeskKey.of(level, pos), was, level.hasNeighborSignal(pos), SongService.nowMs());
         if (powered != was) level.setBlock(pos, state.setValue(POWERED, powered), Block.UPDATE_CLIENTS);
@@ -102,12 +153,48 @@ public class RecordingDeskBlock extends HorizontalDirectionalBlock implements En
 
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean moved) {
-        // 只在真正拆掉时转为孤立歌；同一方块换状态（例如红石信号）不算。区块卸载不走这里（见方块实体 setRemoved）。
-        if (!level.isClientSide && !state.is(newState.getBlock())) {
+        // 只在主格真正拆掉时转为孤立歌；同一方块换状态（例如红石信号、灯）不算。区块卸载不走这里（见方块实体 setRemoved）。
+        if (!level.isClientSide && cell(state) == 0 && !state.is(newState.getBlock())) {
             SongService songs = SongService.get();
             if (songs != null) broken(songs, DeskKey.of(level, pos));
         }
         super.onRemove(state, level, pos, newState, moved);
+    }
+
+    // ───────────── J2 旧存档迁移 ─────────────
+
+    @Override
+    protected boolean legacy(Level level, BlockPos main) {
+        return level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && !be.multi();
+    }
+
+    @Override
+    protected void filled(ServerLevel level, BlockPos main, BlockState state) {
+        // 只有四格真的都在（都已加载）才算长成了整套；否则下次载入再试
+        if (!(level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be)) return;
+        Direction f = state.getValue(FACING);
+        for (int i = 1; i < shape().size(); i++) {
+            BlockPos p = shape().cellPos(main, f, i);
+            BlockState s = level.getBlockState(p);
+            if (!level.isLoaded(p) || !s.is(this) || s.getValue(FACING) != f || cell(s) != i) return;
+        }
+        be.markMulti();
+    }
+
+    @Override
+    protected void keptLone(ServerLevel level, BlockPos main) {
+        if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be && be.firstLoneNotice()) {
+            RiffCraft.LOG.warn("Recording desk at {} cannot grow to its 2x2 set (blocked); break and re-place it", main);
+        }
+    }
+
+    /**
+     * 录音台主格检查（纯逻辑，测试直接调）：multiFlag = 方块实体的 multi 标记。没有标记的是 J2 的单格旧录音台，
+     * 缺格都能放就 FILL、有一格被占就 KEEP_LONE；有标记的整套缺了格就 DESTROY（只掉一个物品）。
+     * 与 {@link #legacy} + 基类 tick 的判断相同。
+     */
+    static MultiblockRules.MainCheck legacyCheck(Cells w, BlockPos main, Direction f, boolean multiFlag) {
+        return MultiblockRules.mainCheck(w, MultiblockShape.DESK, main, f, !multiFlag);
     }
 
     // ───────────── 与歌服务的约定（纯逻辑，测试直接调用） ─────────────

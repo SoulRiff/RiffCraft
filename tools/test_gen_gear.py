@@ -397,39 +397,100 @@ class GenGearRestTest(unittest.TestCase):
 
 
 class GenDeskTest(unittest.TestCase):
-    """J2 录音台：单格、按规格比例（419 × 115 × 357 mm → 宽 16、深 13.5、后沿高 4.5）、前低后高。"""
+    """J3 录音台整套（§18）：2 宽 × 2 高；J2 的 4 轨机原样居中坐在 0.75 m 高的录音桌上，两侧各一只同倍数放大的监听音箱。"""
     @classmethod
     def setUpClass(cls):
         gen_gear.main()
 
-    def test_desk_model_size(self):
-        els = load("block/recording_desk")["elements"]
-        xs = [v for e in els for v in (e["from"][0], e["to"][0])]
-        ys = [v for e in els for v in (e["from"][1], e["to"][1])]
-        zs = [v for e in els for v in (e["from"][2], e["to"][2])]
-        self.assertEqual((min(xs), max(xs)), (0, 16))
-        self.assertEqual(max(zs) - min(zs), 13.5)
-        self.assertTrue(0 <= min(ys) and max(ys) <= 5.0, ys)
-        tiers = sorted((e for e in els if e.get("name", "").startswith("tier")), key=lambda e: e["from"][2])
-        tops = [e["to"][1] for e in tiers]
-        self.assertEqual(tops, sorted(tops))              # 台面从前往后升高（像调音台那样倾斜）
-        self.assertEqual((tops[0], tops[-1]), (2.5, 4.5))
+    @staticmethod
+    def set_elements():
+        """四格的模型拼回整套坐标系。"""
+        out = []
+        for i, c in enumerate(gear.SHAPES["DESK"]):
+            o = gear.cell_origin(c)
+            for e in load(f"block/recording_desk_cell{i}")["elements"]:
+                out.append(gear._translate(e, o))
+        return out
 
-    def test_desk_parts_and_glow(self):
-        els = load("block/recording_desk")["elements"]
-        names = [e.get("name") for e in els]
-        self.assertEqual(names.count("fader"), 5)          # 4 通道 + 总推子
-        self.assertEqual(names.count("transport_key"), 5)
-        for n in ("meter", "counter"):
-            self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in els if e.get("name") == n), n)
-        for ref in load("block/recording_desk")["textures"].values():
+    def test_desk_set_cells(self):
+        for i in range(4):
+            for e in load(f"block/recording_desk_cell{i}")["elements"]:
+                for v in e["from"] + e["to"]:
+                    self.assertTrue(0 <= v <= 16, (i, e))
+        els = self.set_elements()
+        lo = [min(min(e["from"][k], e["to"][k]) for e in els) for k in range(3)]
+        hi = [max(max(e["from"][k], e["to"][k]) for e in els) for k in range(3)]
+        self.assertLessEqual(hi[0] - lo[0], 32)
+        self.assertLessEqual(hi[1] - lo[1], 32)
+        self.assertLessEqual(hi[2] - lo[2], 16)
+        for ref in load("block/recording_desk_cell0")["textures"].values():
             path = tex_path(ref)
             self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+        self.assertTrue(load("item/recording_desk")["elements"])        # 物品显示整套
 
-    def test_desk_blockstate_and_item(self):
+    def test_desk_enlarged_scale(self):
+        import gen_desk
+        self.assertTrue(abs(419 / gen_desk.MM_PER_UNIT - 16) <= 0.5)
+        els = gen_desk.set_elements()
+        top = [e for e in els if e.get("name") == "table_top"]
+        self.assertEqual(max(e["to"][1] for e in top), 12)                # 桌面 0.75 m
+        # 4 轨机：J2 的几何逐元素相同，只平移到整套正中、坐在桌面上
+        j2 = gen_desk.four_track_elements()
+        xs = [v for e in j2 for v in (e["from"][0], e["to"][0])]
+        self.assertTrue(abs(max(xs) - min(xs) - 16) <= 0.5)
+        moved = [gear._translate(e, gen_desk.FOUR_TRACK_OFFSET) for e in j2]
+        for e in moved:
+            self.assertIn(e, els, e.get("name"))
+        mx = [v for e in moved for v in (e["from"][0], e["to"][0])]
+        self.assertEqual(min(mx) + max(mx), 0)                           # 左右居中
+        self.assertEqual(min(e["from"][1] for e in moved), 12)            # 坐在桌面上
+        # 音箱：约 6.5 宽 × 10 高，左右各一只，贴着桌面两端
+        for side, edge in (("speaker_l", 16), ("speaker_r", -16)):
+            sp = [e for e in els if e.get("name", "").startswith(side)]
+            self.assertTrue(sp, side)
+            x0, x1 = min(e["from"][0] for e in sp), max(e["to"][0] for e in sp)
+            y0, y1 = min(e["from"][1] for e in sp), max(e["to"][1] for e in sp)
+            self.assertTrue(abs(x1 - x0 - 6.5) <= 0.5, (side, x0, x1))
+            self.assertTrue(abs(y1 - y0 - 10) <= 0.5, (side, y0, y1))
+            self.assertEqual(y0, 12)
+            self.assertIn(edge, (x0, x1))
+
+    def test_desk_multipart_lamps(self):
         with open(os.path.join(A, "blockstates", "recording_desk.json"), encoding="utf-8") as f:
-            self.assertEqual(len(json.load(f)["variants"]), 8)      # 4 朝向 × 有无红石信号
-        self.assertEqual(load("item/recording_desk")["parent"], "riffcraft:block/recording_desk")
+            bs = json.load(f)
+        self.assertIn("multipart", bs)
+        mp = bs["multipart"]
+        want = [({"playing": "true"}, "desk_lamp_play_on"), ({"playing": "false"}, "desk_lamp_play_off"),
+                ({"rec": "recording"}, "desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "desk_lamp_rec_off"),
+                ({}, "desk_lamp_amber_off")]
+        for f in gear.FACINGS:
+            for cond, part in want:
+                when = {"facing": f, "cell": "0"} | cond
+                hits = [m for m in mp if m["when"] == when and m["apply"]["model"] == f"riffcraft:part/{part}"]
+                self.assertEqual(len(hits), 1, (f, cond, part))
+        for part in ("desk_lamp_play_on", "desk_lamp_rec_on", "desk_lamp_amber_on"):
+            els = load(f"part/{part}")["elements"]
+            self.assertTrue(els and all(e.get("neoforge_data", {}).get("block_light") == 15 for e in els), part)
+        for part in ("desk_lamp_play_off", "desk_lamp_rec_off", "desk_lamp_amber_off"):
+            self.assertFalse(any("neoforge_data" in e for e in load(f"part/{part}")["elements"]), part)
+
+    def test_desk_parts_json(self):
+        with open(os.path.join(A, "riffcraft_parts", "recording_desk.json"), encoding="utf-8") as f:
+            parts = json.load(f)
+        self.assertEqual(len(parts["reel_pivots"]), 2)
+        self.assertEqual(len(parts["meters"]), 6)
+        for m in parts["meters"]:
+            self.assertEqual(len(m["origin"]), 3)
+            self.assertEqual(len(m["step"]), 3)
+            self.assertGreater(m["count"], 0)
+        for part in ("desk_reel", "desk_meter_g", "desk_meter_y", "desk_meter_r"):
+            self.assertTrue(load(f"part/{part}")["elements"], part)
+
+    def test_desk_loot_main_only(self):
+        import gen_data
+        t = gen_data.loot_tables()["recording_desk"]
+        self.assertIn({"condition": "minecraft:block_state_property", "block": "riffcraft:recording_desk",
+                       "properties": {"cell": "0"}}, t["pools"][0]["conditions"])
 
 
 class DiscItemsTest(unittest.TestCase):

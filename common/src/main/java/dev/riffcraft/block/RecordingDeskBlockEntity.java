@@ -7,6 +7,7 @@ import dev.riffcraft.jam.song.SongService.DeskKey;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -18,13 +19,20 @@ import java.util.UUID;
  * 录音台的方块实体：只存歌的 UUID，歌本身由 {@link SongService} 管（存在世界目录下）。
  * 服务器上加入世界（区块载入）时向服务登记；区块卸载时只从服务里拿掉（不转孤立）；
  * 真正拆掉由 {@link RecordingDeskBlock#onRemove} 转孤立。
+ * 只在整套的主格（cell 0）上。NBT 的 multi 标记：1 = 已是 2×2 整套（J3 起新放的一开始就是）；
+ * 没有标记的是 J2 的单格旧录音台，载入后让主格检查一次，补上其余三格（见 {@link RecordingDeskBlock#legacyCheck}）。
  */
 public class RecordingDeskBlockEntity extends BlockEntity {
     private static final String TAG_SONG = "song";
+    private static final String TAG_MULTI = "multi";
 
     private UUID songId;
     /** 当前是否已在服务里登记（区块卸载后再载入要重新登记）。 */
     private boolean registered;
+    /** 已是 2×2 整套（NBT multi = 1）。/setblock 放出来的主格也没有标记，同样会补上其余三格。 */
+    private boolean multi;
+    /** 这次载入里是否已经打过"长不成整套"的日志（每次载入只打一次）。 */
+    private boolean loneNoticed;
 
     public RecordingDeskBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.RECORDING_DESK_BE.get(), pos, state);
@@ -54,12 +62,43 @@ public class RecordingDeskBlockEntity extends BlockEntity {
 
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
 
+    /** 已是 2×2 整套。 */
+    public boolean multi() { return multi; }
+
+    /** 放置时、或旧录音台补完其余三格后调用。 */
+    void markMulti() {
+        if (multi) return;
+        multi = true;
+        setChanged();
+    }
+
+    /** 第一次返回 true（之后同一次载入里都是 false），用来只打一次日志。 */
+    boolean firstLoneNotice() {
+        if (loneNoticed) return false;
+        loneNoticed = true;
+        return true;
+    }
+
     @Override
     public void setLevel(Level level) {
         super.setLevel(level);
         // 区块载入时（读完 NBT 之后）在主线程调用；新放置的录音台此时还没有歌，由 setPlacedBy 建
         SongService songs = SongService.get();
         if (level instanceof ServerLevel && songId != null && !registered && songs != null) register(songs);
+        if (level instanceof ServerLevel sl && !multi) scheduleLegacyCheck(sl);
+    }
+
+    /**
+     * 旧录音台：让主格检查一次（MultiblockBlock.tick → 补格或保持只有主格）。
+     * 区块载入时 setLevel 比区块的 tick 容器登记得早，这时直接 scheduleTick 会被原版丢掉（"not loaded position"），
+     * 所以排到服务器任务队列里，下一次处理任务时再排 tick；新放置的录音台到那时已由 setPlacedBy 标成整套，不排。
+     */
+    private void scheduleLegacyCheck(ServerLevel sl) {
+        sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
+            if (multi || isRemoved() || level != sl || !sl.isLoaded(worldPosition)) return;
+            BlockState s = sl.getBlockState(worldPosition);
+            if (s.getBlock() instanceof RecordingDeskBlock) sl.scheduleTick(worldPosition, s.getBlock(), 1);
+        }));
     }
 
     private void register(SongService songs) {
@@ -90,11 +129,13 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         if (songId != null) tag.putUUID(TAG_SONG, songId);
+        if (multi) tag.putByte(TAG_MULTI, (byte) 1);
     }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         songId = tag.hasUUID(TAG_SONG) ? tag.getUUID(TAG_SONG) : null;
+        multi = tag.getByte(TAG_MULTI) == 1;
     }
 }
