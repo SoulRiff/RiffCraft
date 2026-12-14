@@ -1,0 +1,16 @@
+{
+ "frame": "north-facing set coordinates in 1/16 block; main cell (hi-fi cabinet) spans y 0..16, the turntable y 16..32",
+ "platterCenter": [
+  9.75,
+  19.5,
+  7.75
+ ],
+ "armPivot": [
+  2.5,
+  19.5,
+  10.5
+ ],
+ "armRestDeg": 0.0,
+ "armPlayDeg": -32.0,
+ "yaw": "degrees about +y, right-handed (preview_sets.pose); the arm at 0 points to the front (-z)"
+}

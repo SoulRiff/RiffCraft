@@ -596,5 +596,8 @@
  "riffcraft.disc.error.busy": "Recording in progress; burn when it finishes",
  "riffcraft.disc.error.io": "Burn failed: cannot write the disc files (see the server log)",
  "riffcraft.disc.error.cooldown": "Burning too fast; wait a few seconds",
- "riffcraft.disc.error.unavailable": "Disc burning is unavailable on this server (see the server log)"
+ "riffcraft.disc.error.unavailable": "Disc burning is unavailable on this server (see the server log)",
+ "block.riffcraft.record_player": "Record Player",
+ "riffcraft.record_player.missing": "This disc's recording is not in this world; it cannot be played here",
+ "riffcraft.record_player.inserted": "Now playing: %s"
 }
