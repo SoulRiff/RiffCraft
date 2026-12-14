@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
  * <p><b>JSON</b>（严格模式）：只含公开子集 {@code format, name, bpm, bars, metronome, deskFacing, tracks[]}；
  * 每轨 {@code recorderName, samples, volume, muted, solo, offset[3], yaw, guitarId, color, strapColor, strung, slimArms}。
  * 另有两个可选字段（§19）：{@code credits {artist, producer, notes}}（三个都要有）和 {@code labelColor}
- * （必须是 {@link LabelColors#DYES} 之一，否则 bad_label_color）；写时只在不是默认值时写，没有这两个字段的旧文件照样能读。
+ * （染料名，如 "light_blue"，不认识的名字 bad_label_color；存名字不存 RGB，调色板以后再调也不影响已导出的文件）；写时只在不是默认值时写，没有这两个字段的旧文件照样能读。
  * 缺字段、重复字段、未知字段都拒绝。文件不带录音者 UUID，也不带 GameProfile 的 textures 属性（里面有 profileId，隐私）；
  * 皮肤只存 PNG 和纤细手臂标记。
  * <p><b>{@link #read} 的约定</b>：社区文件不可信。所有长度先和剩余字节、该段上限比较再分配；
@@ -157,7 +157,7 @@ public final class RiffSongFile {
                 w.name("notes").value(c.notes());
                 w.endObject();
             }
-            if (s.labelColor() != LabelColors.DEFAULT_RGB) w.name("labelColor").value(s.labelColor());
+            if (s.labelColor() != LabelColors.DEFAULT) w.name("labelColor").value(s.labelColor().getSerializedName());
             w.endObject();
         } catch (IOException e) {
             throw new UncheckedIOException(e);   // StringWriter 不会抛
@@ -257,7 +257,7 @@ public final class RiffSongFile {
     // ───────────── JSON ─────────────
 
     private record Header(String name, int bpm, int bars, boolean metronome, Direction deskFacing, List<TrackJson> tracks,
-                          Credits credits, int labelColor) {}
+                          Credits credits, net.minecraft.world.item.DyeColor labelColor) {}
 
     private record TrackJson(String recorderName, int samples, float volume, boolean muted, boolean solo, Vec3 offset,
                              float yaw, String guitarId, int color, int strapColor, boolean strung, boolean slimArms) {}
@@ -281,7 +281,7 @@ public final class RiffSongFile {
             Direction facing = null;
             List<TrackJson> tracks = null;
             Credits credits = Credits.EMPTY;
-            int labelColor = LabelColors.DEFAULT_RGB;
+            net.minecraft.world.item.DyeColor labelColor = LabelColors.DEFAULT;
             r.beginObject();
             while (r.hasNext()) {
                 String k = field(r, seen);
@@ -297,8 +297,9 @@ public final class RiffSongFile {
                     case "tracks" -> tracks = readTracks(r);
                     case "credits" -> credits = readCredits(r);
                     case "labelColor" -> {
-                        labelColor = readInt(r, k);
-                        if (!LabelColors.isValid(labelColor)) throw fail("bad_label_color", String.valueOf(labelColor));
+                        String dye = readString(r, k);
+                        labelColor = net.minecraft.world.item.DyeColor.byName(dye, null);
+                        if (labelColor == null) throw fail("bad_label_color", dye);
                     }
                     default -> throw fail("unknown_field", k);
                 }

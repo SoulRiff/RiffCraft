@@ -3,6 +3,7 @@ package dev.riffcraft.jam.disc;
 import dev.riffcraft.jam.song.Credits;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.Direction;
+import net.minecraft.world.item.DyeColor;
 
 import java.util.Arrays;
 import java.util.List;
@@ -11,26 +12,26 @@ import java.util.Objects;
 /**
  * 一首可以写进 / 读出 .riffsong 文件的歌：公开部分（歌名、速度、长度、节拍器、录音台朝向）加每轨的音频与时间线。
  * 不含歌 id、队长、成员（这些在导入时由服务器重新生成）。
- * credits 是制作信息、labelColor 是唱片标签颜色（§19，{@link LabelColors} 之一），都是 v1 里的可选字段。
+ * credits 是制作信息、labelColor 是唱片标签的染料（§19，文件里存染料名），都是 v1 里的可选字段。
  */
 public record RiffSong(String name, int bpm, int bars, boolean metronome, Direction deskFacing, List<Track> tracks,
-                       Credits credits, int labelColor) {
+                       Credits credits, DyeColor labelColor) {
     public RiffSong {
         name = name == null ? "" : name;
         Objects.requireNonNull(deskFacing);
         tracks = List.copyOf(tracks);
         credits = credits == null ? Credits.EMPTY : credits;
-        labelColor = LabelColors.orDefault(labelColor);
+        labelColor = labelColor == null ? LabelColors.DEFAULT : labelColor;
     }
 
     /** 没有制作信息、默认标签颜色。 */
     public RiffSong(String name, int bpm, int bars, boolean metronome, Direction deskFacing, List<Track> tracks) {
-        this(name, bpm, bars, metronome, deskFacing, tracks, Credits.EMPTY, LabelColors.DEFAULT_RGB);
+        this(name, bpm, bars, metronome, deskFacing, tracks, Credits.EMPTY, LabelColors.DEFAULT);
     }
 
     /** 换标签颜色（导出时用手上那张唱片物品的颜色）。 */
-    public RiffSong withLabelColor(int rgb) {
-        return new RiffSong(name, bpm, bars, metronome, deskFacing, tracks, credits, rgb);
+    public RiffSong withLabelColor(DyeColor dye) {
+        return new RiffSong(name, bpm, bars, metronome, deskFacing, tracks, credits, dye);
     }
 
     /**

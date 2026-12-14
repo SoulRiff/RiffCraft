@@ -528,7 +528,7 @@ class RiffSongFileTest {
 
     // ───────────── §19：制作信息与标签颜色（v1 里的可选字段） ─────────────
 
-    static RiffSong withExtras(Credits c, int label) {
+    static RiffSong withExtras(Credits c, net.minecraft.world.item.DyeColor label) {
         RiffSong s = small();
         return new RiffSong(s.name(), s.bpm(), s.bars(), s.metronome(), s.deskFacing(), s.tracks(), c, label);
     }
@@ -536,10 +536,12 @@ class RiffSongFileTest {
     @Test
     void creditsAndLabelColorRoundTrip() throws IOException {
         Credits c = new Credits("Kessoku Band", "Seika", "first take");
-        int blue = LabelColors.DYES.get(net.minecraft.world.item.DyeColor.BLUE);
-        RiffSong out = RiffSongFile.read(RiffSongFile.write(withExtras(c, blue)));
+        byte[] f = RiffSongFile.write(withExtras(c, net.minecraft.world.item.DyeColor.LIGHT_BLUE));
+        // 文件里是染料名（调色板以后改了也认得），不是 RGB
+        assertTrue(new String(f, StandardCharsets.UTF_8).contains("\"labelColor\":\"light_blue\""));
+        RiffSong out = RiffSongFile.read(f);
         assertEquals(c, out.credits());
-        assertEquals(blue, out.labelColor());
+        assertEquals(net.minecraft.world.item.DyeColor.LIGHT_BLUE, out.labelColor());
         // 默认值不写进文件（旧文件、golden 保持逐字节不变）
         String json = new String(RiffSongFile.write(small()), StandardCharsets.UTF_8);
         assertFalse(json.contains("credits"));
@@ -550,15 +552,19 @@ class RiffSongFileTest {
     void oldFileWithoutExtrasReadsDefaults() throws IOException {
         RiffSong s = RiffSongFile.read(golden());
         assertEquals(Credits.EMPTY, s.credits());
-        assertEquals(LabelColors.DEFAULT_RGB, s.labelColor());
+        assertEquals(net.minecraft.world.item.DyeColor.RED, s.labelColor());
     }
 
     @Test
     void rejectsBadLabelColor() {
         String t = trackJson("");
-        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":1193046"), 1),
+        RiffSongException e = rejects(fileWithJson(songJson(t).replace("\"metronome\":true",
+                "\"metronome\":true,\"labelColor\":\"ultraviolet\""), 1));
+        assertEquals("bad_label_color", e.problem().key());
+        assertEquals("ultraviolet", e.problem().arg());
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":\"RED\""), 1),
                 "bad_label_color");
-        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":\"red\""), 1),
+        rejects(fileWithJson(songJson(t).replace("\"metronome\":true", "\"metronome\":true,\"labelColor\":3949738"), 1),
                 "bad_field");
     }
 

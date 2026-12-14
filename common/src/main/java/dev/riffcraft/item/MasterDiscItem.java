@@ -31,7 +31,7 @@ public class MasterDiscItem extends Item {
     public static int tint(ItemStack stack, int layer) {
         if (layer != 1) return -1;
         MasterDisc d = stack.get(ModRegistry.MASTER_DISC_DATA.get());
-        return 0xFF000000 | (d == null ? LabelColors.DEFAULT_RGB : d.labelColor());
+        return 0xFF000000 | (d == null ? LabelColors.DEFAULT_RGB : d.labelRgb());
     }
 
     /** 只在客户端调用 Screen（悬停文字只在客户端生成）。 */

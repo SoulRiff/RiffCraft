@@ -300,12 +300,25 @@ def compose_disc(base, label, rgb):
     return out
 
 
+LABEL_COLORS_JSON = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common", "src", "test",
+                                                 "resources", "label_colors.json"))
+
+
+def write_label_colors_json():
+    """把 LABEL_COLORS 写给 Java 测试（LabelColorsTest.tableMatchesPythonGeneratorFile 用它核对两张表一致）。"""
+    import json
+    with open(LABEL_COLORS_JSON, "w", encoding="utf-8") as f:
+        json.dump({n: "#%02X%02X%02X" % c for n, c in LABEL_COLORS.items()}, f, indent=1)
+        f.write("\n")
+
+
 def disc_items():
     """空白唱片：一层贴图。母带唱片：layer0 = 唱片（标签处是黑胶色），layer1 = 标签灰度层（按标签颜色染色，§19）。"""
     blank = DISCS["blank_disc"]
     G.save(tex_disc(blank), "item/disc/blank_disc", "plastic")
     G.write_json("models/item/blank_disc", {"parent": "minecraft:item/generated",
                                             "textures": {"layer0": f"{MOD}:item/disc/blank_disc"}})
+    write_label_colors_json()
     master = DISCS["master_disc"]
     G.save(tex_disc(master, label_layer=True), "item/disc/master_disc", "plastic")
     G.save(tex_disc_label(master), "item/disc/master_disc_label", "plastic")

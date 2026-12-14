@@ -165,7 +165,7 @@ public final class DiscStore {
         }
         // 标签颜色属于唱片物品、不在快照里：这里给默认值，导出时由调用方用 withLabelColor 换成物品上的颜色
         return new RiffSong(s.name(), s.bpm(), s.bars(), s.metronome(), d.deskFacing(), out, s.credits(),
-                LabelColors.DEFAULT_RGB);
+                LabelColors.DEFAULT);
     }
 
     // ---------- 内部 ----------

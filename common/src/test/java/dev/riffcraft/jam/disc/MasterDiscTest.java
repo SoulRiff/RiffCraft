@@ -42,7 +42,7 @@ class MasterDiscTest {
     @Test
     void codecRoundTrip() {
         MasterDisc d = new MasterDisc(UUID.randomUUID(), "Riff", 133, 8, 3, List.of("Kai", "Bob"), 2,
-                new Credits("Art", "Pro", "Notes"), LabelColors.DYES.get(DyeColor.CYAN), BURNED, "Kai");
+                new Credits("Art", "Pro", "Notes"), DyeColor.CYAN, BURNED, "Kai");
         Tag nbt = MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
         assertEquals(d, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow());
 
@@ -55,7 +55,7 @@ class MasterDiscTest {
     @Test
     void ofSnapshotDedupesRecordersInTrackOrder() {
         DiscSnapshot snap = snapshot("Song", "A", "B", "A", "C");
-        MasterDisc d = MasterDisc.of(snap);
+        MasterDisc d = MasterDisc.of(snap, BURNED, "Kai");
         assertEquals(List.of("A", "B", "C"), d.recorders());
         assertEquals(snap.discId(), d.discId());
         assertEquals("Song", d.name());
@@ -74,7 +74,7 @@ class MasterDiscTest {
         assertEquals(48, d.name().length());
         MasterDisc longName = new MasterDisc(UUID.randomUUID(), "", 120, 4, 1, List.of("n".repeat(20)));
         assertEquals(16, longName.recorders().get(0).length());
-        assertEquals(8, MasterDisc.of(snapshot("S", ten.toArray(new String[0]))).recorders().size());
+        assertEquals(8, MasterDisc.of(snapshot("S", ten.toArray(new String[0])), BURNED, "Kai").recorders().size());
     }
 
     private static void assertKey(Component c, String key, Object... args) {
@@ -106,7 +106,7 @@ class MasterDiscTest {
         List<String> ten = new ArrayList<>();
         for (int i = 0; i < 10; i++) ten.add("P" + i);
         MasterDisc full = new MasterDisc(UUID.randomUUID(), "S", 90, 8, 10, ten, 10,
-                new Credits("Kessoku Band", "Seika", "first take"), LabelColors.DEFAULT_RGB, BURNED, "Kai");
+                new Credits("Kessoku Band", "Seika", "first take"), DyeColor.RED, BURNED, "Kai");
         List<Component> l = full.tooltip(true, UTC);
         assertEquals(8, l.size());
         assertEquals("S", l.get(0).getString());
@@ -120,7 +120,7 @@ class MasterDiscTest {
 
         // 空字段那一行不出；导入的唱片（burnedBy 为空）显示"导入"；没有刻录时间就不显示日期
         MasterDisc sparse = new MasterDisc(UUID.randomUUID(), "S", 90, 8, 1, List.of("A"), 1,
-                new Credits("", "Seika", ""), LabelColors.DEFAULT_RGB, 0L, "");
+                new Credits("", "Seika", ""), DyeColor.RED, 0L, "");
         List<Component> m = sparse.tooltip(true, UTC);
         assertEquals(5, m.size());
         assertKey(m.get(2), "tooltip.riffcraft.master_disc.producer", "Seika");
@@ -129,14 +129,57 @@ class MasterDiscTest {
     }
 
     @Test
-    void labelColorDefaultsAndValidates() {
+    void labelColorDefaultsToRed() {
         MasterDisc d = new MasterDisc(UUID.randomUUID(), "S", 120, 4, 1, List.of("A"));
-        assertEquals(LabelColors.DEFAULT_RGB, d.labelColor());
-        int blue = LabelColors.DYES.get(DyeColor.BLUE);
-        MasterDisc b = d.withLabelColor(blue);
-        assertEquals(blue, b.labelColor());
+        assertEquals(DyeColor.RED, d.labelColor());
+        assertEquals(LabelColors.DEFAULT_RGB, d.labelRgb());
+        MasterDisc b = d.withLabelColor(DyeColor.LIGHT_BLUE);
+        assertEquals(DyeColor.LIGHT_BLUE, b.labelColor());
+        assertEquals((int) LabelColors.DYES.get(DyeColor.LIGHT_BLUE), b.labelRgb());
         assertEquals(d.discId(), b.discId());
-        assertEquals(LabelColors.DEFAULT_RGB, d.withLabelColor(0x123456).labelColor());
+        assertEquals(DyeColor.RED, d.withLabelColor(null).labelColor());
+    }
+
+    @Test
+    void labelStoredAsDyeName() {
+        MasterDisc d = new MasterDisc(UUID.randomUUID(), "S", 120, 4, 1, List.of("A")).withLabelColor(DyeColor.LIGHT_BLUE);
+        CompoundTag nbt = (CompoundTag) MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
+        // 存的是染料名，不是 RGB：以后调色板改了，存档里的唱片仍是同一种染料
+        assertEquals(Tag.TAG_STRING, nbt.get("labelColor").getId());
+        assertEquals("light_blue", nbt.getString("labelColor"));
+        assertEquals(d, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow());
+
+        ByteBuf buf = Unpooled.buffer();
+        MasterDisc.STREAM_CODEC.encode(buf, d);
+        byte[] bytes = new byte[buf.readableBytes()];
+        buf.getBytes(0, bytes);
+        assertTrue(new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("light_blue"));
+        assertEquals(d, MasterDisc.STREAM_CODEC.decode(buf));
+    }
+
+    @Test
+    void unknownDyeNameInItemBecomesRed() {
+        MasterDisc d = new MasterDisc(UUID.randomUUID(), "S", 120, 4, 1, List.of("A")).withLabelColor(DyeColor.BLUE);
+        CompoundTag nbt = (CompoundTag) MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
+        nbt.putString("labelColor", "ultraviolet");
+        assertEquals(DyeColor.RED, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow().labelColor());
+        nbt.putInt("labelColor", 0x3C44AA);   // Task 3b 早期按 RGB 存的值也不能让物品读不出来
+        assertEquals(DyeColor.RED, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow().labelColor());
+    }
+
+    @Test
+    void recorderCountOutOfRangeFallsBack() {
+        List<String> two = List.of("A", "B");
+        UUID id = UUID.randomUUID();
+        // 少于列出的个数或超过 32：都退回列出的个数（和 labelColor 读到坏值退回默认一样）
+        assertEquals(2, new MasterDisc(id, "S", 120, 4, 2, two, 1, Credits.EMPTY, DyeColor.RED, 0L, "").recorderCount());
+        assertEquals(2, new MasterDisc(id, "S", 120, 4, 2, two, 33, Credits.EMPTY, DyeColor.RED, 0L, "").recorderCount());
+        assertEquals(2, new MasterDisc(id, "S", 120, 4, 2, two, -5, Credits.EMPTY, DyeColor.RED, 0L, "").recorderCount());
+        assertEquals(12, new MasterDisc(id, "S", 120, 4, 12, two, 12, Credits.EMPTY, DyeColor.RED, 0L, "").recorderCount());
+        CompoundTag nbt = (CompoundTag) MasterDisc.CODEC.encodeStart(NbtOps.INSTANCE,
+                new MasterDisc(id, "S", 120, 4, 2, two)).getOrThrow();
+        nbt.putInt("recorderCount", 999);
+        assertEquals(2, MasterDisc.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow().recorderCount());
     }
 
     @Test
@@ -149,7 +192,7 @@ class MasterDiscTest {
         assertEquals(BURNED, d.burnedAtMs());
         assertEquals("Kai", d.burnedBy());
         assertEquals(1, d.recorderCount());
-        assertEquals(LabelColors.DEFAULT_RGB, d.labelColor());
+        assertEquals(DyeColor.RED, d.labelColor());
     }
 
     @Test

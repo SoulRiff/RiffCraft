@@ -80,11 +80,23 @@ class LabelColorsTest {
     }
 
     @Test
-    void validOnlyForDyes() {
-        for (int rgb : LabelColors.DYES.values()) assertTrue(LabelColors.isValid(rgb));
-        assertFalse(LabelColors.isValid(0x123456));
-        assertFalse(LabelColors.isValid(DyeColor.RED.getTextureDiffuseColor() & 0xFFFFFF));
-        assertEquals(LabelColors.DEFAULT_RGB, LabelColors.orDefault(0x123456));
-        assertEquals(LabelColors.DYES.get(DyeColor.BLUE), LabelColors.orDefault(LabelColors.DYES.get(DyeColor.BLUE)));
+    void rgbLooksUpByDye() {
+        for (DyeColor d : DyeColor.values()) assertEquals((int) LabelColors.DYES.get(d), LabelColors.rgb(d));
+        assertEquals(LabelColors.DEFAULT_RGB, LabelColors.rgb(null));
+    }
+
+    @Test
+    void tableMatchesPythonGeneratorFile() throws Exception {
+        // tools/gen_accessories.py 写出的 label_colors.json（Python 测试保证它等于 LABEL_COLORS）和 Java 的表逐个一致
+        try (var in = LabelColorsTest.class.getResourceAsStream("/label_colors.json")) {
+            assertNotNull(in, "run python3 tools/gen_accessories.py");
+            var o = com.google.gson.JsonParser.parseString(new String(in.readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            assertEquals(16, o.size());
+            for (DyeColor d : DyeColor.values()) {
+                assertEquals(String.format("#%06X", LabelColors.DYES.get(d)), o.get(d.getSerializedName()).getAsString(),
+                        d.getSerializedName());
+            }
+        }
     }
 }

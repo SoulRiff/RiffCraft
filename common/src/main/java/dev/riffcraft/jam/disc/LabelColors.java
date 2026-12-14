@@ -8,6 +8,7 @@ import java.util.Map;
 
 /**
  * 母带唱片的标签颜色（§19）：16 种原版染料色，默认红色。贴图里的标签是灰度层，游戏按这里的 RGB 相乘染色。
+ * 唱片物品和 .riffsong 里只存染料名（{@link DyeColor#getSerializedName()}），调色板以后再调也不影响已有的唱片和文件。
  * <ul>
  * <li>红色用用户认可的唱片贴图上的标签红 0xCE2C2C：染色是相乘，结果不会比染色值更亮，原版红 0xB02E26 的红通道（176）
  * 够不到认可贴图的 206。</li>
@@ -49,8 +50,6 @@ public final class LabelColors {
     private LabelColors() {
     }
 
-    public static boolean isValid(int rgb) { return DYES.containsValue(rgb); }
-
-    /** 不是 16 种之一（旧物品、被改过的 NBT）就退回默认红。 */
-    public static int orDefault(int rgb) { return isValid(rgb) ? rgb : DEFAULT_RGB; }
+    /** 当前调色板里这种染料的 RGB；null 用默认红。物品和文件里只存染料名，只在染色时才查这张表。 */
+    public static int rgb(DyeColor dye) { return DYES.get(dye == null ? DEFAULT : dye); }
 }

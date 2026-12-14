@@ -13,6 +13,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.world.item.DyeColor;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -28,17 +29,21 @@ import java.util.UUID;
  * 母带唱片物品上的数据组件 {@code riffcraft:master_disc}：只存快照的 UUID 和悬停要显示的摘要，音频不进物品 NBT。
  * <ul>
  * <li>构造时清洗：歌名 ≤ 48、每个录音者名字 ≤ 16（去格式码，沿用 {@link SongService#sanitize}），录音者最多存 8 个；</li>
- * <li>recorderCount：去重后的录音者总数（可能多于存下的 8 个，悬停里显示"等 N 人"），不小于存下的个数；</li>
- * <li>credits：制作信息（§19）；labelColor：标签颜色，只属于这张物品、不改快照，不是 {@link LabelColors} 之一时读成默认红；</li>
+ * <li>recorderCount：去重后的录音者总数（可能多于存下的 8 个，悬停里显示"等 N 人"）；少于存下的个数或超过 32 时退回存下的个数；</li>
+ * <li>credits：制作信息（§19）；labelColor：标签的染料，只属于这张物品、不改快照。存的是染料名，不认识的名字（或旧的 RGB 整数）读成默认红，
+ * RGB 只在染色时按 {@link LabelColors#rgb} 查；</li>
  * <li>burnedAtMs：刻录时刻（Unix 毫秒，0 = 不显示日期）；burnedBy：刻录者名字，导入的唱片为 ""（悬停显示"导入"）。</li>
  * </ul>
  */
 public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackCount, List<String> recorders,
-                         int recorderCount, Credits credits, int labelColor, long burnedAtMs, String burnedBy) {
+                         int recorderCount, Credits credits, DyeColor labelColor, long burnedAtMs, String burnedBy) {
     /** 悬停里最多列出的录音者数。 */
     public static final int MAX_RECORDERS = 8;
 
-    /** 持久化：Task 3 之后加的字段都是可选的（缺了读成默认值），老物品照样能读。 */
+    /** 染料名：不认识的名字读成默认红（物品读不出来比颜色不对更糟）。 */
+    private static final Codec<DyeColor> DYE_NAME = Codec.STRING.xmap(MasterDisc::dyeOrDefault, DyeColor::getSerializedName);
+
+    /** 持久化：Task 3 之后加的字段都是可选的（缺了、类型不对都读成默认值），老物品照样能读。 */
     public static final Codec<MasterDisc> CODEC = RecordCodecBuilder.create(i -> i.group(
             UUIDUtil.CODEC.fieldOf("disc").forGetter(MasterDisc::discId),
             Codec.STRING.fieldOf("name").forGetter(MasterDisc::name),
@@ -46,9 +51,9 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
             Codec.intRange(SongLimits.MIN_BARS, SongLimits.MAX_BARS).fieldOf("bars").forGetter(MasterDisc::bars),
             Codec.intRange(0, SongPayloads.MAX_TRACKS).fieldOf("tracks").forGetter(MasterDisc::trackCount),
             Codec.STRING.sizeLimitedListOf(MAX_RECORDERS).fieldOf("recorders").forGetter(MasterDisc::recorders),
-            Codec.intRange(0, SongPayloads.MAX_TRACKS).optionalFieldOf("recorderCount", 0).forGetter(MasterDisc::recorderCount),
+            Codec.INT.lenientOptionalFieldOf("recorderCount", 0).forGetter(MasterDisc::recorderCount),
             Credits.CODEC.optionalFieldOf("credits", Credits.EMPTY).forGetter(MasterDisc::credits),
-            Codec.INT.optionalFieldOf("labelColor", LabelColors.DEFAULT_RGB).forGetter(MasterDisc::labelColor),
+            DYE_NAME.lenientOptionalFieldOf("labelColor", LabelColors.DEFAULT).forGetter(MasterDisc::labelColor),
             Codec.LONG.optionalFieldOf("burnedAt", 0L).forGetter(MasterDisc::burnedAtMs),
             Codec.STRING.optionalFieldOf("burnedBy", "").forGetter(MasterDisc::burnedBy)
     ).apply(i, MasterDisc::new));
@@ -56,6 +61,8 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
     private static final StreamCodec<ByteBuf, String> NAME = ByteBufCodecs.stringUtf8(SongPayloads.MAX_NAME);
     private static final StreamCodec<ByteBuf, String> PLAYER = ByteBufCodecs.stringUtf8(SongPayloads.MAX_PLAYER_NAME);
     private static final StreamCodec<ByteBuf, List<String>> RECORDERS = PLAYER.apply(ByteBufCodecs.list(MAX_RECORDERS));
+    private static final StreamCodec<ByteBuf, DyeColor> DYE = ByteBufCodecs.stringUtf8(32)
+            .map(MasterDisc::dyeOrDefault, DyeColor::getSerializedName);
 
     /** 网络：字符串定长（超长直接解码失败），列表上限 8。字段多于 composite 的 6 个，手写。 */
     public static final StreamCodec<ByteBuf, MasterDisc> STREAM_CODEC = StreamCodec.of((buf, d) -> {
@@ -67,12 +74,12 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
         RECORDERS.encode(buf, d.recorders);
         ByteBufCodecs.VAR_INT.encode(buf, d.recorderCount);
         Credits.STREAM_CODEC.encode(buf, d.credits);
-        ByteBufCodecs.INT.encode(buf, d.labelColor);
+        DYE.encode(buf, d.labelColor);
         ByteBufCodecs.VAR_LONG.encode(buf, d.burnedAtMs);
         PLAYER.encode(buf, d.burnedBy);
     }, buf -> new MasterDisc(UUIDUtil.STREAM_CODEC.decode(buf), NAME.decode(buf), ByteBufCodecs.VAR_INT.decode(buf),
             ByteBufCodecs.VAR_INT.decode(buf), ByteBufCodecs.VAR_INT.decode(buf), RECORDERS.decode(buf),
-            ByteBufCodecs.VAR_INT.decode(buf), Credits.STREAM_CODEC.decode(buf), ByteBufCodecs.INT.decode(buf),
+            ByteBufCodecs.VAR_INT.decode(buf), Credits.STREAM_CODEC.decode(buf), DYE.decode(buf),
             ByteBufCodecs.VAR_LONG.decode(buf), PLAYER.decode(buf)));
 
     public MasterDisc {
@@ -86,16 +93,16 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
             }
         }
         recorders = List.copyOf(r);
-        recorderCount = Math.max(r.size(), Math.min(recorderCount, SongPayloads.MAX_TRACKS));
+        if (recorderCount < r.size() || recorderCount > SongPayloads.MAX_TRACKS) recorderCount = r.size();
         credits = credits == null ? Credits.EMPTY : credits.sanitize();
-        labelColor = LabelColors.orDefault(labelColor);
+        labelColor = labelColor == null ? LabelColors.DEFAULT : labelColor;
         burnedAtMs = Math.max(0L, burnedAtMs);
         burnedBy = SongService.sanitize(burnedBy, SongPayloads.MAX_PLAYER_NAME);
     }
 
     /** 只有 Task 3 的六个字段：录音者总数 = 列出的个数，没有制作信息，默认红标签，没有刻录时间和刻录者。 */
     public MasterDisc(UUID discId, String name, int bpm, int bars, int trackCount, List<String> recorders) {
-        this(discId, name, bpm, bars, trackCount, recorders, 0, Credits.EMPTY, LabelColors.DEFAULT_RGB, 0L, "");
+        this(discId, name, bpm, bars, trackCount, recorders, 0, Credits.EMPTY, LabelColors.DEFAULT, 0L, "");
     }
 
     /** 从快照得到组件：录音者按音轨顺序去重（空名字跳过），制作信息来自快照，标签默认红。导入时 burnedBy 传 ""。 */
@@ -107,18 +114,20 @@ public record MasterDisc(UUID discId, String name, int bpm, int bars, int trackC
         }
         var s = snap.song();
         return new MasterDisc(snap.discId(), s.name(), s.bpm(), s.bars(), s.tracks().size(), new ArrayList<>(names),
-                names.size(), s.credits(), LabelColors.DEFAULT_RGB, burnedAtMs, burnedBy);
+                names.size(), s.credits(), LabelColors.DEFAULT, burnedAtMs, burnedBy);
     }
 
-    /** 同 {@link #of(DiscSnapshot, long, String)}，不带刻录时间和刻录者。 */
-    public static MasterDisc of(DiscSnapshot snap) {
-        return of(snap, 0L, "");
-    }
-
-    /** 换标签颜色（刻录机里选）；不是 16 种之一就用默认红。 */
-    public MasterDisc withLabelColor(int rgb) {
-        return new MasterDisc(discId, name, bpm, bars, trackCount, recorders, recorderCount, credits, rgb, burnedAtMs,
+    /** 换标签颜色（刻录机里选）；null 用默认红。 */
+    public MasterDisc withLabelColor(DyeColor dye) {
+        return new MasterDisc(discId, name, bpm, bars, trackCount, recorders, recorderCount, credits, dye, burnedAtMs,
                 burnedBy);
+    }
+
+    /** 染色用的 RGB：按当前调色板查。 */
+    public int labelRgb() { return LabelColors.rgb(labelColor); }
+
+    private static DyeColor dyeOrDefault(String name) {
+        return DyeColor.byName(name, LabelColors.DEFAULT);
     }
 
     /** 悬停文字，日期按本机时区。 */

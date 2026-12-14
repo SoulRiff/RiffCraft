@@ -510,6 +510,13 @@ class DiscItemsTest(unittest.TestCase):
             if n != "red":
                 self.assertTrue(all(a >= b for a, b in zip(got, van)), n)   # 不比原版暗
 
+    def test_label_colors_json_for_java(self):
+        # Java 的 LabelColorsTest.tableMatchesPythonGeneratorFile 读这个文件和 LabelColors.DYES 比：两张表靠它对上
+        path = os.path.join(HERE, "..", "common", "src", "test", "resources", "label_colors.json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(data, {n: "#%02X%02X%02X" % c for n, c in self.G.LABEL_COLORS.items()})
+
     def test_label_and_rim_colours(self):
         def red(p):
             return p[3] and p[0] > 120 and p[0] > 2 * p[1] and p[0] > 2 * p[2]
