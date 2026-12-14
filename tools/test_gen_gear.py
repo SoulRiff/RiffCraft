@@ -501,7 +501,14 @@ class DiscItemsTest(unittest.TestCase):
         self.assertEqual(len(self.G.LABEL_COLORS), 16)
         self.assertEqual(self.G.LABEL_COLORS["red"], self.G.LABEL_DEFAULT)
         self.assertEqual(self.G.LABEL_DEFAULT, (206, 44, 44))   # 与 Java LabelColors.DEFAULT_RGB = 0xCE2C2C 一致
-        self.assertEqual(self.G.LABEL_COLORS["blue"], (0x3C, 0x44, 0xAA))   # 其余是原版染料色
+        # 其余是提亮后的原版染料色，和 Java LabelColorsTest.tableMatchesPythonGenerator 是同一张表
+        expected = [0xF9FFFE, 0xFF831E, 0xE95BDD, 0x44D1FF, 0xFFD93D, 0x96E924, 0xFF92B2, 0x7D8B90,
+                    0xB8B8B1, 0x1AB7B7, 0xA03AD7, 0x4650C7, 0x99623A, 0x6E911A, 0xCE2C2C, 0x545460]
+        self.assertEqual([((r << 16) | (g << 8) | b) for r, g, b in self.G.LABEL_COLORS.values()], expected)
+        for n, v in self.G.VANILLA_DYES.items():
+            got, van = self.G.LABEL_COLORS[n], ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+            if n != "red":
+                self.assertTrue(all(a >= b for a, b in zip(got, van)), n)   # 不比原版暗
 
     def test_label_and_rim_colours(self):
         def red(p):

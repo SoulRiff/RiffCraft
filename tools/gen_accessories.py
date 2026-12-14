@@ -212,14 +212,30 @@ def _disc_role(x, y):
     return "body"
 
 
-# 母带唱片的标签颜色（§19）：16 种原版染料色（DyeColor 顺序），与 Java LabelColors.DYES 是同一张表，改一处要两处一起改。
-# 红色不用原版染料的 0xB02E26，而用用户认可的贴图上的标签红：游戏里染色是相乘，结果不会比染色值更亮，原版红够不到认可的 206。
-LABEL_COLORS = {
-    "white": (0xF9, 0xFF, 0xFE), "orange": (0xF9, 0x80, 0x1D), "magenta": (0xC7, 0x4E, 0xBD), "light_blue": (0x3A, 0xB3, 0xDA),
-    "yellow": (0xFE, 0xD8, 0x3D), "lime": (0x80, 0xC7, 0x1F), "pink": (0xF3, 0x8B, 0xAA), "gray": (0x47, 0x4F, 0x52),
-    "light_gray": (0x9D, 0x9D, 0x97), "cyan": (0x16, 0x9C, 0x9C), "purple": (0x89, 0x32, 0xB8), "blue": (0x3C, 0x44, 0xAA),
-    "brown": (0x83, 0x54, 0x32), "green": (0x5E, 0x7C, 0x16), "red": (206, 44, 44), "black": (0x1D, 0x1D, 0x21),
+# 母带唱片的标签颜色（§19）：16 种原版染料色（DyeColor 顺序），和 Java LabelColors.DYES 用同一个算法算出同一张表，
+# 改一处要两处一起改（Java 的 LabelColorsTest.tableMatchesPythonGenerator 钉着结果）。
+# - 红色用用户认可的贴图上的标签红：游戏里染色是相乘，结果不会比染色值更亮，原版红够不到认可的 206。
+# - 其余按同样的幅度提亮（用户 2026-12-13 要求）：HSV 明度 × 206/176，三通道等比放大（色相、饱和度不变，不冲淡），封顶 255。
+# - 灰、黑在黑胶上看不清，另给明度下限：黑 96、灰 144（浅灰约 184），拉开档次。
+VANILLA_DYES = {
+    "white": 0xF9FFFE, "orange": 0xF9801D, "magenta": 0xC74EBD, "light_blue": 0x3AB3DA, "yellow": 0xFED83D,
+    "lime": 0x80C71F, "pink": 0xF38BAA, "gray": 0x474F52, "light_gray": 0x9D9D97, "cyan": 0x169C9C,
+    "purple": 0x8932B8, "blue": 0x3C44AA, "brown": 0x835432, "green": 0x5E7C16, "red": 0xB02E26, "black": 0x1D1D21,
 }
+LABEL_BRIGHTEN = 206 / 176
+LABEL_MIN_VALUE = {"black": 96, "gray": 144}
+
+
+def _brighten(rgb, min_value=0):
+    r, g, b = (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255
+    v = max(r, g, b)
+    target = min(255, max(math.floor(v * LABEL_BRIGHTEN + 0.5), min_value))
+    k = target / v
+    return tuple(min(255, math.floor(c * k + 0.5)) for c in (r, g, b))
+
+
+LABEL_COLORS = {n: ((206, 44, 44) if n == "red" else _brighten(c, LABEL_MIN_VALUE.get(n, 0)))
+                for n, c in VANILLA_DYES.items()}
 LABEL_DEFAULT = LABEL_COLORS["red"]
 
 
