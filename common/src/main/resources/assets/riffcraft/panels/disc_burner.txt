@@ -1,0 +1,22 @@
+texture riffcraft:item/gear/gen/e9ca4e3d7812
+crop 0 0 128 80
+rect disc 4 11 124 23
+rect status 4 25 124 37
+rect progress 4 39 124 45
+rect swatch0 4 49 14 57
+rect swatch1 16 49 26 57
+rect swatch2 28 49 38 57
+rect swatch3 40 49 50 57
+rect swatch4 52 49 62 57
+rect swatch5 64 49 74 57
+rect swatch6 76 49 86 57
+rect swatch7 88 49 98 57
+rect swatch8 4 59 14 67
+rect swatch9 16 59 26 67
+rect swatch10 28 59 38 67
+rect swatch11 40 59 50 67
+rect swatch12 52 59 62 67
+rect swatch13 64 59 74 67
+rect swatch14 76 59 86 67
+rect swatch15 88 59 98 67
+rect export 102 49 124 67
