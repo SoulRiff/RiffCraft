@@ -1,0 +1,91 @@
+package dev.riffcraft.block;
+
+import dev.riffcraft.ModRegistry;
+import dev.riffcraft.block.multi.MultiblockShape;
+import dev.riffcraft.jam.disc.DiscService;
+import dev.riffcraft.jam.song.SongService;
+import dev.riffcraft.jam.song.SongService.DeskKey;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * 刻录机的方块实体（只在主格）：不存任何数据，只为挂方块实体渲染器（唱盘、刻纹头）。
+ * 另记两样客户端的纯视觉状态（不存档、不同步）：唱盘停下时的角度、刻纹头平滑后的位置。
+ * 区块载入时（服务器）：存档里残留的灯（例如导出途中服务器重启）在没有传输进行时熄掉。
+ */
+public class DiscBurnerBlockEntity extends BlockEntity {
+    public DiscBurnerBlockEntity(BlockPos pos, BlockState state) {
+        this(ModRegistry.DISC_BURNER_BE.get(), pos, state);
+    }
+
+    /** 测试用：方块实体类型由测试自己造。 */
+    DiscBurnerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
+    }
+
+    // ───────────── 客户端的纯视觉状态 ─────────────
+
+    private float platterDeg;
+    private float head = Float.NaN;
+    private long headMs;
+
+    public float platterDeg() { return platterDeg; }
+
+    public void platterDeg(float deg) { platterDeg = deg; }
+
+    /** 上一帧刻纹头的位置（0…1，NaN = 还没画过）和那一帧的本机毫秒。 */
+    public float head() { return head; }
+
+    public long headMs() { return headMs; }
+
+    public void head(float t, long ms) {
+        head = t;
+        headMs = ms;
+    }
+
+    /** 渲染包围盒（BER 每帧要，存着不再新建；方块实体的坐标、朝向不会变——朝向变了就是换了方块）。 */
+    private AABB renderBox;
+
+    /** 整套 2 × 2：主格和右边那格（随朝向）、上下两格。 */
+    public static AABB renderBox(BlockPos main, Direction facing) {
+        AABB box = null;
+        for (BlockPos p : MultiblockShape.BURNER.all(main, facing)) box = box == null ? new AABB(p) : box.minmax(new AABB(p));
+        return box;
+    }
+
+    public AABB renderBox() {
+        AABB b = renderBox;
+        if (b == null) {
+            BlockState s = getBlockState();
+            Direction f = s.hasProperty(HorizontalDirectionalBlock.FACING) ? s.getValue(HorizontalDirectionalBlock.FACING) : Direction.NORTH;
+            renderBox = b = renderBox(worldPosition, f);
+        }
+        return b;
+    }
+
+    @Override
+    public void setLevel(Level level) {
+        super.setLevel(level);
+        // 区块载入（读完 NBT 之后）：灯亮着但没有传输在进行 → 熄掉。载入时还不能改方块，排到服务器任务队列里
+        if (level instanceof ServerLevel sl) {
+            BlockState st = getBlockState();
+            if (st.getBlock() instanceof DiscBurnerBlock && (st.getValue(DiscBurnerBlock.ACTIVE) || st.getValue(DiscBurnerBlock.PROGRESS) != 0)) {
+                sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
+                    if (this.level != sl || isRemoved() || !sl.isLoaded(worldPosition)) return;
+                    SongService songs = SongService.get();
+                    DiscService discs = songs == null ? null : songs.discService();
+                    if (discs != null && discs.activeAt(DeskKey.of(sl, worldPosition))) return;
+                    DiscBurnerBlock.setLamps(sl, worldPosition, false, 0);
+                }));
+            }
+        }
+    }
+}

@@ -55,6 +55,7 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         GuitarDisplayRenderer.setRenderOffScreen(true);
         dev.riffcraft.client.render.RecordingDeskRenderer.setRenderOffScreen(true);   // 2 × 2 录音台的磁带轴、电平表在邻格上
         dev.riffcraft.client.render.RecordPlayerRenderer.setRenderOffScreen(true);    // 唱机的唱盘、唱臂在上面一格
+        dev.riffcraft.client.render.DiscBurnerRenderer.setRenderOffScreen(true);      // 刻录机的唱盘、刻纹头在右上那格
         // EntityRenderersEvent.AddLayers（玩家两种皮肤模型）
         LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer instanceof PlayerRenderer r) helper.register(new GuitarBodyLayer(r));

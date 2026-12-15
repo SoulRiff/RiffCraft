@@ -46,6 +46,7 @@ public final class CommonHooks {
         dev.riffcraft.jam.net.LiveAudioRelay.forget(p.getUUID());
         var songs = dev.riffcraft.jam.song.SongService.get();
         if (songs != null) songs.logout(p.getUUID());     // 他在录的那条立即作废
+        if (songs != null && songs.discService() != null) songs.discService().forget(p.getUUID());   // 他的导出作废
     }
 
     /** 服务器启动、载入世界之前：建录音台服务（方块实体载入时要向它登记）。 */

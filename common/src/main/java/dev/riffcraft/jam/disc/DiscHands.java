@@ -16,6 +16,15 @@ public interface DiscHands {
     /** 主手拿着的母带唱片；不是母带唱片（或没有数据组件）返回 null。只看主手。 */
     MasterDisc heldMaster();
 
+    /**
+     * 主手拿的是不是母带唱片物品（不管有没有数据组件）。没有组件的母带唱片（创造模式物品栏里拿的）无效：
+     * 拿着它时 {@link #heldMaster()} 为 null，但这里为 true（提示"这张唱片没有录音"，而不是"请拿着母带唱片"）。
+     */
+    default boolean holdingMasterItem() { return heldMaster() != null; }
+
+    /** 把主手那张母带唱片的数据组件换成 d（§19 改标签颜色，只改物品）；主手不是带组件的母带唱片时返回 false、什么也不改。 */
+    boolean replaceHeldMaster(MasterDisc d);
+
     /** 创造模式：刻录仍要求背包里有空白唱片，但不扣（原版惯例：不消耗材料）。 */
     default boolean creative() { return false; }
 

@@ -28,7 +28,7 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
                "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
-MULTI_DROP = ["recording_desk", "record_player"]        # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
+MULTI_DROP = ["recording_desk", "record_player", "disc_burner"]        # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
 
@@ -177,6 +177,9 @@ def gear_recipes():
     # 唱机（J3）：平滑石半砖 + 铁锭（唱盘与唱臂）放在橡木板 + 唱片机（Hi-Fi 柜）上
     r["record_player"] = shaped("record_player", ["SIS", "PJP"],
                                 {"S": "smooth_stone_slab", "I": "iron_ingot", "P": "oak_planks", "J": "jukebox"})
+    # 刻录机（J3）：钻石刻针（D）在铁做的车床上，红石（驱动）夹着唱片机（唱盘），底下一排铁机柜
+    r["disc_burner"] = shaped("disc_burner", ["IDI", "RJR", "III"],
+                              {"I": "iron_ingot", "D": "diamond", "R": "redstone", "J": "jukebox"})
     # 展示方块
     r["guitar_stand"] = shaped("guitar_stand", [" I ", " I ", "I I"], {"I": "iron_ingot"})
     r["guitar_wall_hanger"] = shaped("guitar_wall_hanger", ["I I", "PPP"], {"I": "iron_nugget", "P": "oak_planks"})

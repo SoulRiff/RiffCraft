@@ -121,6 +121,7 @@ public final class ClientHooks {
         s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
         s.blockEntity(ModRegistry.RECORDING_DESK_BE.get(), dev.riffcraft.client.render.RecordingDeskRenderer::new);   // 磁带轴、电平表、闪灯
         s.blockEntity(ModRegistry.RECORD_PLAYER_BE.get(), dev.riffcraft.client.render.RecordPlayerRenderer::new);   // 唱盘、唱片、唱臂
+        s.blockEntity(ModRegistry.DISC_BURNER_BE.get(), dev.riffcraft.client.render.DiscBurnerRenderer::new);   // 刻录机唱盘、刻纹头
     }
 
     // ---------------- 部件模型（BER 画的转盘、唱臂等，models/part/*.json）
@@ -304,6 +305,7 @@ public final class ClientHooks {
         dev.riffcraft.jam.client.DeskClient.onLogin();
         dev.riffcraft.jam.play.PlaybackClient.onLogin();
         dev.riffcraft.jam.record.RecordClient.onLogin();
+        dev.riffcraft.jam.disc.DiscDownloads.onLogin();
     }
 
     public static void onLogout() {
@@ -315,5 +317,6 @@ public final class ClientHooks {
         dev.riffcraft.jam.client.DeskClient.onLogout();
         dev.riffcraft.jam.play.PlaybackClient.onLogout();
         dev.riffcraft.jam.record.RecordClient.onLogout();
+        dev.riffcraft.jam.disc.DiscDownloads.onLogout();
     }
 }

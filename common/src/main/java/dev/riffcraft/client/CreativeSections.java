@@ -127,7 +127,8 @@ public final class CreativeSections {
         if (s.getItem() instanceof BlockItem b) {
             if (b.getBlock() instanceof PedalboardBlock) return 3;
             if (b.getBlock() instanceof AmpHeadBlock || b.getBlock() instanceof CabinetBlock) return 4;
-            if (b.getBlock() instanceof RecordingDeskBlock || b.getBlock() instanceof RecordPlayerBlock) return 5;   // 录音台、唱机
+            if (b.getBlock() instanceof RecordingDeskBlock || b.getBlock() instanceof RecordPlayerBlock
+                    || b.getBlock() instanceof dev.riffcraft.block.DiscBurnerBlock) return 5;   // 录音台、唱机、刻录机
         }
         return 6;
     }

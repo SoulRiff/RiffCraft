@@ -75,7 +75,19 @@ class DiscServiceBurnTest {
 
         @Override public void giveMaster(MasterDisc d) { given.add(d); }
 
-        @Override public MasterDisc heldMaster() { return null; }
+        /** 主手拿着的母带唱片（null = 没拿）；heldWithoutData = 拿着一张没有数据组件的母带唱片（创造模式物品栏里拿的）。 */
+        MasterDisc held;
+        boolean heldWithoutData;
+
+        @Override public MasterDisc heldMaster() { return held; }
+
+        @Override public boolean holdingMasterItem() { return held != null || heldWithoutData; }
+
+        @Override public boolean replaceHeldMaster(MasterDisc d) {
+            if (held == null) return false;
+            held = d;
+            return true;
+        }
 
         @Override public boolean creative() { return creative; }
 
@@ -103,7 +115,7 @@ class DiscServiceBurnTest {
     int hookCalls;
 
     DiscService service(DiscStore store) {
-        DiscService d = new DiscService(svc, store, hands::get, key -> facing);
+        DiscService d = new DiscService(svc, store, hands::get, key -> facing, new DiscTransfers(), (k, a, p) -> {});
         d.wallClock(() -> CLOCK);
         svc.burnHook((a, k, s) -> {
             hookCalls++;

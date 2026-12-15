@@ -4,6 +4,9 @@ import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.AmpHeadBlockEntity;
 import dev.riffcraft.item.PedalItem;
+import dev.riffcraft.jam.disc.DiscClientSink;
+import dev.riffcraft.jam.disc.DiscPayloads;
+import dev.riffcraft.jam.disc.DiscServerSink;
 import dev.riffcraft.item.PedalSettings;
 import dev.riffcraft.jam.net.SongClientSink;
 import dev.riffcraft.jam.net.SongPayloads;
@@ -58,6 +61,15 @@ public final class ModNetwork {
                 m -> SongClientSink.current().onDataBegin(m));
         n.toClientOptional(SongPayloads.TrackDataChunk.TYPE, SongPayloads.TrackDataChunk.CODEC,
                 m -> SongClientSink.current().onDataChunk(m));
+        // J3 刻录机：导出（服务器分块下发 .riffsong）和 §19 标签颜色；可选频道
+        n.toServerOptional(DiscPayloads.DiscExportRequest.TYPE, DiscPayloads.DiscExportRequest.CODEC,
+                (m, p) -> DiscServerSink.current().onExportRequest(m, p));
+        n.toServerOptional(DiscPayloads.DiscLabelColor.TYPE, DiscPayloads.DiscLabelColor.CODEC,
+                (m, p) -> DiscServerSink.current().onLabelColor(m, p));
+        n.toClientOptional(DiscPayloads.DiscExportBegin.TYPE, DiscPayloads.DiscExportBegin.CODEC,
+                m -> DiscClientSink.current().onExportBegin(m));
+        n.toClientOptional(DiscPayloads.DiscExportChunk.TYPE, DiscPayloads.DiscExportChunk.CODEC,
+                m -> DiscClientSink.current().onExportChunk(m));
     }
 
     /** 客户端 → 服务端：时钟同步 ping，带发出时的本机 nanoTime（服务器原样带回）。 */

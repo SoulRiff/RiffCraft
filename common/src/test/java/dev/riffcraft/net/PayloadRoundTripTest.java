@@ -156,14 +156,17 @@ class PayloadRoundTripTest {
         String m = RiffCraft.MODID + ":";
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
-                m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request"), Set.copyOf(n.toServer));
-        assertEquals(12, n.toServer.size(), "ids must be unique");
+                m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request",
+                m + "disc_export_request", m + "disc_label_color"), Set.copyOf(n.toServer));
+        assertEquals(14, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
-                m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk"), n.toClient);
+                m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
+                m + "disc_export_begin", m + "disc_export_chunk"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
-                m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk"), n.optional);
+                m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
+                m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk"), n.optional);
     }
 
     @Test
@@ -423,5 +426,46 @@ class PayloadRoundTripTest {
         Utf8String.write(b, "", 2048);
         b.writeBoolean(false);
         assertThrows(dce, () -> SongPayloads.TrackUploadBegin.CODEC.decode(b));
+    }
+
+    // ───────────── J3 刻录机导出 ─────────────
+
+    @Test
+    void discPacketsRoundTrip() {
+        UUID id = new UUID(5, 6);
+        String sha = "ab".repeat(32);
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscExportRequest.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscExportRequest(new BlockPos(-3, 70, 9)));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin(id, 70000, 3, sha));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscExportChunk.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscExportChunk(id, 2, bytes(SongPayloads.CHUNK_BYTES, 7)));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor.CODEC, new dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor(15));
+    }
+
+    @Test
+    void discPacketsRejectHostileValues() {
+        var chunk = dev.riffcraft.jam.disc.DiscPayloads.DiscExportChunk.CODEC;
+        // 块大于 30 KB：解码前就拒绝
+        ByteBuf b = Unpooled.buffer();
+        b.writeLong(1);
+        b.writeLong(2);
+        net.minecraft.network.VarInt.write(b, 0);
+        net.minecraft.network.VarInt.write(b, SongPayloads.CHUNK_BYTES + 1);
+        b.writeBytes(new byte[SongPayloads.CHUNK_BYTES + 1]);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> chunk.decode(b));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscExportChunk(
+                new UUID(1, 2), 0, new byte[SongPayloads.CHUNK_BYTES + 1]));
+        String sha = "ab".repeat(32);
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin(
+                new UUID(1, 2), 100, 0, sha));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin(
+                new UUID(1, 2), 100_000, 2, sha), "2 chunks cannot hold 100 000 bytes");
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin(
+                new UUID(1, 2), SongPayloads.MAX_TOTAL_HARD + 1, 4000, sha));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscExportBegin(
+                new UUID(1, 2), 100, 1, "xyz"));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor(16));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor(-1));
     }
 }

@@ -116,12 +116,13 @@ def write_texture(img):
     h = hashlib.sha1(data + sig).hexdigest()[:12]
     os.makedirs(TEX_DIR, exist_ok=True)
     path = os.path.join(TEX_DIR, h + ".png")
-    if not os.path.exists(path):
-        with open(path, "wb") as f:
-            f.write(data)
+    if not all(os.path.exists(os.path.join(TEX_DIR, h + x)) for x in (".png", "_n.png", "_s.png")):
+        # 先写 _n/_s、最后写本体：生成中途被打断时不会留下"有本体、缺 _n/_s"而下次又被跳过的贴图
         n_img, s_img = PBR.maps(img, cv)
         n_img.save(os.path.join(TEX_DIR, h + "_n.png"))
         s_img.save(os.path.join(TEX_DIR, h + "_s.png"))
+        with open(path, "wb") as f:
+            f.write(data)
     return f"{MOD}:item/gear/gen/{h}"
 
 

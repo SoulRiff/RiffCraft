@@ -371,6 +371,11 @@ public final class SongService implements SongServerSink {
 
     private BurnHook burnHook;
     private DiscStore discs;
+    /** 唱片服务（刻录机导出等）；唱片库打不开时为 null。 */
+    private DiscService discService;
+
+    /** 唱片服务；唱片库打不开（刻录不可用）时为 null。 */
+    public DiscService discService() { return discService; }
 
     /** 装上刻录出口（{@link #start} 里装；测试里直接装）。没装时 BURN 一律拒绝。 */
     public void burnHook(BurnHook hook) { burnHook = hook; }
@@ -1103,8 +1108,16 @@ public final class SongService implements SongServerSink {
         try {
             s.discs = new DiscStore(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/discs"));
             DiscService discService = new DiscService(s, s.discs, id -> PlayerDiscHands.of(server.getPlayerList().getPlayer(id)),
-                    key -> deskFacing(levelOf(server, key.dim()), key.pos()));
+                    key -> deskFacing(levelOf(server, key.dim()), key.pos()), new dev.riffcraft.jam.disc.DiscTransfers(),
+                    (key, active, progress) -> dev.riffcraft.block.DiscBurnerBlock.setLamps(levelOf(server, key.dim()), key.pos(), active, progress));
+            discService.sender((id, msg) -> {
+                ServerPlayer p = server.getPlayerList().getPlayer(id);
+                var net = dev.riffcraft.platform.Platform.get().network();
+                if (p != null && net.canSend(p, msg.type())) net.sendToPlayer(p, msg);
+            });
             s.burnHook(discService::burn);
+            s.discService = discService;
+            dev.riffcraft.jam.disc.DiscServerSink.install(discService);
         } catch (RuntimeException e) {   // 清 .staging 失败等：刻录不可用，录音台照常
             RiffCraft.LOG.error("Cannot open disc store; burning is disabled: {}", e.toString());
         }
@@ -1126,11 +1139,16 @@ public final class SongService implements SongServerSink {
         if (s != null) s.shutdown();   // 先落盘再丢掉实例
         instance = null;
         SongServerSink.install(null);
+        dev.riffcraft.jam.disc.DiscServerSink.install(null);
     }
 
     public static void serverTick(MinecraftServer server) {
         SongService s = instance;
-        if (s != null) s.tick(nowMs(), id -> viewOf(server.getPlayerList().getPlayer(id)));
+        if (s == null) return;
+        long now = nowMs();
+        Function<UUID, PlayerView> players = id -> viewOf(server.getPlayerList().getPlayer(id));
+        s.tick(now, players);
+        if (s.discService != null) s.discService.tick(now, players);   // 刻录机导出：每人每 tick 1 块
     }
 
     /**

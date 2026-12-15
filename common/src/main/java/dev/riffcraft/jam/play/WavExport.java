@@ -9,13 +9,9 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 
-import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -227,39 +223,12 @@ public final class WavExport {
     }
 
     /**
-     * 写进 dir（不存在就建）：先写 {@code <名字>.tmp}，再原子改名成最终文件名；同名已存在就加 -2、-3……
-     * 失败时删掉 tmp 再抛出。返回最终路径。
+     * 写进 dir（不存在就建）：先写 tmp 再原子改名，同名已存在就加 -2、-3……（{@link SafeFiles#writeUnique}，流式写，
+     * 不在内存里攒整个 WAV）。返回最终路径。
      */
     public static Path write(Path dir, String fileName, float[] stereo) throws IOException {
-        Files.createDirectories(dir);
         float scale = normalisation(stereo);
-        Path target = unique(dir, fileName);
-        Path tmp = dir.resolve(target.getFileName() + ".tmp");
-        try {
-            try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 16)) {
-                writeWav(out, stereo, scale);
-            }
-            try {
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, target);
-            }
-        } catch (IOException | RuntimeException e) {
-            Files.deleteIfExists(tmp);
-            throw e;
-        }
-        return target;
-    }
-
-    private static Path unique(Path dir, String fileName) {
-        Path p = dir.resolve(fileName);
-        if (!Files.exists(p)) return p;
-        int dot = fileName.lastIndexOf('.');
-        String stem = dot < 0 ? fileName : fileName.substring(0, dot), ext = dot < 0 ? "" : fileName.substring(dot);
-        for (int i = 2; ; i++) {
-            p = dir.resolve(stem + "-" + i + ext);
-            if (!Files.exists(p)) return p;
-        }
+        return SafeFiles.writeUnique(dir, fileName, out -> writeWav(out, stereo, scale));
     }
 
     // ───────────── 客户端接线 ─────────────

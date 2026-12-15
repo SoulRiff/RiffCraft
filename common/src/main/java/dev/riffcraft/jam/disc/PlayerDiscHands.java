@@ -83,6 +83,15 @@ public record PlayerDiscHands(ServerPlayer player) implements DiscHands {
         return s.is(ModRegistry.MASTER_DISC.get()) ? s.get(ModRegistry.MASTER_DISC_DATA.get()) : null;
     }
 
+    @Override public boolean holdingMasterItem() { return player.getMainHandItem().is(ModRegistry.MASTER_DISC.get()); }
+
+    @Override public boolean replaceHeldMaster(MasterDisc d) {
+        ItemStack s = player.getMainHandItem();
+        if (!s.is(ModRegistry.MASTER_DISC.get()) || s.get(ModRegistry.MASTER_DISC_DATA.get()) == null) return false;
+        s.set(ModRegistry.MASTER_DISC_DATA.get(), d);
+        return true;
+    }
+
     @Override public boolean creative() { return player.hasInfiniteMaterials(); }
 
     @Override public void tell(String key, Object... args) {

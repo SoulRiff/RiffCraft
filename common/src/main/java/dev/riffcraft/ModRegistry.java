@@ -167,6 +167,16 @@ public final class ModRegistry {
     public static final Reg<BlockEntityType<RecordPlayerBlockEntity>> RECORD_PLAYER_BE =
             R.blockEntity("record_player", () -> BlockEntityType.Builder.of(RecordPlayerBlockEntity::new, RECORD_PLAYER.get()).build(null));
 
+    // 唱片刻录机（J3）：机柜 + 刻纹车床，2 × 2 多方块；方块实体不存数据，只为挂 BER
+    public static final Reg<dev.riffcraft.block.DiscBurnerBlock> DISC_BURNER =
+            R.block("disc_burner", () -> new dev.riffcraft.block.DiscBurnerBlock(BlockBehaviour.Properties.of().strength(2.0f)
+                    .sound(SoundType.METAL).noOcclusion()));
+    public static final Reg<BlockItem> DISC_BURNER_ITEM = R.blockItem("disc_burner", DISC_BURNER);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<dev.riffcraft.block.DiscBurnerBlockEntity>> DISC_BURNER_BE =
+            R.blockEntity("disc_burner", () -> BlockEntityType.Builder.of(dev.riffcraft.block.DiscBurnerBlockEntity::new,
+                    DISC_BURNER.get()).build(null));
+
     // 唱片（J3）：空白唱片可堆叠 16；母带唱片不可堆叠，每张对应一份快照
     public static final Reg<Item> BLANK_DISC =
             R.item("blank_disc", () -> new Item(new Item.Properties().stacksTo(16)));
@@ -272,6 +282,7 @@ public final class ModRegistry {
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
                 out.accept(RECORDING_DESK_ITEM.get());
                 out.accept(RECORD_PLAYER_ITEM.get());
+                out.accept(DISC_BURNER_ITEM.get());
                 out.accept(BLANK_DISC.get());
                 out.accept(MASTER_DISC.get());
             }).build());

@@ -23,6 +23,11 @@ public final class ClientAccess {
         Minecraft.getInstance().setScreen(new dev.riffcraft.client.screen.RecordingDeskScreen(pos));
     }
 
+    /** 刻录机界面（导出、标签颜色）；main 是主格坐标。 */
+    public static void openDiscBurner(BlockPos main) {
+        Minecraft.getInstance().setScreen(new dev.riffcraft.client.screen.DiscBurnerScreen(main));
+    }
+
     /** 效果器板上某个槽位的效果器：调旋钮。 */
     public static void openBoardPedalScreen(BlockPos board, int slot) { Minecraft.getInstance().setScreen(new PedalScreen(board, slot)); }
 }

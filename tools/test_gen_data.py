@@ -83,7 +83,7 @@ class GenDataTest(unittest.TestCase):
                                "glowstone_dust", "kelp", "emerald", "honeycomb", "glow_ink_sac", "nautilus_shell", "repeater",
                                "magma_cream", "snowball", "comparator", "mangrove_planks", "dark_oak_planks", "birch_planks",
                                "bamboo_planks", "crimson_planks", "cherry_planks", "spruce_planks", "black_concrete",
-                               "smooth_stone_slab", "jukebox"}
+                               "smooth_stone_slab", "jukebox", "diamond"}
         known |= {d + "_dye" for d in D.DYES} | {d + "_wool" for d in D.DYES}
 
         def items(v):

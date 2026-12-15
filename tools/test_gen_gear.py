@@ -812,6 +812,136 @@ class GenTurntableTest(unittest.TestCase):
                           "J": "minecraft:jukebox"})
 
 
+class GenLatheTest(unittest.TestCase):
+    """J3 刻录机整套（§16 / §18）：2 宽 × 2 高；机柜按真实高度做满下排，刻纹车床放大到占满台面以上两格。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_cells_in_range_and_pbr(self):
+        for i in range(4):
+            m = load(f"block/disc_burner_cell{i}")
+            self.assertTrue(m["elements"], i)
+            for e in m["elements"]:
+                for v in e["from"] + e["to"]:
+                    self.assertTrue(0 <= v <= 16, (i, e))
+            for ref in m["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+        self.assertTrue(load("item/disc_burner")["elements"])
+
+    def test_cabinet_is_one_block_high(self):
+        import gen_lathe as L
+        cab = [e for e in L.set_elements() if e["to"][1] <= 16]
+        self.assertEqual(min(e["from"][1] for e in cab), 0)
+        self.assertEqual(max(e["to"][1] for e in cab), 16)
+        self.assertEqual(L.DECK_Y, 16)
+
+    def test_lathe_scale(self):
+        import gen_lathe as L
+        self.assertTrue(L.MM_PER_UNIT > 0)
+        deck = [e for e in L.set_elements() if e.get("name") == "deck"]
+        w = max(e["to"][0] for e in deck) - min(e["from"][0] for e in deck)
+        self.assertTrue(abs(w - L.REAL_MM["width"] / L.MM_PER_UNIT) <= 0.5, w)
+        self.assertEqual(w, 32, "fills both cells")
+        self.assertTrue(abs(L.PLATTER_D - L.REAL_MM["platter"] / L.MM_PER_UNIT) <= 0.5)
+        self.assertTrue(abs(L.DISC_D - L.REAL_MM["disc"] / L.MM_PER_UNIT) <= 0.5)
+
+    def test_multipart_lamps(self):
+        with open(os.path.join(A, "blockstates", "disc_burner.json"), encoding="utf-8") as f:
+            mp = json.load(f)["multipart"]
+        for fc in gear.FACINGS:
+            for i in range(4):
+                self.assertEqual(len([m for m in mp if m["when"] == {"facing": fc, "cell": str(i)}]), 1, (fc, i))
+            for active, part in (("true", "lathe_active_on"), ("false", "lathe_active_off")):
+                hits = [m for m in mp if m["when"] == {"facing": fc, "cell": "0", "active": active}
+                        and m["apply"]["model"] == f"riffcraft:part/{part}"]
+                self.assertEqual(len(hits), 1, (fc, active))
+            for i in range(4):
+                on = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/lathe_progress_{i}_on" and m["when"]["facing"] == fc]
+                off = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/lathe_progress_{i}_off" and m["when"]["facing"] == fc]
+                self.assertEqual(len(on), 1)
+                self.assertEqual(len(off), 1)
+                self.assertEqual(set(on[0]["when"]["progress"].split("|")), {str(p) for p in range(i + 1, 5)}, "lit when progress > i")
+                self.assertEqual(set(off[0]["when"]["progress"].split("|")), {str(p) for p in range(0, i + 1)})
+
+    def test_parts(self):
+        parts = ["lathe_platter", "lathe_disc", "lathe_spin", "lathe_head", "lathe_active_on", "lathe_active_off"]
+        parts += [f"lathe_progress_{i}_{s}" for i in range(4) for s in ("on", "off")]
+        for part in parts:
+            self.assertTrue(load(f"part/{part}")["elements"], part)
+            for ref in load(f"part/{part}")["textures"].values():
+                path = tex_path(ref)
+                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), (part, ref))
+        for part in [p for p in parts if p.endswith("_on")]:
+            self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in load(f"part/{part}")["elements"]), part)
+            ref = load(f"part/{part}")["textures"]["lamp"]
+            alphas = {c[3] for c in Image.open(tex_path(ref)[:-4] + "_s.png").convert("RGBA").getdata()}
+            self.assertEqual(alphas, {200}, part)
+        for part in [p for p in parts if p.endswith("_off")]:
+            self.assertFalse(any("neoforge_data" in e for e in load(f"part/{part}")["elements"]), part)
+        # 唱盘、唱片以中心为原点；唱片躺在唱盘上；转的标签层是一张平面
+        for part in ("lathe_platter", "lathe_disc"):
+            els = load(f"part/{part}")["elements"]
+            xs = [v for e in els for v in (e["from"][0], e["to"][0])]
+            zs = [v for e in els for v in (e["from"][2], e["to"][2])]
+            self.assertEqual(min(xs) + max(xs), 0, part)
+            self.assertEqual(min(zs) + max(zs), 0, part)
+        top = max(e["to"][1] for e in load("part/lathe_platter")["elements"])
+        self.assertEqual(min(e["from"][1] for e in load("part/lathe_disc")["elements"]), top)
+        spin = load("part/lathe_spin")["elements"]
+        self.assertEqual(len(spin), 1)
+        self.assertEqual(list(spin[0]["faces"]), ["up"])
+
+    def test_parts_json(self):
+        import gen_lathe as L
+        with open(os.path.join(A, "riffcraft_parts", "disc_burner.json"), encoding="utf-8") as f:
+            p = json.load(f)
+        for k in ("platterCenter", "headFrom", "headTo"):
+            self.assertEqual(len(p[k]), 3, k)
+        self.assertNotIn("armPivot", p)
+        import math
+        cx, _, cz = p["platterCenter"]
+        r0 = math.hypot(p["headFrom"][0] - cx, p["headFrom"][2] - cz)
+        r1 = math.hypot(p["headTo"][0] - cx, p["headTo"][2] - cz)
+        self.assertLessEqual(r0, L.DISC_D / 2)
+        self.assertGreater(r0, r1)
+        self.assertGreater(r1, L.LABEL_R, "stops at the label")
+        self.assertEqual(p["headFrom"][1], p["headTo"][1])
+
+    def test_panel(self):
+        with open(os.path.join(A, "panels", "disc_burner.txt"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        names = {ln.split()[1] for ln in lines if ln.startswith("rect ")}
+        for n in ["export", "status", "progress", "disc"] + [f"swatch{i}" for i in range(16)]:
+            self.assertIn(n, names)
+
+    def test_preview_scenes(self):
+        import preview_sets
+        preview_sets._load_modules()
+        spec = preview_sets.SETS["burner"]
+        scenes = {s["name"]: s for s in spec["scenes"]}
+        self.assertEqual(list(scenes)[:2], ["idle", "exporting"])
+        self.assertEqual(scenes["exporting"]["state"], {"active": True, "progress": 2})
+        names = {n: [p for p, _ in scenes[n]["parts"]] for n in scenes}
+        self.assertIn("lathe_head", names["idle"])
+        self.assertIn("lathe_disc", names["exporting"])
+        refs = [r for r, _ in spec["compare"]]
+        self.assertIn("riffcraft:block/recording_desk_cell0", refs)
+        self.assertIn("riffcraft:block/record_player_cell0", refs)
+
+    def test_loot_main_only_and_recipe(self):
+        import gen_data
+        t = gen_data.loot_tables()["disc_burner"]
+        self.assertIn({"condition": "minecraft:block_state_property", "block": "riffcraft:disc_burner",
+                       "properties": {"cell": "0"}}, t["pools"][0]["conditions"])
+        r = gen_data.gear_recipes()["disc_burner"]
+        self.assertEqual(r["pattern"], ["IDI", "RJR", "III"])
+        self.assertEqual({k: v["item"] for k, v in r["key"].items()},
+                         {"I": "minecraft:iron_ingot", "D": "minecraft:diamond", "R": "minecraft:redstone",
+                          "J": "minecraft:jukebox"})
+
+
 class DiscItemsTest(unittest.TestCase):
     """J3 空白唱片 / 母带唱片：原版风格 16×16 物品贴图（外形和原版唱片一致，只换标签和边）。
     母带唱片的标签是单独的灰度层（layer1，按标签颜色染色，§19）；默认红染色后要和用户认可的贴图一致。"""

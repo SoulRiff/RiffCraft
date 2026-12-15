@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * REEL_PIVOTS、METER_ORIGINS），Java 只读、不手抄数字，离线预览和游戏里摆在同一个地方。
  * 坐标是朝北、主格坐标系（1/16 格；主格 x 0…16，观众右手边那格 x −16…0）。
  */
-public record PartLayout(List<Vec> reelPivots, List<Meter> meters, @Nullable Turntable turntable) {
+public record PartLayout(List<Vec> reelPivots, List<Meter> meters, @Nullable Turntable turntable, @Nullable Lathe lathe) {
     public record Vec(double x, double y, double z) {}
 
     /**
@@ -31,14 +31,23 @@ public record PartLayout(List<Vec> reelPivots, List<Meter> meters, @Nullable Tur
      */
     public record Turntable(Vec platterCenter, Vec armPivot, float armRestDeg, float armPlayDeg) {}
 
+    /**
+     * 刻录机（tools/gen_lathe.py）：唱盘中心，刻纹头（针尖）从 headFrom（最外圈）沿直线走到 headTo（标签边），
+     * 位置 = progress / 4（主格坐标，在右上那格）。
+     */
+    public record Lathe(Vec platterCenter, Vec headFrom, Vec headTo) {}
+
     /** 一条电平表：第一颗灯（电平最低）的左上角、每颗的步长、灯数，从第几颗起变黄 / 变红。 */
     public record Meter(Vec origin, Vec step, int count, int yellowFrom, int redFrom) {}
 
-    public static final PartLayout EMPTY = new PartLayout(List.of(), List.of(), null);
+    public static final PartLayout EMPTY = new PartLayout(List.of(), List.of(), null, null);
 
     private static final Map<ResourceLocation, PartLayout> CACHE = new ConcurrentHashMap<>();
 
-    /** 严格解析：缺字段、类型不对都抛 IOException。没写的列表当空；没有唱机部分时 turntable 为 null。 */
+    /**
+     * 严格解析：缺字段、类型不对都抛 IOException。没写的列表当空；没有唱机部分（armPivot）时 turntable 为 null，
+     * 没有刻录机部分（headFrom）时 lathe 为 null。
+     */
     public static PartLayout parse(Reader in) throws IOException {
         try {
             JsonObject o = JsonParser.parseReader(in).getAsJsonObject();
@@ -54,11 +63,14 @@ public record PartLayout(List<Vec> reelPivots, List<Meter> meters, @Nullable Tur
                 }
             }
             Turntable turntable = null;
-            if (o.has("platterCenter")) {
+            Lathe lathe = null;
+            if (o.has("headFrom")) {
+                lathe = new Lathe(vec(o.get("platterCenter")), vec(o.get("headFrom")), vec(o.get("headTo")));
+            } else if (o.has("platterCenter")) {
                 turntable = new Turntable(vec(o.get("platterCenter")), vec(o.get("armPivot")),
                         o.get("armRestDeg").getAsFloat(), o.get("armPlayDeg").getAsFloat());
             }
-            return new PartLayout(List.copyOf(pivots), List.copyOf(meters), turntable);
+            return new PartLayout(List.copyOf(pivots), List.copyOf(meters), turntable, lathe);
         } catch (JsonParseException | IllegalStateException | NullPointerException | UnsupportedOperationException e) {
             throw new IOException("bad part layout: " + e.getMessage(), e);
         }
