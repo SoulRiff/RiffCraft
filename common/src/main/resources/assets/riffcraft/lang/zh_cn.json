@@ -616,6 +616,7 @@
  "riffcraft.disc.error.missing": "这张唱片的录音不在这个世界里，无法导出",
  "riffcraft.disc.error.exporting": "已经有一个导出在进行，请等它完成",
  "riffcraft.disc.error.unknown_color": "没有这种标签颜色",
+ "riffcraft.disc.error.too_large": "唱片文件太大，无法导出",
  "riffcraft.disc.export_started": "开始导出：%s",
  "riffcraft.disc.export_done": "唱片已导出：%s",
  "riffcraft.disc.export_failed": "唱片导出失败：%s",

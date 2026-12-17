@@ -23,7 +23,10 @@ class DiscDownloadsTest {
     @TempDir Path dir;
     final List<DiscDownloads.Result> results = new ArrayList<>();
 
-    DiscDownloads downloads() { return new DiscDownloads(dir, Runnable::run, results::add); }
+    /** 假时钟（毫秒），测期望超时用。 */
+    final java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1000);
+
+    DiscDownloads downloads() { return new DiscDownloads(dir, Runnable::run, results::add, clock::get); }
 
     List<String> names() throws IOException {
         if (!Files.isDirectory(dir)) return List.of();
@@ -36,6 +39,7 @@ class DiscDownloadsTest {
     }
 
     static void send(DiscDownloads d, byte[] data, String sha) {
+        d.expect();   // 界面发出导出请求
         UUID id = UUID.randomUUID();
         List<byte[]> chunks = SongPayloads.split(data, SongPayloads.CHUNK_BYTES);
         d.onBegin(new DiscExportBegin(id, data.length, chunks.size(), sha));
@@ -82,6 +86,7 @@ class DiscDownloadsTest {
     @Test
     void progressAndStrayChunksIgnored() throws IOException {
         DiscDownloads d = downloads();
+        d.expect();
         byte[] f = file("Two");
         byte[] big = new byte[SongPayloads.CHUNK_BYTES * 3];
         System.arraycopy(f, 0, big, 0, f.length);
@@ -94,5 +99,65 @@ class DiscDownloadsTest {
         d.clear();
         assertEquals(-1f, d.progress());
         assertEquals(List.of(), names());
+    }
+
+    /** 发一个 Begin（不先 expect），返回传输 id。 */
+    UUID begin(DiscDownloads d, byte[] data) {
+        UUID id = UUID.randomUUID();
+        d.onBegin(new DiscExportBegin(id, data.length, SongPayloads.split(data, SongPayloads.CHUNK_BYTES).size(), ChunkAssembler.sha256Hex(data)));
+        return id;
+    }
+
+    @Test
+    void unsolicitedBeginIgnored() throws IOException {
+        DiscDownloads d = downloads();
+        byte[] f = file("Rogue");
+        UUID id = begin(d, f);
+        assertEquals(-1f, d.progress(), "no request pending: nothing starts");
+        d.onChunk(new DiscExportChunk(id, 0, f));
+        assertEquals(List.of(), names());
+        assertEquals(List.of(), results);
+    }
+
+    @Test
+    void expectedBeginAcceptedThenOnlyOnce() throws IOException {
+        DiscDownloads d = downloads();
+        byte[] f = new byte[SongPayloads.CHUNK_BYTES * 2];
+        d.expect();
+        begin(d, f);
+        assertEquals(0f, d.progress());
+        UUID second = begin(d, f);   // 同时只收一个：第二个 Begin 不顶掉
+        d.onChunk(new DiscExportChunk(second, 0, new byte[]{1}));
+        assertEquals(0f, d.progress());
+    }
+
+    @Test
+    void expectationConsumedByTransfer() throws IOException {
+        DiscDownloads d = downloads();
+        byte[] f = file("Once");
+        send(d, f, ChunkAssembler.sha256Hex(f));
+        assertEquals(1, results.size());
+        begin(d, f);   // 上一个导出收完了，期望已用掉
+        assertEquals(-1f, d.progress());
+    }
+
+    @Test
+    void expiredExpectationIgnored() {
+        DiscDownloads d = downloads();
+        d.expect();
+        clock.addAndGet(DiscDownloads.EXPECT_MS + 1);
+        begin(d, file("Late"));
+        assertEquals(-1f, d.progress());
+    }
+
+    @Test
+    void oversizeRejected() throws IOException {
+        DiscDownloads d = downloads();
+        d.expect();
+        d.onBegin(new DiscExportBegin(UUID.randomUUID(), DiscDownloads.MAX_BYTES + 1, (DiscDownloads.MAX_BYTES + SongPayloads.CHUNK_BYTES) / SongPayloads.CHUNK_BYTES + 1, "0".repeat(64)));
+        assertEquals(-1f, d.progress());
+        assertEquals(List.of(), names());
+        assertEquals(1, results.size());
+        assertNotNull(results.get(0).error());
     }
 }

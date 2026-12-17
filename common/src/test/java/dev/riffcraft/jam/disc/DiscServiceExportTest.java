@@ -264,7 +264,7 @@ class DiscServiceExportTest {
         DiscSnapshot snap = snapshot();
         hold(A, snap, DyeColor.RED);
         List<String> before = tree(dir.resolve("discs"));
-        assertNull(svc.labelColor(A, DyeColor.LIME.getId()));
+        assertNull(svc.labelColor(A, true, DyeColor.LIME.getId()));
         assertEquals(DyeColor.LIME, hands.get(A.id()).held.labelColor());
         assertEquals(snap.discId(), hands.get(A.id()).held.discId());
         assertEquals(before, tree(dir.resolve("discs")), "the snapshot is untouched");
@@ -273,13 +273,13 @@ class DiscServiceExportTest {
     @Test
     void labelColorRejectsUnknown() throws IOException {
         hold(A, snapshot(), DyeColor.RED);
-        assertEquals(DiscService.UNKNOWN_COLOR, svc.labelColor(A, -1));
-        assertEquals(DiscService.UNKNOWN_COLOR, svc.labelColor(A, 16));
+        assertEquals(DiscService.UNKNOWN_COLOR, svc.labelColor(A, true, -1));
+        assertEquals(DiscService.UNKNOWN_COLOR, svc.labelColor(A, true, 16));
         assertEquals(DyeColor.RED, hands.get(A.id()).held.labelColor());
         hands.get(B.id()).heldWithoutData = true;
-        assertEquals(DiscService.INVALID, svc.labelColor(B, 3));
+        assertEquals(DiscService.INVALID, svc.labelColor(B, true, 3));
         hands.get(B.id()).heldWithoutData = false;
-        assertEquals(DiscService.NOT_HOLDING, svc.labelColor(B, 3));
+        assertEquals(DiscService.NOT_HOLDING, svc.labelColor(B, true, 3));
     }
 
     @Test
@@ -295,5 +295,29 @@ class DiscServiceExportTest {
         assertEquals(c, back.credits());
         assertEquals(DyeColor.PURPLE, back.labelColor());
         assertEquals(Direction.EAST, back.deskFacing());
+    }
+
+    @Test
+    void labelColorNeedsBurnerNearby() throws IOException {
+        hold(A, snapshot(), DyeColor.RED);
+        assertEquals(DiscService.TOO_FAR, svc.labelColor(A, false, DyeColor.LIME.getId()));
+        assertEquals(DyeColor.RED, hands.get(A.id()).held.labelColor());
+        assertNull(svc.labelColor(A, true, DyeColor.LIME.getId()));
+    }
+
+    @Test
+    void burnerRangeSharedWithExport() {
+        assertTrue(DiscService.inRange(new Vec3(10.5 + 7.9, 64.5, 10.5), BURNER));
+        assertFalse(DiscService.inRange(new Vec3(10.5 + 8.6, 64.5, 10.5), BURNER));
+    }
+
+    @Test
+    void enqueueOverflowReturnsError() throws IOException {
+        service(new DiscTransfers() {
+            @Override public int enqueue(UUID player, UUID id, byte[] data) { throw new IllegalArgumentException("size"); }
+        });
+        hold(A, snapshot(), DyeColor.RED);
+        assertEquals(DiscService.TOO_LARGE, export(A, 0));
+        assertFalse(svc.activeAt(KEY));
     }
 }

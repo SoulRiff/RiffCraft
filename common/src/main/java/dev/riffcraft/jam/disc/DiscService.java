@@ -17,6 +17,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -64,11 +65,18 @@ public final class DiscService implements DiscServerSink {
     public static final String UNKNOWN_COLOR = "riffcraft.disc.error.unknown_color";
     /** 开始导出的提示（参数：歌名）。 */
     public static final String EXPORT_STARTED = "riffcraft.disc.export_started";
+    /** 导出：文件超过传输硬上限，排不进队。 */
+    public static final String TOO_LARGE = "riffcraft.disc.error.too_large";
     /** 导出时离刻录机最远多少格。 */
     public static final double RANGE = 8;
     /** 导出请求：每人每 10 秒最多 1 次（打包要读整张唱片）。 */
     static final int EXPORT_LIMIT = 1;
     static final long EXPORT_WINDOW_MS = 10_000;
+
+    /** 玩家位置是否在刻录机主格 {@link #RANGE} 格内（导出和改标签颜色共用这一个判断）。 */
+    public static boolean inRange(Vec3 pos, BlockPos burnerMain) {
+        return pos.distanceToSqr(burnerMain.getCenter()) <= RANGE * RANGE;
+    }
 
     /** 刻录成功的提示（参数：歌名）。 */
     public static final String BURNED = "riffcraft.disc.burned";
@@ -180,7 +188,7 @@ public final class DiscService implements DiscServerSink {
         if (!h.holdingMasterItem()) return NOT_HOLDING;
         MasterDisc held = h.heldMaster();
         if (held == null) return INVALID;
-        if (v == null || !v.online() || v.pos().distanceToSqr(burner.getCenter()) > RANGE * RANGE) return TOO_FAR;
+        if (v == null || !v.online() || !inRange(v.pos(), burner)) return TOO_FAR;
         for (Job j : jobs.values()) if (j.player.equals(a.id())) return EXPORTING;
         // 便宜的检查都过了才计次：离得太远、手里拿错东西不该让人等 10 秒
         if (!exportLimit.computeIfAbsent(a.id(), k -> new RateLimiter(EXPORT_LIMIT, EXPORT_WINDOW_MS)).allow(now)) return COOLDOWN;
@@ -194,7 +202,13 @@ public final class DiscService implements DiscServerSink {
             return MISSING;
         }
         UUID id = UUID.randomUUID();
-        int chunks = transfers.enqueue(a.id(), id, file);
+        int chunks;
+        try {
+            chunks = transfers.enqueue(a.id(), id, file);
+        } catch (IllegalArgumentException e) {
+            RiffCraft.LOG.warn("Disc export too large for {}: {}", a.name(), e.getMessage());
+            return TOO_LARGE;
+        }
         jobs.put(id, new Job(new DeskKey(v.dim(), burner.immutable()), a.id(), chunks));
         String name = held.name();
         h.tell(EXPORT_STARTED, name.isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled") : name);
@@ -261,12 +275,13 @@ public final class DiscService implements DiscServerSink {
 
     /**
      * 把 a 主手母带唱片的标签换成第 dyeId 种染料（{@link DyeColor#getId()}）。只改物品组件（存染料名），快照不动。
+     * nearBurner：调用方已确认玩家在某台刻录机主格 {@link #RANGE} 格内（见 {@link #inRange}）；否则 {@link #TOO_FAR}。
      * @return null = 改好了；否则是错误键（同时已在动作栏提示）。
      */
-    public String labelColor(Actor a, int dyeId) {
+    public String labelColor(Actor a, boolean nearBurner, int dyeId) {
         DiscHands h = hands.apply(a.id());
         if (h == null) return IO;
-        String err = tryLabelColor(h, dyeId);
+        String err = nearBurner ? tryLabelColor(h, dyeId) : TOO_FAR;
         if (err != null) h.tell(err);
         return err;
     }
@@ -301,6 +316,18 @@ public final class DiscService implements DiscServerSink {
 
     @Override public void onLabelColor(DiscPayloads.DiscLabelColor msg, ServerPlayer p) {
         if (!colorLimit.computeIfAbsent(p.getUUID(), k -> new RateLimiter(4, 1000)).allow(SongService.nowMs())) return;
-        labelColor(actorOf(p), msg.dye());
+        labelColor(actorOf(p), burnerNearby(p), msg.dye());
+    }
+
+    /** 玩家 RANGE 格内有没有刻录机主格（只看已载入的方块，和导出用同一个 {@link #inRange}）。 */
+    private static boolean burnerNearby(ServerPlayer p) {
+        BlockPos c = p.blockPosition();
+        int r = (int) Math.ceil(RANGE) + 1;
+        for (BlockPos q : BlockPos.betweenClosed(c.offset(-r, -r, -r), c.offset(r, r, r))) {
+            if (!p.level().isLoaded(q)) continue;
+            BlockState st = p.level().getBlockState(q);
+            if (st.getBlock() instanceof DiscBurnerBlock && MultiblockBlock.main(st, q).equals(q) && inRange(p.position(), q)) return true;
+        }
+        return false;
     }
 }

@@ -616,6 +616,7 @@
  "riffcraft.disc.error.missing": "This disc's recording is not in this world; it cannot be exported",
  "riffcraft.disc.error.exporting": "An export is already in progress; wait for it to finish",
  "riffcraft.disc.error.unknown_color": "Unknown label colour",
+ "riffcraft.disc.error.too_large": "Disc file is too large to export",
  "riffcraft.disc.export_started": "Exporting: %s",
  "riffcraft.disc.export_done": "Disc exported: %s",
  "riffcraft.disc.export_failed": "Disc export failed: %s",

@@ -20,7 +20,7 @@ import java.util.function.BiConsumer;
  * 第一块和 Begin 在同一个 tick 发；发完最后一块就从队列里拿掉。块在发的时候才从整份数据里切（不预先拷一份）。
  * 主线程用，不加锁。
  */
-public final class DiscTransfers {
+public class DiscTransfers {
     private final int chunkBytes;
     private final Map<UUID, Deque<Transfer>> queues = new LinkedHashMap<>();
 

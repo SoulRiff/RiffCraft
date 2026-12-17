@@ -75,7 +75,11 @@ public class DiscBurnerScreen extends Screen {
         if (net.serverAccepts(msg.type())) net.sendToServer(msg);
     }
 
-    private void pressExport() { send(new DiscPayloads.DiscExportRequest(pos)); }
+    private void pressExport() {
+        DiscDownloads d = DiscDownloads.client();
+        if (d != null) d.expect();   // 只接收这次请求换来的传输
+        send(new DiscPayloads.DiscExportRequest(pos));
+    }
 
     private void pressColor(DyeColor d) { send(new DiscPayloads.DiscLabelColor(d.getId())); }
 

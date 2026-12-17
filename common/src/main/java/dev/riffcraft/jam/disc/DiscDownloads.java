@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * 客户端收导出的 .riffsong（仅客户端用，核心逻辑不碰 Minecraft，方便测试）：
@@ -31,21 +32,52 @@ public final class DiscDownloads {
     static final String HASH_ERROR = "riffcraft.disc.export_bad_transfer";
     static final String WRITE_ERROR = "riffcraft.disc.export_write_failed";
 
+    /** 界面发出导出请求后，愿意接收 Begin 的时间窗（毫秒）。 */
+    public static final long EXPECT_MS = 30_000;
+    /** 单次传输的总字节上限（约 8 MB，远大于歌曲上限），超过的 Begin 直接拒收。 */
+    public static final int MAX_BYTES = 8 * 1024 * 1024;
+
     private final Path dir;
     private final Executor background;
     private final Consumer<Result> done;
     private UUID current;
     private ChunkAssembler assembler;
     private volatile boolean writing;
+    private final LongSupplier clockMs;
+    /** 期望到什么时刻（clockMs 的毫秒）；0 = 没有在等。 */
+    private long expectUntil;
 
     public DiscDownloads(Path dir, Executor background, Consumer<Result> done) {
+        this(dir, background, done, System::currentTimeMillis);
+    }
+
+    DiscDownloads(Path dir, Executor background, Consumer<Result> done, LongSupplier clockMs) {
+        this.clockMs = clockMs;
         this.dir = dir;
         this.background = background;
         this.done = done;
     }
 
-    /** 主线程：开始收一个新的导出（顶掉收了一半的旧的）。 */
+    /** 主线程：界面刚发出导出请求，接下来 {@link #EXPECT_MS} 内允许收一个 Begin（同时丢掉卡住的旧传输）。 */
+    public void expect() {
+        assembler = null;
+        current = null;
+        expectUntil = clockMs.getAsLong() + EXPECT_MS;
+    }
+
+    /** 主线程：开始收一个导出。没发过请求、期望过期、已有传输在收的 Begin 一律丢掉（不信服务器主动推）。 */
     public void onBegin(DiscExportBegin m) {
+        if (expectUntil == 0 || clockMs.getAsLong() > expectUntil) {
+            expectUntil = 0;
+            return;
+        }
+        if (assembler != null) return;   // 同一时间只收一个
+        expectUntil = 0;                 // 期望只用一次
+        if (m.totalBytes() > MAX_BYTES) {
+            RiffCraft.LOG.warn("Disc export rejected: {} bytes exceeds limit", m.totalBytes());
+            done.accept(new Result(null, HASH_ERROR, "too large"));
+            return;
+        }
         current = m.transferId();
         assembler = new ChunkAssembler(SongPayloads.MAX_TOTAL_HARD, SongPayloads.CHUNK_BYTES, m.sha256(), m.chunkCount(), m.totalBytes());
     }
@@ -99,6 +131,7 @@ public final class DiscDownloads {
 
     /** 丢掉收了一半的传输（登出时）。 */
     public void clear() {
+        expectUntil = 0;
         assembler = null;
         current = null;
     }
