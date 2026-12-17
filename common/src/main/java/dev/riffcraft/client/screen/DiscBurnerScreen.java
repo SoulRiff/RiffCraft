@@ -15,51 +15,65 @@ import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.platform.Platform;
 import dev.riffcraft.ui.PanelLayout;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayList;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
- * 刻录机界面（只在客户端；不用容器菜单）：主手拿着母带唱片时，按"导出"让服务器把唱片分块发过来，存成
- * {@code riffcraft/songs/<歌名>.riffsong}；16 个色块换唱片的标签颜色（§19，服务器只改物品组件）。
- * 唱片窗显示主手那张唱片，状态窗显示导出进度和上一次的结果。走远（{@link DiscService#RANGE} 格外）或刻录机被拆就自己关掉。
- * "导入…"键换到导入页（Task 12）：列出 {@code riffcraft/songs/} 里的 .riffsong，选中一个就在本地解析并按服务器的上限预检、
- * 列出问题（服务器收齐后仍会自己再检查一遍）；没有问题、背包里有空白唱片、不在冷却、今天还有次数才能按"导入"，
- * 之后每 tick 上传 1 块，界面显示进度和服务器给的结果。关掉界面就不再上传（服务器 60 秒没进展会作废）。
- * 面板底图和控件位置来自 tools/gen_lathe.py 生成的 panels/disc_burner.txt，排布见 {@link DiscBurnerLayout}。
+ * 刻录机界面（只在客户端；不用容器菜单），导出和导入在同一块面板上（排布见 {@link DiscBurnerLayout}）：
+ * <ul>
+ * <li>导出：主手拿着母带唱片时按"导出"，服务器把唱片分块发过来，存成 {@code riffcraft/songs/<歌名>.riffsong}；
+ *     16 个色块换唱片的标签颜色（§19，服务器只改物品组件）。</li>
+ * <li>导入：左边液晶窗列出 {@code riffcraft/songs/} 里的 .riffsong（过大的标红），选中一个就在后台线程读进来、严格解析、
+ *     按服务器的上限预检，右边显示歌名 / BPM / 轨数和问题列表（服务器收齐后仍会自己再检查一遍）；没有问题、背包里有空白唱片、
+ *     不在冷却、今天还有次数才能按"导入"。上传由客户端 tick 驱动（{@link DiscUploads#pump}），关掉界面也会继续，
+ *     走远 8 格或下线服务器会作废；结果由服务器显示在动作栏。</li>
+ * </ul>
+ * 走远（{@link DiscService#RANGE} 格外）或刻录机被拆就自己关掉。面板底图来自 tools/gen_lathe.py 生成的 panels/disc_burner.txt。
  */
 public class DiscBurnerScreen extends Screen {
-    private static final int LCD_INK = 0x5AE678, LCD_DIM = 0x2E7A40, BAR = 0xFFF0B030;
+    private static final int LCD_INK = 0x5AE678, LCD_DIM = 0x2E7A40, RED = 0xF06040, AMBER = 0xF0B030, WHITE = 0xE6E6E0, DIM = 0x8A8C92;
+    private static final int LED_ON = 0xFFFFB830, SEG_ON = 0xFFFF3A28, SEG_OFF = 0xFF3E1612, SELECTED = 0x6046DC64;
+
+    /** 截图夹具（{@code test/ScreenShots}）：固定的刻录机状态、文件夹、选中第几个、上传进度。平时为 null。 */
+    public record Fixture(DiscPayloads.BurnerState state, Path songsDir, int select, float uploadProgress) {}
+
+    private static final SongLimits HARD_LIMITS = new SongLimits(SongLimits.TRACKS_MAX, SongLimits.SECONDS_MAX, SongLimits.BYTES_MAX,
+            SongLimits.DEFAULTS.orphanDays());
 
     private final BlockPos pos;
+    private final Fixture fixture;
     private PanelLayout panel;
     private DiscBurnerLayout layout;
-    private PanelKey export;
+    private PanelKey export, importKey, done;
     private final PanelKey[] swatches = new PanelKey[DiscBurnerLayout.SWATCHES];
-    private Button importPage, done, startImport, back;
 
-    // ───── 导入页 ─────
-    private boolean importMode;
-    private DiscImportLayout page;
     private List<RiffSongLibrary.Entry> files = List.of();
+    private boolean scanned;
     private int scroll;
     private int selected = -1;
-    private byte[] selectedBytes;
-    private RiffSongLibrary.Inspection inspection;
+    /** 选中文件的读取 + 解析在后台线程做（不卡界面）；generation 防止旧的结果盖掉新的选择。 */
+    private int generation;
+    private volatile Loaded loaded;
 
-    public DiscBurnerScreen(BlockPos main) {
+    private record Loaded(int generation, byte[] bytes, RiffSongLibrary.Inspection inspection) {}
+
+    public DiscBurnerScreen(BlockPos main) { this(main, null); }
+
+    public DiscBurnerScreen(BlockPos main, Fixture fixture) {
         super(Component.translatable("block.riffcraft.disc_burner"));
         this.pos = main.immutable();
+        this.fixture = fixture;
     }
 
     private static Component tr(String key, Object... args) { return Component.translatable("gui.riffcraft.burner." + key, args); }
@@ -75,26 +89,20 @@ public class DiscBurnerScreen extends Screen {
     @Override
     protected void init() {
         panel = PanelView.load("disc_burner");
-        if (panel == null) {
+        if (panel == null || !panel.rects().keySet().containsAll(DiscBurnerLayout.REQUIRED)) {
             layout = null;
             return;
         }
-        layout = DiscBurnerLayout.compute(panel, width, height);
-        export = addRenderableWidget(new PanelKey(layout.get("export"), tr("export"), this::pressExport));
+        layout = DiscBurnerLayout.computeGui(panel, width, height);
+        export = addRenderableWidget(new PanelKey(layout.get("export"), tr("export_hint"), this::pressExport));
+        importKey = addRenderableWidget(new PanelKey(layout.get("import"), tr("import_hint"), this::pressImport));
+        done = addRenderableWidget(new PanelKey(layout.get("done"), tr("close"), this::onClose));
         for (int i = 0; i < DiscBurnerLayout.SWATCHES; i++) {
             DyeColor d = DyeColor.byId(i);
             swatches[i] = addRenderableWidget(new PanelKey(layout.get("swatch" + i),
                     tr("label_color", Component.translatable("color.minecraft." + d.getSerializedName())), () -> pressColor(d)));
         }
-        Rect dn = layout.get("done");
-        done = addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> onClose()).bounds(dn.x(), dn.y(), dn.w(), dn.h()).build());
-        Rect im = layout.get("import");
-        importPage = addRenderableWidget(Button.builder(tr("import"), b -> setImportMode(true)).bounds(im.x(), im.y(), im.w(), im.h()).build());
-        page = DiscImportLayout.compute(width, height);
-        Rect st = page.start(), bk = page.back();
-        startImport = addRenderableWidget(Button.builder(tr("import_start"), b -> pressImport()).bounds(st.x(), st.y(), st.w(), st.h()).build());
-        back = addRenderableWidget(Button.builder(CommonComponents.GUI_BACK, b -> setImportMode(false)).bounds(bk.x(), bk.y(), bk.w(), bk.h()).build());
-        setImportMode(importMode);   // 窗口大小变了会重新 init：留在原来那一页
+        if (!scanned) rescan();
         refresh();
     }
 
@@ -104,6 +112,7 @@ public class DiscBurnerScreen extends Screen {
     }
 
     private void pressExport() {
+        if (!canExport()) return;
         DiscDownloads d = DiscDownloads.client();
         if (d != null) d.expect();   // 只接收这次请求换来的传输
         send(new DiscPayloads.DiscExportRequest(pos));
@@ -111,13 +120,11 @@ public class DiscBurnerScreen extends Screen {
 
     private void pressColor(DyeColor d) { send(new DiscPayloads.DiscLabelColor(d.getId())); }
 
-    // ───────────── 导入页 ─────────────
-
-    private static final SongLimits HARD_LIMITS = new SongLimits(SongLimits.TRACKS_MAX, SongLimits.SECONDS_MAX, SongLimits.BYTES_MAX,
-            SongLimits.DEFAULTS.orphanDays());
+    // ───────────── 导入 ─────────────
 
     /** 这台刻录机最近一次的服务器状态（还没收到为 null）。 */
     private DiscPayloads.BurnerState serverState() {
+        if (fixture != null) return fixture.state();
         DiscPayloads.BurnerState st = DiscUploads.state();
         return st != null && st.burner().equals(pos) ? st : null;
     }
@@ -133,41 +140,48 @@ public class DiscBurnerScreen extends Screen {
         return st == null ? RiffSongFile.HARD_MAX_FILE : RiffSongFile.maxFileBytes(st.limits());
     }
 
-    private void setImportMode(boolean on) {
-        importMode = on;
-        if (layout == null) return;
-        export.visible = export.active = !on && held() != null;
-        for (PanelKey k : swatches) k.visible = !on;
-        done.visible = importPage.visible = !on;
-        startImport.visible = back.visible = on;
-        if (on && files.isEmpty()) rescan();
-        refresh();
-    }
-
     private void rescan() {
         if (minecraft == null) return;
-        files = RiffSongLibrary.list(minecraft.gameDirectory.toPath().resolve("riffcraft").resolve("songs"), maxFileBytes());
+        scanned = true;
+        Path dir = fixture != null ? fixture.songsDir() : minecraft.gameDirectory.toPath().resolve("riffcraft").resolve("songs");
+        files = RiffSongLibrary.list(dir, maxFileBytes());   // 只列目录、读文件大小，不读内容
         scroll = 0;
         selected = -1;
-        selectedBytes = null;
-        inspection = null;
+        loaded = null;
+        if (fixture != null && fixture.select() >= 0 && fixture.select() < files.size()) select(fixture.select());
     }
 
-    /** 选中一个文件：读进内存（不超过上限）、严格解析、按服务器上限预检。 */
+    /** 选中一个文件：在后台线程读进内存（不超过上限）、严格解析、按服务器上限预检（Task 12 的 M7：不在界面线程解析）。 */
     private void select(int index) {
         selected = index;
-        selectedBytes = null;
+        int gen = ++generation;
+        loaded = null;
         RiffSongLibrary.Entry e = files.get(index);
+        int max = maxFileBytes();
+        SongLimits lim = limits();
         if (e.tooLarge()) {
-            inspection = new RiffSongLibrary.Inspection(null, List.of(new RiffSongFile.Problem("file_too_large", String.valueOf(maxFileBytes()))));
+            loaded = new Loaded(gen, null, new RiffSongLibrary.Inspection(null,
+                    List.of(new RiffSongFile.Problem("file_too_large", String.valueOf(max)))));
             return;
         }
-        try {
-            selectedBytes = RiffSongLibrary.readBytes(e.file(), maxFileBytes());
-            inspection = RiffSongLibrary.inspect(selectedBytes, limits());
-        } catch (dev.riffcraft.jam.disc.RiffSongException ex) {
-            inspection = new RiffSongLibrary.Inspection(null, List.of(ex.problem()));
-        }
+        Runnable job = () -> {
+            Loaded l;
+            try {
+                byte[] bytes = RiffSongLibrary.readBytes(e.file(), max);
+                l = new Loaded(gen, bytes, RiffSongLibrary.inspect(bytes, lim));
+            } catch (dev.riffcraft.jam.disc.RiffSongException ex) {
+                l = new Loaded(gen, null, new RiffSongLibrary.Inspection(null, List.of(ex.problem())));
+            }
+            if (gen == generation) loaded = l;
+        };
+        if (fixture != null) job.run();             // 截图要确定的画面：同步读
+        else CompletableFuture.runAsync(job, Util.backgroundExecutor());
+    }
+
+    /** 当前选中文件的读取结果（还在读为 null）。 */
+    private Loaded current() {
+        Loaded l = loaded;
+        return l != null && l.generation() == generation ? l : null;
     }
 
     private int blanks() {
@@ -181,40 +195,58 @@ public class DiscBurnerScreen extends Screen {
         return n;
     }
 
-    /** 现在不能导入的原因（界面状态行和灰掉的"导入"键）；null = 可以。 */
-    private Component importBlock() {
+    private boolean uploading() {
+        if (fixture != null) return fixture.uploadProgress() >= 0;
         DiscUploads u = DiscUploads.client();
-        if (u != null && u.active()) return tr("importing", Math.round(u.progress() * 100));
+        return u != null && u.active();
+    }
+
+    private float uploadProgress() {
+        if (fixture != null) return fixture.uploadProgress();
+        DiscUploads u = DiscUploads.client();
+        return u != null && u.active() ? u.progress() : -1f;
+    }
+
+    /** 现在不能导入的原因（状态行和灰掉的"导入"键的提示）；null = 可以。 */
+    private Component importBlock() {
+        if (uploading()) return tr("importing_bg", Math.round(uploadProgress() * 100));
         DiscPayloads.BurnerState st = serverState();
         if (st == null) return tr("import_unavailable");
         if (!st.importEnabled()) return tr("import_disabled");
         if (st.importsLeftToday() <= 0) return tr("import_daily_cap");
-        long left = st.cooldownLeftMs() - (System.currentTimeMillis() - DiscUploads.stateAtMs());
+        long left = fixture != null ? st.cooldownLeftMs() : st.cooldownLeftMs() - (System.currentTimeMillis() - DiscUploads.stateAtMs());
         if (left > 0) return tr("import_cooldown", (left + 999) / 1000);
         if (blanks() < 1) return tr("import_no_blank");
         if (selected < 0) return tr("import_pick");
-        if (inspection == null || !inspection.ok() || selectedBytes == null) return tr("import_problems");
+        Loaded l = current();
+        if (l == null) return tr("reading");
+        if (!l.inspection().ok() || l.bytes() == null) return tr("import_problems");
         return null;
     }
 
     private void pressImport() {
         DiscUploads u = DiscUploads.client();
-        if (u == null || selectedBytes == null || importBlock() != null) return;
-        var begin = u.start(pos, selectedBytes);
+        Loaded l = current();
+        if (fixture != null || u == null || l == null || l.bytes() == null || importBlock() != null) return;
+        var begin = u.start(pos, l.bytes());
         if (begin != null) send(begin);
     }
 
-    @Override
-    public void removed() {
-        DiscUploads u = DiscUploads.client();
-        if (u != null) u.cancel();
-        super.removed();
+    /** 能导出：主手是带组件的母带唱片、没有导出在进行。 */
+    private boolean canExport() {
+        DiscDownloads d = DiscDownloads.client();
+        return held() != null && (d == null || d.progress() < 0);
+    }
+
+    private float exportProgress() {
+        DiscDownloads d = DiscDownloads.client();
+        return d == null ? -1f : d.progress();
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
-        if (importMode && layout != null && button == 0) {
-            int row = page.rowAt(mx, my);
+        if (layout != null && button == 0) {
+            int row = layout.rowAt(mx, my);
             if (row >= 0 && scroll + row < files.size()) {
                 select(scroll + row);
                 return true;
@@ -225,8 +257,8 @@ public class DiscBurnerScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (importMode && layout != null && page.list().contains(mx, my)) {
-            scroll = Math.max(0, Math.min(Math.max(0, files.size() - page.rows()), scroll - (int) Math.signum(sy)));
+        if (layout != null && layout.get("list").contains(mx, my)) {
+            scroll = Math.max(0, Math.min(Math.max(0, files.size() - layout.rows()), scroll - (int) Math.signum(sy)));
             return true;
         }
         return super.mouseScrolled(mx, my, sx, sy);
@@ -234,138 +266,169 @@ public class DiscBurnerScreen extends Screen {
 
     @Override
     public void tick() {
-        if (layout == null || minecraft == null || minecraft.player == null || minecraft.level == null
-                || !(minecraft.level.getBlockState(pos).getBlock() instanceof DiscBurnerBlock)
-                || minecraft.player.position().distanceToSqr(pos.getCenter()) > DiscService.RANGE * DiscService.RANGE) {
+        if (layout == null || minecraft == null || minecraft.player == null || minecraft.level == null) {
             onClose();
             return;
         }
-        DiscUploads u = DiscUploads.client();
-        if (u != null) {
-            u.tick();
-            var chunk = u.nextChunk();   // 每 tick 1 块
-            if (chunk != null) send(chunk);
+        if (fixture == null && (!(minecraft.level.getBlockState(pos).getBlock() instanceof DiscBurnerBlock)
+                || minecraft.player.position().distanceToSqr(pos.getCenter()) > DiscService.RANGE * DiscService.RANGE)) {
+            onClose();
+            return;
         }
         refresh();
     }
 
-    /** 能导出 / 能换色：主手是带组件的母带唱片；导出还要求没有导出在进行。 */
     private void refresh() {
-        boolean ok = held() != null;
-        DiscDownloads d = DiscDownloads.client();
-        export.active = ok && (d == null || d.progress() < 0);
-        for (PanelKey k : swatches) k.active = ok;
-        if (startImport != null) startImport.active = importMode && importBlock() == null;
-        if (importPage != null) importPage.active = true;
+        boolean disc = held() != null;
+        export.active = canExport();
+        export.setLabel(disc ? exportProgress() >= 0 ? tr("export_busy") : tr("export_hint")
+                : tr(heldStack().is(ModRegistry.MASTER_DISC.get()) ? "disc_invalid" : "disc_none"));
+        for (PanelKey k : swatches) k.active = disc;
+        Component block = importBlock();
+        importKey.active = block == null && fixture == null;
+        importKey.setLabel(block == null ? tr("import_hint") : block);
     }
+
+    // ───────────── 绘制 ─────────────
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float pt) {
         renderBackground(g, mouseX, mouseY, pt);
         if (layout == null) return;
-        if (importMode) {
-            renderImportPage(g);
-            for (Renderable r : renderables) r.render(g, mouseX, mouseY, pt);
-            return;
-        }
-        int s = layout.scale();
         g.drawCenteredString(font, title, width / 2, layout.titleY(), 0xE8C66A);
-        PanelView.drawPanel(g, panel, layout.panelX(), layout.panelY(), s);
-        MasterDisc disc = held();
-        // 唱片窗：歌名（左边一个标签色小方块）
-        Rect w = layout.get("disc");
-        Component name;
-        int ink = LCD_INK;
-        if (disc != null) {
-            int chip = w.h() - 6 * s;
-            g.fill(w.x() + 2 * s, w.y() + 3 * s, w.x() + 2 * s + chip, w.y() + 3 * s + chip, 0xFF000000 | disc.labelRgb());
-            name = disc.name().isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled") : Component.literal(disc.name());
-            lcd(g, w, name, LCD_INK, 4 * s + chip);
-        } else {
-            lcd(g, w, tr(heldStack().is(ModRegistry.MASTER_DISC.get()) ? "disc_invalid" : "disc_none"), LCD_DIM, 2 * s);
-        }
-        // 状态窗 + 进度条
-        DiscDownloads d = DiscDownloads.client();
-        float p = d == null ? -1f : d.progress();
-        DiscDownloads.Result last = DiscDownloads.last();
-        Component status;
-        if (p >= 0) status = tr("exporting", Math.round(p * 100));
-        else if (last != null && last.file() != null) status = tr("saved", last.file().getFileName().toString());
-        else if (last != null) status = tr("failed", Component.translatable(last.error(), last.errorArg()));
-        else status = disc != null ? tr("ready") : tr("idle");
-        lcd(g, layout.get("status"), status, last != null && last.file() == null && p < 0 ? 0xF06040 : ink, 2 * s);
-        Rect bar = layout.get("progress");
-        if (p >= 0) g.fill(bar.x() + s, bar.y() + s, bar.x() + s + Math.round((bar.w() - 2 * s) * p), bar.bottom() - s, BAR);
-        // 色块：染料色填满，选中的那个描白边
-        for (int i = 0; i < DiscBurnerLayout.SWATCHES; i++) {
-            Rect r = layout.get("swatch" + i);
-            DyeColor dye = DyeColor.byId(i);
-            g.fill(r.x() + s, r.y() + s, r.right() - s, r.bottom() - s, 0xFF000000 | LabelColors.rgb(dye));
-            if (disc != null && disc.labelColor() == dye) g.renderOutline(r.x(), r.y(), r.w(), r.h(), 0xFFFFFFFF);
-        }
+        PanelView.drawPanel(g, panel, layout.panelX(), layout.panelY(), 1);
+        drawStatus(g);
+        drawList(g);
+        drawDisc(g);
+        drawSelection(g);
+        // 进度：导出或导入（同时只会有一个在进行）
+        float p = uploading() ? uploadProgress() : exportProgress();
+        Rect prog = layout.get("progress");
+        int lit = DiscBurnerLayout.litLeds(p);
+        for (int k = 0; k < lit; k++) PanelView.lamp(g, new Rect(prog.x() + 2 + 9 * k, prog.y() + 3, 6, 6), true, LED_ON);
+        PanelView.drawSevenSegSmall(g, layout.get("percent"), 3, p >= 0 ? Math.round(p * 100) : -1, SEG_ON, SEG_OFF);
         for (Renderable r : renderables) r.render(g, mouseX, mouseY, pt);
     }
 
-    private void renderImportPage(GuiGraphics g) {
-        g.drawCenteredString(font, tr("import_title"), width / 2, page.titleY(), 0xE8C66A);
-        // 文件列表
-        Rect list = page.list();
-        g.fill(list.x(), list.y(), list.right(), list.bottom(), 0xA0101010);
-        g.renderOutline(list.x() - 1, list.y() - 1, list.w() + 2, list.h() + 2, 0xFF555555);
-        if (files.isEmpty()) g.drawString(font, tr("no_files"), list.x() + 3, list.y() + 2, LCD_DIM, false);
-        for (int r = 0; r < page.rows() && scroll + r < files.size(); r++) {
-            RiffSongLibrary.Entry e = files.get(scroll + r);
-            int y = list.y() + r * DiscImportLayout.ROW_H;
-            if (scroll + r == selected) g.fill(list.x(), y, list.right(), y + DiscImportLayout.ROW_H, 0x60E8C66A);
-            String size = (e.size() + 1023) / 1024 + " KB";
-            int sw = font.width(size);
-            int ink = e.tooLarge() ? 0xF06040 : 0xFFFFFF;
-            // 文件名是玩家放进来的，可能带 § 之类：先去掉再画
-            g.drawString(font, font.plainSubstrByWidth(SongService.sanitize(e.fileName(), 96), list.w() - sw - 10), list.x() + 3, y + 2, ink, false);
-            g.drawString(font, size, list.right() - sw - 3, y + 2, ink, false);
-        }
-        // 问题列表（解析失败时只有那一个）
-        Rect pr = page.problems();
-        if (inspection != null) {
-            int shown = Math.min(page.problemLines(), inspection.problems().size());
-            for (int i = 0; i < shown; i++) {
-                RiffSongFile.Problem p = inspection.problems().get(i);
-                Component text = i == page.problemLines() - 1 && inspection.problems().size() > shown
-                        ? tr("more_problems", inspection.problems().size() - shown + 1)
-                        : Component.translatable(p.langKey(), SongService.sanitize(p.arg(), 48));
-                g.drawString(font, font.plainSubstrByWidth(text.getString(), pr.w()), pr.x(), pr.y() + i * DiscImportLayout.LINE_H, 0xF06040, false);
-            }
-            if (inspection.ok()) {
-                g.drawString(font, tr("import_ok", inspection.song().name().isEmpty()
-                        ? Component.translatable("tooltip.riffcraft.master_disc.untitled").getString() : inspection.song().name(),
-                        inspection.song().tracks().size()), pr.x(), pr.y(), LCD_INK, false);
-            }
-        }
-        // 状态行和进度条
+    private void drawStatus(GuiGraphics g) {
+        float pe = exportProgress();
+        DiscDownloads.Result last = DiscDownloads.last();
         DiscUploads u = DiscUploads.client();
-        DiscUploads.Result last = u == null ? null : u.lastResult();
-        Component block = importBlock();
+        DiscUploads.Result lastImport = u == null || fixture != null ? null : u.lastResult();
         Component status;
         int ink = LCD_INK;
-        if (u != null && u.active()) status = block;
-        else if (last != null && last.ok()) status = tr("import_done", last.arg());
+        if (uploading()) status = tr("importing_bg", Math.round(uploadProgress() * 100));
+        else if (pe >= 0) status = tr("exporting", Math.round(pe * 100));
+        else if (lastImport != null && lastImport.ok()) status = tr("import_done", SongService.sanitize(lastImport.arg(), 48));
+        else if (lastImport != null) {
+            status = tr("import_failed", Component.translatable(lastImport.key(), SongService.sanitize(lastImport.arg(), 48)));
+            ink = RED;
+        } else if (last != null && last.file() != null) status = tr("saved", last.file().getFileName().toString());
         else if (last != null) {
-            status = tr("import_failed", Component.translatable(last.key(), SongService.sanitize(last.arg(), 48)));
-            ink = 0xF06040;
-        } else if (block != null) {
-            status = block;
-            ink = LCD_DIM;
-        } else status = tr("import_ready");
-        Rect sr = page.status();
-        g.drawString(font, font.plainSubstrByWidth(status.getString(), sr.w()), sr.x(), sr.y() + 2, ink, false);
-        Rect bar = page.progress();
-        g.fill(bar.x(), bar.y(), bar.right(), bar.bottom(), 0xA0101010);
-        if (u != null && u.active()) g.fill(bar.x(), bar.y(), bar.x() + Math.round(bar.w() * u.progress()), bar.bottom(), BAR);
+            status = tr("failed", Component.translatable(last.error(), last.errorArg()));
+            ink = RED;
+        } else if (held() != null) status = tr("ready");
+        else {
+            Component block = importBlock();
+            status = block == null ? tr("import_ready") : block;
+            if (block != null) ink = LCD_DIM;
+        }
+        lcd(g, layout.get("status"), status.getString(), ink, 3);
     }
 
-    private void lcd(GuiGraphics g, Rect w, Component text, int rgb, int left) {
-        String line = font.plainSubstrByWidth(text.getString(), w.w() - left - 2 * layout.scale());
-        g.drawString(font, line, w.x() + left, w.y() + (w.h() - 8) / 2, rgb, false);
+    /** 文件列表：每行文件名 + 大小（KB），过大的标红；选中的那行底色亮一点。 */
+    private void drawList(GuiGraphics g) {
+        Rect list = layout.get("list");
+        if (files.isEmpty()) {
+            List<net.minecraft.util.FormattedCharSequence> lines = font.split(tr("no_files"), list.w() - 6);
+            for (int i = 0; i < Math.min(lines.size(), layout.rows()); i++) {
+                g.drawString(font, lines.get(i), list.x() + 3, layout.listTop() + 1 + i * DiscBurnerLayout.ROW_H, LCD_DIM, false);
+            }
+            return;
+        }
+        for (int r = 0; r < layout.rows() && scroll + r < files.size(); r++) {
+            RiffSongLibrary.Entry e = files.get(scroll + r);
+            int y = layout.listTop() + r * DiscBurnerLayout.ROW_H;
+            if (scroll + r == selected) g.fill(list.x() + 1, y, list.right() - 1, y + DiscBurnerLayout.ROW_H, SELECTED);
+            String size = (e.size() + 1023) / 1024 + "K";
+            int sw = font.width(size);
+            int ink = e.tooLarge() ? RED : scroll + r == selected ? 0xC8FFD0 : LCD_INK;
+            // 文件名是玩家放进来的，可能带 § 之类：先去掉再画
+            String name = e.fileName().endsWith(DiscDownloads.EXT) ? e.fileName().substring(0, e.fileName().length() - DiscDownloads.EXT.length())
+                    : e.fileName();
+            g.drawString(font, fit(SongService.sanitize(name, 96), list.w() - sw - 10), list.x() + 3, y + 1, ink, false);
+            g.drawString(font, size, list.right() - sw - 3, y + 1, ink, false);
+        }
+        if (files.size() > layout.rows()) {          // 滚动条
+            int h = list.h() - 4, bar = Math.max(4, h * layout.rows() / files.size());
+            int top = list.y() + 2 + (h - bar) * scroll / Math.max(1, files.size() - layout.rows());
+            g.fill(list.right() - 2, top, list.right() - 1, top + bar, 0xFF000000 | LCD_DIM);
+        }
+    }
+
+    /** 主手唱片窗：标签色小方块 + 歌名；色块填染料色，当前标签色描白边。 */
+    private void drawDisc(GuiGraphics g) {
+        MasterDisc disc = held();
+        Rect w = layout.get("disc");
+        if (disc != null) {
+            g.fill(w.x() + 3, w.y() + 3, w.x() + 9, w.y() + 9, 0xFF000000 | disc.labelRgb());
+            String name = disc.name().isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled").getString() : disc.name();
+            lcd(g, w, name, LCD_INK, 12);
+        } else {
+            lcd(g, w, tr(heldStack().is(ModRegistry.MASTER_DISC.get()) ? "disc_invalid" : "disc_none").getString(), LCD_DIM, 3);
+        }
+        for (int i = 0; i < DiscBurnerLayout.SWATCHES; i++) {
+            Rect r = layout.get("swatch" + i);
+            DyeColor dye = DyeColor.byId(i);
+            g.fill(r.x() + 1, r.y() + 1, r.right() - 1, r.bottom() - 1, 0xFF000000 | LabelColors.rgb(dye));
+            if (disc != null && disc.labelColor() == dye) g.renderOutline(r.x() - 1, r.y() - 1, r.w() + 2, r.h() + 2, 0xFFFFFFFF);
+        }
+    }
+
+    /** 选中文件的信息（歌名、BPM · 小节 · 轨数）和问题列表（琥珀色）。 */
+    private void drawSelection(GuiGraphics g) {
+        Rect info = layout.get("info"), pr = layout.get("problems");
+        if (selected < 0) {
+            g.drawString(font, fit(tr("import_pick").getString(), info.w() - 6), info.x() + 3, info.y() + 2, DIM, false);
+            return;
+        }
+        Loaded l = current();
+        if (l == null) {
+            g.drawString(font, tr("reading"), info.x() + 3, info.y() + 2, DIM, false);
+            return;
+        }
+        var ins = l.inspection();
+        if (ins.song() != null) {
+            String name = ins.song().name().isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled").getString() : ins.song().name();
+            g.drawString(font, fit(name, info.w() - 6), info.x() + 3, info.y() + 2, WHITE, false);
+            g.drawString(font, fit(tr("info", ins.song().bpm(), ins.song().bars(), ins.song().tracks().size()).getString(), info.w() - 6),
+                    info.x() + 3, info.y() + 12, DIM, false);
+        } else {
+            g.drawString(font, fit(files.get(selected).fileName(), info.w() - 6), info.x() + 3, info.y() + 2, DIM, false);
+        }
+        int lines = layout.problemLines();
+        if (ins.ok()) {
+            g.drawString(font, fit(tr("import_ready").getString(), pr.w() - 6), pr.x() + 3, pr.y() + 2, LCD_INK, false);
+            return;
+        }
+        int shown = Math.min(lines, ins.problems().size());
+        for (int i = 0; i < shown; i++) {
+            RiffSongFile.Problem p = ins.problems().get(i);
+            Component text = i == lines - 1 && ins.problems().size() > shown
+                    ? tr("more_problems", ins.problems().size() - shown + 1)
+                    : Component.translatable(p.langKey(), SongService.sanitize(p.arg(), 48));
+            g.drawString(font, fit(text.getString(), pr.w() - 6), pr.x() + 3, pr.y() + 2 + i * DiscBurnerLayout.LINE_H, AMBER, false);
+        }
+    }
+
+    private void lcd(GuiGraphics g, Rect w, String text, int rgb, int left) {
+        g.drawString(font, fit(text, w.w() - left - 3), w.x() + left, w.y() + (w.h() - 8) / 2 + 1, rgb, false);
+    }
+
+    private String fit(String s, int maxW) {
+        if (font.width(s) <= maxW) return s;
+        String dots = "…";
+        return font.plainSubstrByWidth(s, Math.max(0, maxW - font.width(dots))) + dots;
     }
 
     @Override

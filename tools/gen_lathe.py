@@ -470,48 +470,61 @@ def _parts_json():
         json.dump(parts_data(), fh, indent=1)
 
 
-# ------------------------------------------------------------------ 界面面板（实物面板风格，控件位置写进 panels/disc_burner.txt）
-# 16 × 10 单位（128 × 80 贴图像素）：顶上品牌条，唱片窗、状态窗两个液晶窗，进度条，16 个标签颜色色块（两排），
-# 右下一个大导出键。会变的东西（文字、色块颜色、进度）由 Java 端画。矩形 (x0, y0, x1, y1) 右下不含。
-PANEL_W, PANEL_H = 16, 10
+# ------------------------------------------------------------------ 界面面板（§18：和录音台同一套紧凑像素风格，models/guipanel.py）
+# 248 × 150 GUI 像素（1 贴图像素 = 1 GUI 像素），机架面板的浅灰：
+#   顶上：GROOVEWELL GL-70 铭牌、关闭键；状态液晶窗。
+#   左：文件列表（绿色液晶窗）。右：主手唱片窗、16 个标签颜色色块（两排，§19）、选中文件的信息窗、问题列表窗。
+#   底部：10 颗进度灯 + 3 位百分比数码管；"导出""导入"两个实物按键。
+# 会变的东西（文字、色块颜色、灯、数字）由 Java 端画在这些 rect 上；名字和 Java 的 DiscBurnerLayout 一致。
+
+PANEL_W, PANEL_H = 248, 150
+PANEL_INK = (34, 34, 38)                 # 浅灰面板上的深色丝印
+LCD_GLASS = (18, 30, 22)
+READOUT = (24, 26, 30)                   # 信息 / 问题窗：深灰玻璃（白字、琥珀字）
+SEG_GLASS = (34, 12, 10)
+KEY_GREY = (70, 72, 78)
+KEY_EXPORT = (190, 36, 32)
+KEY_IMPORT = (40, 92, 170)
+EXPORT_GLYPH = ["00100", "01110", "10101", "00100", "00100", "00000", "11111"]   # 向上箭头 + 底线 = 存出去
+IMPORT_GLYPH = ["00100", "00100", "10101", "01110", "00100", "00000", "11111"]   # 向下箭头 + 底线 = 收进来
 
 
 def panel_texture():
+    from models import guipanel as GP
     import gen_desk as D
-    W, H = PANEL_W * Gr.PX, PANEL_H * Gr.PX
-    img = Gr.face(PANEL_W, PANEL_H, lambda i, j: (RACK_FACE, "black_metal", 128))
-    for x0, y0, x1, y1 in ((0, 0, W, 1), (0, H - 1, W, H), (0, 0, 1, H), (W - 1, 0, W, H)):
-        D._fill(img, x0, y0, x1, y1, Gr.shade(RACK_FACE, 0.75), "black_metal", 116)
-    rects = []
-
-    def put(name, r):
-        rects.append((name,) + tuple(r))
-    Gr.text(img, BRAND, 4.5, 0.35, INK)
-    Gr.text(img, MODEL, 12.6, 0.35, (240, 200, 90))
-    for name, r in (("disc", (4, 11, 124, 23)), ("status", (4, 25, 124, 37))):
-        D._window(img, *r)
-        put(name, r)
-    prog = (4, 39, 124, 45)
-    D._fill(img, *prog, D.WELL, "plastic", 110)
-    D._fill(img, prog[0] + 1, prog[1] + 1, prog[2] - 1, prog[3] - 1, (40, 30, 14), "glass", 120)
-    put("progress", prog)
+    P = GP.Panel(PANEL_W, PANEL_H, RACK_FACE)
+    put = P.put
+    w = P.text(BRAND, 4, 4, PANEL_INK)
+    P.text(MODEL, 4 + w + 3, 4, (200, 40, 32))
+    P.key(put("done", (232, 2, 244, 14)), KEY_GREY, D.GLYPH["x"])
+    P.window(put("status", (4, 17, 244, 29)), LCD_GLASS)
+    P.window(put("list", (4, 32, 124, 124)), LCD_GLASS)
+    P.window(put("disc", (128, 32, 244, 44)), LCD_GLASS)
     for k in range(16):
-        x0, y0 = 4 + (k % 8) * 12, 49 + (k // 8) * 10
-        r = (x0, y0, x0 + 10, y0 + 8)
-        D._fill(img, *r, D.WELL, "plastic", 110)
-        put(f"swatch{k}", r)
-    Gr.text(img, "LABEL", 51 / Gr.PX, 69.5 / Gr.PX, INK)
-    export = (102, 49, 124, 67)
-    D._key(img, *export, D.KEY_REC, ["00100", "00100", "10101", "01110", "00100", "11111"])   # 向下箭头 + 底线 = 存盘
-    put("export", export)
-    Gr.text(img, "EXPORT", 113 / Gr.PX, 69.5 / Gr.PX, INK)
-    return img, rects
+        x0, y0 = 129 + (k % 8) * 14, 47 + (k // 8) * 9
+        r = put(f"swatch{k}", (x0, y0, x0 + 12, y0 + 7))
+        P.well(*r, (60, 60, 64))
+    P.window(put("info", (128, 66, 244, 88)), READOUT)
+    P.window(put("problems", (128, 90, 244, 124)), READOUT)
+    # 底排：进度灯、百分比、两个大键
+    prog = put("progress", (4, 130, 96, 142))
+    P.well(*prog, (40, 40, 44))
+    for k in range(10):
+        lx = prog[0] + 2 + 9 * k
+        P.led_socket((lx, 133, lx + 6, 139), (70, 52, 18))
+    pct = put("percent", (99, 130, 123, 142))
+    P.window(pct, SEG_GLASS, glare=False)
+    P.glyph(["11001", "11010", "00100", "01011", "10011"], 127, 136, PANEL_INK)   # %
+    for name, r, rgb, g, label in (("export", (140, 129, 190, 145), KEY_EXPORT, EXPORT_GLYPH, "EXPORT"),
+                                   ("import", (194, 129, 244, 145), KEY_IMPORT, IMPORT_GLYPH, "IMPORT")):
+        P.key(put(name, r), rgb, g, glyph_dx=-16)
+        P.text(label, (r[0] + r[2]) / 2 + 5, (r[1] + r[3]) / 2 - 2, (240, 236, 226), center=True)
+    return P
 
 
 def panel():
-    import gen_gear
-    img, rects = panel_texture()
-    gen_gear.write_panel(BURNER_ID, Gr.write_texture(img), (0, 0, PANEL_W, PANEL_H), (), rects=rects)
+    P = panel_texture()
+    P.write(Gr.ASSETS, Gr.MOD, BURNER_ID)
 
 
 ITEM_DISPLAY = {     # 物品显示整套（2 × 2 格），同录音台

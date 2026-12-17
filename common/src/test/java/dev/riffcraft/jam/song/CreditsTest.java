@@ -49,4 +49,14 @@ class CreditsTest {
         assertFalse(new Credits("", "", "x").isEmpty());
         assertEquals(Credits.EMPTY, Credits.EMPTY.sanitize());
     }
+
+    @Test
+    void commandTextRoundTrips() {
+        Credits c = new Credits("Kessoku Band", "Seika", "first take");
+        assertEquals(c, Credits.decode(Credits.encode(c)));
+        assertEquals(Credits.EMPTY, Credits.decode(""));
+        assertEquals(Credits.EMPTY, Credits.decode(null));
+        assertEquals(new Credits("a", "", ""), Credits.decode("a"));
+        assertEquals(new Credits("a", "b", "cd"), Credits.decode("a\nb\nc\nd"), "extra separators fold into notes, then sanitize drops them");
+    }
 }

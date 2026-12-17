@@ -42,7 +42,7 @@ class SongPermissionsTest {
         for (Op op : List.of(Op.RECORD, Op.STOP_RECORD, Op.PLAY, Op.STOP, Op.REWIND, Op.MUTE, Op.SOLO, Op.BURN)) {
             assertTrue(SongPermissions.allowed(song(), MEMBER, false, op, THEIR_TRACK), op.name());
         }
-        for (Op op : List.of(Op.CLEAR, Op.SET_SETTINGS, Op.RENAME, Op.ADD_MEMBER, Op.REMOVE_MEMBER)) {
+        for (Op op : List.of(Op.CLEAR, Op.SET_SETTINGS, Op.RENAME, Op.ADD_MEMBER, Op.REMOVE_MEMBER, Op.SET_CREDITS)) {
             assertFalse(SongPermissions.allowed(song(), MEMBER, false, op, null), op.name());
         }
     }

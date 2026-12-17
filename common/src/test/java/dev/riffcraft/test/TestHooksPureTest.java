@@ -61,6 +61,17 @@ class TestHooksPureTest {
     }
 
     @Test
+    void shotsOnlyOnASender() {
+        assertFalse(TestConfig.parse(Map.of("shots", "true")::get).shotsSmoke(), "no role: inert");
+        assertFalse(TestConfig.parse(Map.of("shots", "true")::get).enabled());
+        assertTrue(TestConfig.parse(Map.of("role", "sender", "shots", "true")::get).shotsSmoke());
+        assertTrue(TestConfig.parse(Map.of("role", "loopback", "shots", "TRUE")::get).shotsSmoke());
+        assertFalse(TestConfig.parse(Map.of("role", "receiver", "shots", "true")::get).shotsSmoke());
+        assertFalse(TestConfig.parse(Map.of("role", "sender", "shots", "yes")::get).shotsSmoke());
+        assertFalse(TestConfig.parse(Map.of("role", "sender")::get).shotsSmoke());
+    }
+
+    @Test
     void unknownRoleIsInert() {
         assertFalse(TestConfig.parse(Map.of("role", "both")::get).enabled());
         assertFalse(TestConfig.parse(Map.of("role", "")::get).enabled());

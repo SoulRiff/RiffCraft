@@ -288,6 +288,22 @@ class PayloadRoundTripTest {
         }
         roundTrip(SongPayloads.SongCommand.CODEC, new SongPayloads.SongCommand(DESK, SongPayloads.Op.SET_SETTINGS,
                 new UUID(4, 4), 140, 16, 0.5f, true, "Name"));
+        // 唱片信息（§19）：三个字段拼成一行，比歌名长，单独的上限
+        String credits = dev.riffcraft.jam.song.Credits.encode(new dev.riffcraft.jam.song.Credits("a".repeat(32), "p".repeat(32), "n".repeat(64)));
+        assertEquals(SongPayloads.MAX_CREDITS_TEXT, credits.length());
+        roundTrip(SongPayloads.SongCommand.CODEC, new SongPayloads.SongCommand(DESK, SongPayloads.Op.SET_CREDITS, null, 0, 0, 0f, false, credits));
+        assertThrows(RuntimeException.class, () -> SongPayloads.SongCommand.CODEC.encode(Unpooled.buffer(),
+                new SongPayloads.SongCommand(DESK, SongPayloads.Op.SET_CREDITS, null, 0, 0, 0, false, credits + "x")));
+        assertThrows(RuntimeException.class, () -> SongPayloads.SongCommand.CODEC.encode(Unpooled.buffer(),
+                new SongPayloads.SongCommand(DESK, SongPayloads.Op.RENAME, null, 0, 0, 0, false, "x".repeat(49))),
+                "rename keeps the 48-char limit");
+    }
+
+    @Test
+    void songStateCarriesCredits() {
+        UUID leader = new UUID(9, 9);
+        Song song = Song.create(new UUID(1, 1), leader).withCredits(new dev.riffcraft.jam.song.Credits("Kessoku Band", "Seika", "first take"));
+        roundTrip(SongPayloads.SongState.CODEC, new SongPayloads.SongState(DESK, song, null, SongPayloads.RecPhase.IDLE, -1L));
     }
 
     @Test

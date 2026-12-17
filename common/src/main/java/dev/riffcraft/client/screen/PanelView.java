@@ -50,7 +50,7 @@ public final class PanelView {
 
     public static void drawPanel(GuiGraphics g, PanelLayout p, int x, int y, int s) {
         g.fill(x - s, y - s, x + (p.cropW() + 1) * s, y + (p.cropH() + 1) * s, 0xFF0A0A0A);   // 一圈暗边
-        g.blit(textureOf(p), x, y, p.cropW() * s, p.cropH() * s, p.cropX(), p.cropY(), p.cropW(), p.cropH(), 128, 128);
+        g.blit(textureOf(p), x, y, p.cropW() * s, p.cropH() * s, p.cropX(), p.cropY(), p.cropW(), p.cropH(), p.texW(), p.texH());
     }
 
     /** 旋钮：像素圆盘（外圈略暗）+ 指针 + 11 个刻度点。 */
@@ -138,8 +138,66 @@ public final class PanelView {
         g.fill(x + u * s, y + v * s, x + (u + 1) * s, y + (v + 1) * s, argb);
     }
 
-    private static int shade(int rgb, float k) {
-        int r = (int) (((rgb >> 16) & 255) * k), gg = (int) (((rgb >> 8) & 255) * k), b = (int) ((rgb & 255) * k);
+    static int shade(int rgb, float k) {
+        int r = Math.min(255, (int) (((rgb >> 16) & 255) * k)), gg = Math.min(255, (int) (((rgb >> 8) & 255) * k)),
+                b = Math.min(255, (int) ((rgb & 255) * k));
         return r << 16 | gg << 8 | b;
+    }
+
+    // ───────────── J3 紧凑面板（1 贴图像素 = 1 GUI 像素，直接用 GUI 矩形） ─────────────
+
+    /** 小号数码管一位：4 × 7 GUI 像素，位间距 2。 */
+    private static final int SMALL_W = 4, SMALL_H = 7, SMALL_GAP = 2;
+
+    /** 小号七段数码管：在显示窗 win（含 1 像素凹槽）里居中画 digits 位数字，右对齐，不亮的段画暗影；value &lt; 0 全不亮。 */
+    public static void drawSevenSegSmall(GuiGraphics g, RecordingDeskLayout.Rect win, int digits, int value, int on, int off) {
+        int w = digits * SMALL_W + (digits - 1) * SMALL_GAP;
+        int x0 = win.x() + (win.w() - w + 1) / 2, y0 = win.y() + (win.h() - SMALL_H + 1) / 2;
+        String text = value < 0 ? "" : Integer.toString(value);
+        for (int d = 0; d < digits; d++) {
+            int idx = text.length() - digits + d;
+            int mask = idx >= 0 ? SEGMENTS[text.charAt(idx) - '0'] : 0;
+            int x = x0 + d * (SMALL_W + SMALL_GAP);
+            for (int seg = 0; seg < 7; seg++) {
+                int c = (mask >> seg & 1) != 0 ? on : off;
+                switch (seg) {
+                    case 0 -> g.fill(x + 1, y0, x + 3, y0 + 1, c);
+                    case 1 -> g.fill(x + 3, y0 + 1, x + 4, y0 + 3, c);
+                    case 2 -> g.fill(x + 3, y0 + 4, x + 4, y0 + 6, c);
+                    case 3 -> g.fill(x + 1, y0 + 6, x + 3, y0 + 7, c);
+                    case 4 -> g.fill(x, y0 + 4, x + 1, y0 + 6, c);
+                    case 5 -> g.fill(x, y0 + 1, x + 1, y0 + 3, c);
+                    default -> g.fill(x + 1, y0 + 3, x + 3, y0 + 4, c);
+                }
+            }
+        }
+    }
+
+    /** 指示灯（GUI 矩形）：亮时填亮色并加一圈半透明光晕；灭时什么都不画（灯座的暗色在面板贴图里）。 */
+    public static void lamp(GuiGraphics g, RecordingDeskLayout.Rect r, boolean on, int argb) {
+        if (!on) return;
+        g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0x50000000 | (argb & 0xFFFFFF));
+        g.fill(r.x(), r.y(), r.right(), r.bottom(), argb);
+        g.fill(r.x(), r.y(), r.x() + 1, r.y() + 1, 0xFFFFFFFF);     // 一点高光
+    }
+
+    /** 凸起的像素块（抽屉项、菜单项的底）：填色 + 上左亮、下右暗的 1 像素倒角。 */
+    public static void bevel(GuiGraphics g, RecordingDeskLayout.Rect r, int rgb) {
+        g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xFF000000 | rgb);
+        int hi = 0xFF000000 | shade(rgb, 1.3f), lo = 0xFF000000 | shade(rgb, 0.6f);
+        g.fill(r.x(), r.y(), r.right(), r.y() + 1, hi);
+        g.fill(r.x(), r.y(), r.x() + 1, r.bottom(), hi);
+        g.fill(r.x(), r.bottom() - 1, r.right(), r.bottom(), lo);
+        g.fill(r.right() - 1, r.y(), r.right(), r.bottom(), lo);
+    }
+
+    /** 凹进去的显示窗（输入框、列表）：深色玻璃 + 上左暗、下右亮的 1 像素边。 */
+    public static void well(GuiGraphics g, RecordingDeskLayout.Rect r, int glass, int face) {
+        g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xFF000000 | glass);
+        int lo = 0xFF000000 | shade(face, 0.45f), hi = 0xFF000000 | shade(face, 1.3f);
+        g.fill(r.x(), r.y(), r.right(), r.y() + 1, lo);
+        g.fill(r.x(), r.y(), r.x() + 1, r.bottom(), lo);
+        g.fill(r.x(), r.bottom() - 1, r.right(), r.bottom(), hi);
+        g.fill(r.right() - 1, r.y(), r.right(), r.bottom(), hi);
     }
 }

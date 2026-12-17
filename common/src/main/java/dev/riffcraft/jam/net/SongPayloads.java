@@ -38,6 +38,9 @@ public final class SongPayloads {
 
     public static final int CHUNK_BYTES = ChunkAssembler.DEFAULT_MAX_CHUNK;
     public static final int MAX_NAME = 48;
+    /** SET_CREDITS 的文字上限：艺人 32 + 制作人 32 + 备注 64，加两个换行分隔（见 {@link dev.riffcraft.jam.song.Credits#encode}）。 */
+    public static final int MAX_CREDITS_TEXT = dev.riffcraft.jam.song.Credits.MAX_ARTIST + dev.riffcraft.jam.song.Credits.MAX_PRODUCER
+            + dev.riffcraft.jam.song.Credits.MAX_NOTES + 2;
     public static final int MAX_PLAYER_NAME = 16;
     public static final int MAX_TRACKS = 32;
     public static final int MAX_MEMBERS = 64;
@@ -189,6 +192,7 @@ public final class SongPayloads {
         VarInt.write(b, s.tracks().size());
         for (TrackMeta t : s.tracks()) writeMeta(b, t);
         b.writeLong(s.startedAtServerMs());
+        dev.riffcraft.jam.song.Credits.STREAM_CODEC.encode(b, s.credits());   // J3 §19：界面的"唱片信息"要显示当前值
     }
 
     private static Song readSong(ByteBuf b) {
@@ -205,7 +209,8 @@ public final class SongPayloads {
         List<TrackMeta> tracks = new ArrayList<>();
         for (int i = 0; i < nt; i++) tracks.add(readMeta(b));
         long started = b.readLong();
-        return new Song(id, name, bpm, bars, metronome, leader, members, tracks, started);
+        var credits = dev.riffcraft.jam.song.Credits.STREAM_CODEC.decode(b).sanitize();
+        return new Song(id, name, bpm, bars, metronome, leader, members, tracks, started, credits);
     }
 
     private static <E extends Enum<E>> E readEnum(ByteBuf b, E[] values, String what) {
@@ -336,13 +341,17 @@ public final class SongPayloads {
      * <li>ADD_MEMBER / REMOVE_MEMBER：target = 玩家</li>
      * <li>RECORD / STOP_RECORD / PLAY / STOP / REWIND / CLEAR：无参数</li>
      * <li>BURN：无参数；把这首歌刻成母带唱片（J3），扣发送者背包里的 1 张空白唱片</li>
+     * <li>SET_CREDITS：text = 唱片信息（§19，{@link dev.riffcraft.jam.song.Credits#encode}，≤ {@link #MAX_CREDITS_TEXT}）；只有队长</li>
      * </ul>
      * 新操作只能加在末尾（线上传的是序号）。
      */
     public enum Op {
         RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO, VOLUME, DELETE_TRACK, CLEAR, SET_SETTINGS, RENAME,
-        ADD_MEMBER, REMOVE_MEMBER, BURN
+        ADD_MEMBER, REMOVE_MEMBER, BURN, SET_CREDITS
     }
+
+    /** 命令里 text 的上限：唱片信息比歌名长，其余命令都按歌名的 48。 */
+    public static int maxText(Op op) { return op == Op.SET_CREDITS ? MAX_CREDITS_TEXT : MAX_NAME; }
 
     /** 客户端 → 服务端。target 可为 null。 */
     public record SongCommand(BlockPos pos, Op op, UUID target, int a, int b, float value, boolean flag, String text)
@@ -358,7 +367,7 @@ public final class SongPayloads {
                     buf.writeInt(m.b);
                     buf.writeFloat(m.value);
                     buf.writeBoolean(m.flag);
-                    writeStr(buf, m.text, MAX_NAME);
+                    writeStr(buf, m.text, maxText(m.op));
                 },
                 buf -> guard(() -> {
                     BlockPos pos = BlockPos.STREAM_CODEC.decode(buf);
@@ -367,7 +376,7 @@ public final class SongPayloads {
                     int a = buf.readInt(), b = buf.readInt();
                     float value = readFiniteFloat(buf, "value");
                     boolean flag = buf.readBoolean();
-                    return new SongCommand(pos, op, target, a, b, value, flag, readStr(buf, MAX_NAME));
+                    return new SongCommand(pos, op, target, a, b, value, flag, readStr(buf, maxText(op)));
                 }));
 
         public SongCommand {

@@ -42,10 +42,18 @@ public final class DeskControls {
     /** 录音键此刻发的命令：空闲时开录，录音者自己按则是停止（作废）这一条。 */
     public Op recordOp() { return phase == RecPhase.IDLE ? Op.RECORD : Op.STOP_RECORD; }
 
-    /** 录音键可按：空闲时有录音权限；有人在录时只有录音者自己能按（停止）。队长要打断别人用停止键。 */
-    public boolean recordKey() {
-        if (phase == RecPhase.IDLE) return may(Op.RECORD, null) && limits.recordProblem(song) == null;
+    /**
+     * 录音键可按：空闲时有录音权限、没录满上限、并且吉他输入已连接（{@link InputStatus}）；
+     * 有人在录时只有录音者自己能按（停止，不看输入：断开了也能作废这一条）。队长要打断别人用停止键。
+     */
+    public boolean recordKey(boolean inputConnected) {
+        if (phase == RecPhase.IDLE) return inputConnected && may(Op.RECORD, null) && limits.recordProblem(song) == null;
         return viewer.equals(recorder) && may(Op.STOP_RECORD, null);
+    }
+
+    /** 空闲、自己有权开录、没录满——只差输入没连上（界面据此显示"按 K 选输入设备"的提示）。 */
+    public boolean couldRecordButForInput() {
+        return phase == RecPhase.IDLE && may(Op.RECORD, null) && limits.recordProblem(song) == null;
     }
 
     /** 走带键：PLAY / STOP / REWIND。 */
@@ -72,6 +80,9 @@ public final class DeskControls {
 
     public boolean rename() { return may(Op.RENAME, null); }
 
+    /** 唱片信息（艺人、制作人、备注，§19）：和改歌名一样只有队长。 */
+    public boolean credits() { return may(Op.SET_CREDITS, null); }
+
     /** 添加成员：队长，且乐队没满（与服务器同一个上限 SongPayloads.MAX_MEMBERS）。 */
     public boolean addMember() { return may(Op.ADD_MEMBER, null) && song.members().size() < SongPayloads.MAX_MEMBERS; }
 
@@ -85,7 +96,7 @@ public final class DeskControls {
         return may(Op.BURN, null) && !song.tracks().isEmpty() && phase == RecPhase.IDLE && blankDiscs > 0;
     }
 
-    /** 导出 WAV：Task 11 接上之前一律不可用。 */
+    /** 旧的"导出"键权限（J2 留下的，恒为 false）；导出 WAV 现在在"更多"抽屉里，按本机音轨是否就绪判断（{@link DeskDrawer#enabled}）。 */
     public boolean export() { return false; }
 
     /** 是自己录的音轨（界面上名字换个颜色）。 */

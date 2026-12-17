@@ -19,11 +19,13 @@ import java.util.function.Function;
  * <li>{@code riffcraft.test.netDelayMs} / {@code netJitterMs} 接收端人为加的到达延迟/抖动（均匀分布 0..jitter，默认 0）</li>
  * <li>{@code riffcraft.test.desk=true}（发送端 / loopback）J2 录音台冒烟（{@link DeskSmoke}）：右键附近的录音台，没有音轨就录一轨，
  * 有音轨就确认投影在；完成后汇总并退出。只有明确写 true 才开</li>
+ * <li>{@code riffcraft.test.shots=true}（发送端 / loopback）界面截图冒烟（{@link ScreenShots}）：把录音台、刻录机界面的夹具状态
+ * 放进客户端，按计划逐张截图到 screenshots/ 后退出。只有明确写 true 才开</li>
  * </ul>
  */
 public record TestConfig(Role role, double clickHz, int durationSec, boolean quit, double clickMs, double clickFreq,
                          double clickDbfs, float onsetThreshold, int netDelayMs, int netJitterMs, int idleQuitSec, String remoteOut,
-                         boolean desk) {
+                         boolean desk, boolean shots) {
     public enum Role { NONE, SENDER, RECEIVER, LOOPBACK }
 
     public static final String PREFIX = "riffcraft.test.";
@@ -53,6 +55,9 @@ public record TestConfig(Role role, double clickHz, int durationSec, boolean qui
     /** 录音台冒烟：要会弹（发送端或 loopback），且明确写了 desk=true。 */
     public boolean deskSmoke() { return desk && sender(); }
 
+    /** 界面截图冒烟：发送端或 loopback（要有一个真客户端），且明确写了 shots=true。 */
+    public boolean shotsSmoke() { return shots && sender(); }
+
     /** 单客户端回环：自己的声音经服务器发回给自己（服务器要开 {@link #SERVER_LOOPBACK}）。 */
     public boolean loopback() { return role == Role.LOOPBACK; }
 
@@ -77,7 +82,8 @@ public record TestConfig(Role role, double clickHz, int durationSec, boolean qui
                 (int) clamp(dbl(props, "netJitterMs", 0), 0, 2000),
                 (int) clamp(dbl(props, "idleQuitSec", 0), 0, 3600),
                 blankToNull(props.apply("remoteOut")),
-                "true".equalsIgnoreCase(props.apply("desk")));
+                "true".equalsIgnoreCase(props.apply("desk")),
+                "true".equalsIgnoreCase(props.apply("shots")));
     }
 
     private static String blankToNull(String v) {

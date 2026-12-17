@@ -230,6 +230,11 @@ public final class ClientHooks {
         dev.riffcraft.jam.record.RecordClient.onTick();
         LiveJam.onTick();
         dev.riffcraft.jam.clock.ClockClient.onTick();
+        // .riffsong 上传每 tick 1 块：放在这里而不是刻录机界面里，关掉界面也会继续
+        dev.riffcraft.jam.disc.DiscUploads.pump(c -> {
+            var net = dev.riffcraft.platform.Platform.get().network();
+            if (net.serverAccepts(c.type())) net.sendToServer(c);
+        });
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 

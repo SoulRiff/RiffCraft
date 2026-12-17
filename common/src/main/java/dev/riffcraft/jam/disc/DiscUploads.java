@@ -13,7 +13,8 @@ import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /**
- * 客户端上传 .riffsong（核心逻辑不碰 Minecraft，方便测试）：{@link #start} 给出 Begin 包，之后界面每 tick 调一次 {@link #nextChunk}
+ * 客户端上传 .riffsong（核心逻辑不碰 Minecraft，方便测试）：{@link #start} 给出 Begin 包，之后客户端每 tick（{@link #pump}，
+ * 不靠界面，关掉刻录机界面上传也继续）调一次 {@link #nextChunk}
  * 发 1 块（约 600 KB/s，和导出下发同一个速度）；收到匹配的 {@link DiscImportResult} 就停；发完后 {@link #NO_RESPONSE_MS}
  * 没有回音就放弃。同一时间只有一个上传。块在发的时候才从整份字节里切，不预先拷一份。
  */
@@ -68,7 +69,7 @@ public final class DiscUploads {
         finish(new Result(m.ok(), m.key(), m.arg()));
     }
 
-    /** 不再上传（界面关了、登出），不产生结果。服务器那边靠超时和走远作废。 */
+    /** 不再上传（登出），不产生结果。服务器那边靠超时和走远作废。 */
     public void cancel() {
         id = null;
         bytes = null;
@@ -102,6 +103,15 @@ public final class DiscUploads {
 
     /** 收到那一刻的本机毫秒（冷却倒计时用）。 */
     public static long stateAtMs() { return stateAtMs; }
+
+    /** 客户端每 tick（ClientHooks.onClientTick）：发下一块、检查超时。和界面开没开无关。 */
+    public static void pump(java.util.function.Consumer<DiscImportChunk> send) {
+        DiscUploads u = client;
+        if (u == null) return;
+        u.tick();
+        DiscImportChunk c = u.nextChunk();
+        if (c != null) send.accept(c);
+    }
 
     public static void onLogin() {
         client = new DiscUploads(System::currentTimeMillis);

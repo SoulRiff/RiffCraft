@@ -614,6 +614,22 @@ class SongServiceTest {
     }
 
     @Test
+    void onlyLeaderSetsCredits() {
+        newSong();
+        String text = Credits.encode(new Credits("§cKessoku§r Band", "Seika", "first take"));
+        SongCommand set = new SongCommand(DESK.pos(), Op.SET_CREDITS, null, 0, 0, 0f, false, text);
+        assertNotNull(cmd(MEMBER, set, 100), "members cannot edit credits (same as rename)");
+        assertNotNull(cmd(OUTSIDER, set, 200));
+        assertEquals(Credits.EMPTY, song().credits());
+        assertNull(cmd(LEADER, set, 300));
+        assertEquals(new Credits("Kessoku Band", "Seika", "first take"), song().credits(), "formatting codes stripped");
+        // 超长截断；少了字段（旧客户端 / 坏包）按空
+        assertNull(cmd(LEADER, new SongCommand(DESK.pos(), Op.SET_CREDITS, null, 0, 0, 0f, false,
+                "a".repeat(40) + "\n" + "p".repeat(40)), 400));
+        assertEquals(new Credits("a".repeat(Credits.MAX_ARTIST), "p".repeat(Credits.MAX_PRODUCER), ""), song().credits());
+    }
+
+    @Test
     void outsiderCannotPlay() {
         newSong();
         assertNotNull(cmd(OUTSIDER, Op.PLAY, 100));

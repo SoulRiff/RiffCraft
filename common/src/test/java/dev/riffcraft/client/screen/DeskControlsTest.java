@@ -44,7 +44,7 @@ class DeskControlsTest {
         // 外人：只能看
         DeskControls out = new DeskControls(idle(s), OUTSIDER);
         assertEquals(Role.OUTSIDER, out.role());
-        assertFalse(out.recordKey());
+        assertFalse(out.recordKey(true));
         assertFalse(out.transport(Op.PLAY));
         assertFalse(out.transport(Op.STOP));
         assertFalse(out.transport(Op.REWIND));
@@ -61,7 +61,7 @@ class DeskControlsTest {
         // 成员：走带、静音 / 独奏、只能调 / 删自己的轨；不能改设置、改名、管成员、清空
         DeskControls mem = new DeskControls(idle(s), MEMBER);
         assertEquals(Role.MEMBER, mem.role());
-        assertTrue(mem.recordKey());
+        assertTrue(mem.recordKey(true));
         assertEquals(Op.RECORD, mem.recordOp());
         assertTrue(mem.transport(Op.PLAY));
         assertTrue(mem.transport(Op.STOP));
@@ -106,17 +106,17 @@ class DeskControlsTest {
         for (RecPhase ph : new RecPhase[]{RecPhase.COUNT_IN, RecPhase.RECORDING, RecPhase.UPLOADING}) {
             SongState st = new SongState(POS, s, MEMBER, ph, 1000);
             DeskControls other = new DeskControls(st, MEMBER2);
-            assertFalse(other.recordKey(), ph + ": another member is recording");
-            assertFalse(new DeskControls(st, LEADER).recordKey(), ph + ": leader uses STOP, not REC, for someone else's take");
-            assertFalse(new DeskControls(st, OUTSIDER).recordKey());
+            assertFalse(other.recordKey(true), ph + ": another member is recording");
+            assertFalse(new DeskControls(st, LEADER).recordKey(true), ph + ": leader uses STOP, not REC, for someone else's take");
+            assertFalse(new DeskControls(st, OUTSIDER).recordKey(true));
             // 录音者自己：录音键变成"停止录音"
             DeskControls me = new DeskControls(st, MEMBER);
-            assertTrue(me.recordKey(), ph.name());
+            assertTrue(me.recordKey(true), ph.name());
             assertEquals(Op.STOP_RECORD, me.recordOp());
             // 走带键不受录音影响
             assertTrue(other.transport(Op.STOP));
         }
-        assertTrue(new DeskControls(idle(s), MEMBER2).recordKey(), "free again when idle");
+        assertTrue(new DeskControls(idle(s), MEMBER2).recordKey(true), "free again when idle");
     }
 
     static TrackMeta sized(UUID recorder, int bytes) {
@@ -130,12 +130,12 @@ class DeskControlsTest {
         Song base = song(false);
         List<TrackMeta> full = new java.util.ArrayList<>();
         for (int i = 0; i < lim.maxTracks(); i++) full.add(sized(MEMBER, 10));
-        assertFalse(new DeskControls(idle(base.withTracks(full)), MEMBER).recordKey(), "track limit");
-        assertTrue(new DeskControls(idle(base.withTracks(full.subList(1, full.size()))), MEMBER).recordKey());
-        assertFalse(new DeskControls(idle(base.withTracks(List.of(sized(MEMBER, lim.maxBytesPerSong())))), MEMBER).recordKey(),
+        assertFalse(new DeskControls(idle(base.withTracks(full)), MEMBER).recordKey(true), "track limit");
+        assertTrue(new DeskControls(idle(base.withTracks(full.subList(1, full.size()))), MEMBER).recordKey(true));
+        assertFalse(new DeskControls(idle(base.withTracks(List.of(sized(MEMBER, lim.maxBytesPerSong())))), MEMBER).recordKey(true),
                 "song size limit");
         // 40 BPM × 32 小节 = 192 秒，超过默认每轨 60 秒
-        assertFalse(new DeskControls(idle(base.withBpm(40).withBars(32)), MEMBER).recordKey(), "loop too long");
+        assertFalse(new DeskControls(idle(base.withBpm(40).withBars(32)), MEMBER).recordKey(true), "loop too long");
     }
 
     @Test
@@ -144,15 +144,15 @@ class DeskControlsTest {
         for (int i = 0; i < 9; i++) nine.add(sized(MEMBER, 10));
         Song s = song(false).withTracks(nine);
         SongLimits raised = new SongLimits(12, 60, 4194304, 7);
-        assertTrue(new DeskControls(new SongState(POS, s, null, RecPhase.IDLE, -1, raised), MEMBER).recordKey(),
+        assertTrue(new DeskControls(new SongState(POS, s, null, RecPhase.IDLE, -1, raised), MEMBER).recordKey(true),
                 "server allows 12 tracks: REC stays lit at 9");
         assertFalse(new DeskControls(new SongState(POS, s, null, RecPhase.IDLE, -1, new SongLimits(9, 60, 4194304, 7)), MEMBER)
-                .recordKey(), "server limit of 9 reached");
+                .recordKey(true), "server limit of 9 reached");
         // 40 BPM × 8 小节 = 48 秒：默认 60 秒内；服务器调低到 30 秒时就录不了
         Song slow = song(false).withBpm(40).withBars(8);
-        assertTrue(new DeskControls(idle(slow), MEMBER).recordKey());
+        assertTrue(new DeskControls(idle(slow), MEMBER).recordKey(true));
         assertFalse(new DeskControls(new SongState(POS, slow, null, RecPhase.IDLE, -1, new SongLimits(8, 30, 4194304, 7)), MEMBER)
-                .recordKey());
+                .recordKey(true));
     }
 
     @Test
@@ -182,5 +182,27 @@ class DeskControlsTest {
         }
         // 0 张空白唱片
         assertFalse(new DeskControls(idle(s), MEMBER).burn(0), "no blank disc");
+    }
+
+    @Test
+    void recordNeedsInputOnlyToStart() {
+        Song s = song(true);
+        DeskControls mem = new DeskControls(idle(s), MEMBER);
+        assertFalse(mem.recordKey(false), "idle member without guitar input cannot start a take");
+        assertTrue(mem.recordKey(true));
+        // 录音者自己在录：断开输入也能按"停止录音"（作废这一条）
+        for (RecPhase ph : new RecPhase[]{RecPhase.COUNT_IN, RecPhase.RECORDING, RecPhase.UPLOADING}) {
+            DeskControls me = new DeskControls(new SongState(POS, s, MEMBER, ph, 1000), MEMBER);
+            assertTrue(me.recordKey(false), ph.name());
+            assertEquals(Op.STOP_RECORD, me.recordOp());
+        }
+    }
+
+    @Test
+    void onlyLeaderEditsCredits() {
+        Song s = song(true);
+        assertTrue(new DeskControls(idle(s), LEADER).credits());
+        assertFalse(new DeskControls(idle(s), MEMBER).credits());
+        assertFalse(new DeskControls(idle(s), OUTSIDER).credits());
     }
 }

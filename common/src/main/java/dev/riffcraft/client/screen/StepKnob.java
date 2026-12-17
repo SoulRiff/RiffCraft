@@ -13,6 +13,7 @@ import java.util.function.LongSupplier;
 
 /**
  * 整数档位的面板旋钮（录音台的速度 40–240、小节数 1–32）：外观同 {@link PanelKnob}，上下拖动转动、滚轮每格 ±1。
+ * knob 为 null 时不画旋钮，只是一块可拖、可滚的区域（J3 紧凑面板：直接在 BPM / 小节数码管上拖或滚，数字由界面画）。
  * 用户刚动过的 1 秒内显示本地值，之后跟着服务器的状态走（{@link #sync}）。
  */
 public class StepKnob extends AbstractWidget {
@@ -77,7 +78,8 @@ public class StepKnob extends AbstractWidget {
 
     @Override
     protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float pt) {
-        PanelView.drawKnob(g, knob, (float) (value - min) / (max - min), px, py, s, active && isHoveredOrFocused());
+        if (knob != null) PanelView.drawKnob(g, knob, (float) (value - min) / (max - min), px, py, s, active && isHoveredOrFocused());
+        else if (active && isHoveredOrFocused()) g.renderOutline(getX(), getY(), width, height, 0xA0FFFFFF);
         if (!active) g.fill(getX(), getY(), getX() + width, getY() + height, 0x80181818);
         if (isHovered()) {
             g.renderTooltip(net.minecraft.client.Minecraft.getInstance().font, getMessage().copy().append(": " + value), mouseX, mouseY);

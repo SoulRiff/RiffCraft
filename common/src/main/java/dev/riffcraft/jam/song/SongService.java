@@ -567,6 +567,7 @@ public final class SongService implements SongServerSink {
             case CLEAR -> clear(d);
             case SET_SETTINGS -> settings(d, c.a(), c.b(), c.flag());
             case RENAME -> commit(d, s.withName(sanitize(c.text(), SongPayloads.MAX_NAME)));
+            case SET_CREDITS -> commit(d, s.withCredits(Credits.decode(c.text())));   // decode 里截断、过滤格式码
             case ADD_MEMBER -> {
                 if (c.target() == null) yield "no target";
                 if (s.members().contains(c.target())) yield null;

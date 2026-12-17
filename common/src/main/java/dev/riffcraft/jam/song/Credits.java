@@ -40,4 +40,19 @@ public record Credits(String artist, String producer, String notes) {
     }
 
     public boolean isEmpty() { return artist.isEmpty() && producer.isEmpty() && notes.isEmpty(); }
+
+    /** 歌命令 SET_CREDITS 的文字：三个字段用换行连起来（sanitize 会去掉控制字符，所以字段里不会有换行）。 */
+    public String encode() {
+        Credits c = sanitize();
+        return c.artist + "\n" + c.producer + "\n" + c.notes;
+    }
+
+    public static String encode(Credits c) { return c.encode(); }
+
+    /** {@link #encode} 的反过程；少了字段按空，多出来的换行并进备注后被 sanitize 去掉。结果已截断、过滤。 */
+    public static Credits decode(String text) {
+        if (text == null || text.isEmpty()) return EMPTY;
+        String[] f = text.split("\n", 3);
+        return new Credits(f[0], f.length > 1 ? f[1] : "", f.length > 2 ? f[2] : "").sanitize();
+    }
 }

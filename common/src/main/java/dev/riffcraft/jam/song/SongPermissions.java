@@ -32,7 +32,7 @@ public final class SongPermissions {
             case MEMBER -> switch (op) {
                 case RECORD, STOP_RECORD, PLAY, STOP, REWIND, MUTE, SOLO, BURN -> true;
                 case VOLUME, DELETE_TRACK -> ownsTrack(song, player, target);
-                case CLEAR, SET_SETTINGS, RENAME, ADD_MEMBER, REMOVE_MEMBER -> false;
+                case CLEAR, SET_SETTINGS, RENAME, ADD_MEMBER, REMOVE_MEMBER, SET_CREDITS -> false;
             };
         };
     }
