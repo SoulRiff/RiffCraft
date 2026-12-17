@@ -56,9 +56,10 @@ class DiscBurnerLayoutTest {
             assertTrue(l.titleY() >= 0, at);
             for (var e : l.controls().entrySet()) {
                 assertTrue(e.getValue().inside(g[0], g[1]), at + " " + e.getKey() + " " + e.getValue());
-                if (!e.getKey().equals("done")) assertTrue(l.frame().contains(e.getValue()), at + " " + e.getKey() + " inside the panel");
+                if (!e.getKey().equals("done") && !e.getKey().equals("import")) assertTrue(l.frame().contains(e.getValue()), at + " " + e.getKey() + " inside the panel");
             }
             assertTrue(l.get("done").y() >= l.frame().bottom(), at + " done below the panel");
+            assertTrue(l.get("import").y() >= l.frame().bottom(), at + " import below the panel");
         }
     }
 }

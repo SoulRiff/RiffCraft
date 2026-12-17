@@ -27,7 +27,7 @@ import java.util.Map;
  * 唱片刻录机（"GROOVEWELL GL-70"）：2 宽 × 2 高的整套摆设——刻纹车床放在 2 格宽的机柜上，{@link MultiblockShape#BURNER}。
  * 下排两格是机柜（格 0 = 主格，带一个不存数据的方块实体，只为挂 BER；格 1 在观众右手边）；上排是台面以上的部件：
  * 主格上面是放刻录灯、进度灯和电平表的电子机架，格 1 上面是唱盘、导轨和刻纹头（BER 画会动的部分）。
- * 右键任一格打开刻录机界面（导出、§19 标签颜色）；谁都能用。
+ * 右键任一格打开刻录机界面（导出、导入、§19 标签颜色）；谁都能用。
  * 方块状态 active（刻录灯）、progress（0–4，四颗进度灯）只在主格上有意义，由 {@link dev.riffcraft.jam.disc.DiscService}
  * 经 {@link #setLamps} 改。外观由 tools/gen_lathe.py 生成。
  */
@@ -76,7 +76,15 @@ public class DiscBurnerBlock extends MultiblockBlock {
     /** 右键任一格（空手或拿着东西都一样，原版在 useItemOn 返回 PASS_TO_DEFAULT 时走到这里）：客户端打开刻录机界面。 */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (level.isClientSide) dev.riffcraft.client.ClientAccess.openDiscBurner(main(state, pos));
+        if (level.isClientSide) {
+            dev.riffcraft.client.ClientAccess.openDiscBurner(main(state, pos));
+        } else if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            // 把导入的状态（能不能导入、冷却、今日剩余、歌上限）单独发给打开界面的这一个玩家
+            dev.riffcraft.jam.song.SongService songs = dev.riffcraft.jam.song.SongService.get();
+            if (songs != null && songs.discService() != null) {
+                songs.discService().sendBurnerState(sp.getUUID(), main(state, pos), dev.riffcraft.jam.song.SongService.nowMs());
+            }
+        }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
 

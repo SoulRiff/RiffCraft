@@ -157,16 +157,18 @@ class PayloadRoundTripTest {
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
                 m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request",
-                m + "disc_export_request", m + "disc_label_color"), Set.copyOf(n.toServer));
-        assertEquals(14, n.toServer.size(), "ids must be unique");
+                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk"),
+                Set.copyOf(n.toServer));
+        assertEquals(16, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
                 m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
-                m + "disc_export_begin", m + "disc_export_chunk"), n.toClient);
+                m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
                 m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
-                m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk"), n.optional);
+                m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk",
+                m + "disc_import_begin", m + "disc_import_chunk", m + "burner_state", m + "disc_import_result"), n.optional);
     }
 
     @Test

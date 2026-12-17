@@ -88,6 +88,8 @@ public final class DiscService implements DiscServerSink {
     public static final String IMPORT_TOO_LARGE = "riffcraft.disc.import.too_large";
     /** 传输出错：块重复 / 越界 / 超出声明的大小，或哈希对不上。 */
     public static final String BAD_TRANSFER = "riffcraft.disc.import.bad_transfer";
+    /** 导入时写不了快照（或玩家这一瞬间不在线）。和刻录的 {@link #IO} 分开，提示才不会说"刻录失败"。 */
+    public static final String IMPORT_IO = "riffcraft.disc.import.io";
     /** 上传 {@link #IMPORT_TIMEOUT_MS} 没有新块。 */
     public static final String TIMEOUT = "riffcraft.disc.import.timeout";
     /** 导入成功的提示（参数：歌名）。 */
@@ -445,7 +447,7 @@ public final class DiscService implements DiscServerSink {
     private String finishImport(Actor a, Import j, long now) {
         byte[] bytes = j.assembler.result();
         DiscHands h = hands.apply(a.id());
-        if (h == null) return dropImport(j, IO, "");
+        if (h == null) return dropImport(j, IMPORT_IO, "");
         RiffSong song;
         try {
             song = RiffSongFile.read(bytes);
@@ -460,7 +462,7 @@ public final class DiscService implements DiscServerSink {
             snap = store.importSong(song, a.id());
         } catch (IOException | RuntimeException e) {
             RiffCraft.LOG.warn("Cannot import disc for {}: {}", a.name(), e.toString());
-            return dropImport(j, IO, "");
+            return dropImport(j, IMPORT_IO, "");
         }
         if (!h.creative() && !h.consumeBlank()) {
             // 数得到、扣不掉（这一瞬间被丢了）：快照作废，不留孤儿

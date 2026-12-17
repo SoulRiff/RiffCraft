@@ -164,11 +164,18 @@ public final class DiscDownloads {
             }
 
             @Override public void onExportChunk(DiscExportChunk m) { d.onChunk(m); }
+
+            // 导入（Task 12）：刻录机状态和结果交给 DiscUploads
+            @Override public void onBurnerState(DiscPayloads.BurnerState m) { DiscUploads.onBurnerState(m); }
+
+            @Override public void onImportResult(DiscPayloads.DiscImportResult m) { DiscUploads.onImportResult(m); }
         });
+        DiscUploads.onLogin();
     }
 
     public static void onLogout() {
         if (client != null) client.clear();
+        DiscUploads.onLogout();
         DiscClientSink.install(null);
     }
 

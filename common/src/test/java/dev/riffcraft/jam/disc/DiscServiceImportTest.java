@@ -486,11 +486,11 @@ class DiscServiceImportTest {
     void blankConsumedOnlyWithDisc_snapshotWriteFails() throws IOException {
         service(new DiscStore(dir.resolve("discs"), (from, to) -> { throw new IOException("disk full"); }));
         FakeHands h = hands.get(A.id());
-        assertEquals(DiscService.IO, run(A, good(), 1000));
+        assertEquals(DiscService.IMPORT_IO, run(A, good(), 1000));
         assertEquals(3, h.blanks, "空白唱片数不变");
         assertTrue(h.given.isEmpty());
         assertEquals(0, discCount());
-        assertEquals(DiscService.IO, lastResult(A).key());
+        assertEquals(DiscService.IMPORT_IO, lastResult(A).key());
         assertEquals(3, quota.leftToday(A.id(), new DiscConfig(true, 0, 3)));
     }
 
