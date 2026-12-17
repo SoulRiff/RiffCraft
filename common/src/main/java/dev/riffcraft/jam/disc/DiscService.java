@@ -90,6 +90,14 @@ public final class DiscService implements DiscServerSink {
     public static final String BAD_TRANSFER = "riffcraft.disc.import.bad_transfer";
     /** 导入时写不了快照（或玩家这一瞬间不在线）。和刻录的 {@link #IO} 分开，提示才不会说"刻录失败"。 */
     public static final String IMPORT_IO = "riffcraft.disc.import.io";
+    /** 服务器上同时进行的导入已满（{@link #MAX_CONCURRENT_IMPORTS}）。 */
+    public static final String SERVER_BUSY = "riffcraft.disc.import.server_busy";
+    /** 导入进行到一半刻录机被拆了。 */
+    public static final String BURNER_GONE = "riffcraft.disc.import.burner_gone";
+    /** 全服同时进行的导入最多几个（每个最多占 {@code maxFileBytes} 的内存，所以不能随玩家数涨）。 */
+    public static final int MAX_CONCURRENT_IMPORTS = 4;
+    /** 从 Begin 起算的绝对期限（毫秒）：不管有没有块到，到点就作废（防一块一块地滴灌占内存）。 */
+    public static final long IMPORT_DEADLINE_MS = 120_000;
     /** 上传 {@link #IMPORT_TIMEOUT_MS} 没有新块。 */
     public static final String TIMEOUT = "riffcraft.disc.import.timeout";
     /** 导入成功的提示（参数：歌名）。 */
@@ -137,6 +145,7 @@ public final class DiscService implements DiscServerSink {
     private final Map<DeskKey, Integer> lit = new HashMap<>();
     /** 进行中的导入（按玩家，每人 1 个）。成功的那个多留一个 tick，让灯先亮满一下。 */
     private final Map<UUID, Import> imports = new LinkedHashMap<>();
+    private java.util.function.Predicate<DeskKey> burnerPresent = k -> true;
     private final Map<UUID, RateLimiter> importBeginLimit = new HashMap<>();
     private final Map<UUID, RateLimiter> importChunkLimit = new HashMap<>();
     private final Map<UUID, RateLimiter> exportLimit = new HashMap<>();
@@ -163,6 +172,7 @@ public final class DiscService implements DiscServerSink {
         final UUID player;
         final UUID uploadId;
         final ChunkAssembler assembler;
+        final long startedAt;
         long lastProgress;
         boolean finished, shown;
 
@@ -171,6 +181,7 @@ public final class DiscService implements DiscServerSink {
             this.player = player;
             this.uploadId = uploadId;
             this.assembler = assembler;
+            this.startedAt = now;
             this.lastProgress = now;
         }
     }
@@ -329,7 +340,8 @@ public final class DiscService implements DiscServerSink {
 
     /**
      * 导入的每 tick 维护：成功后留了一个 tick 的拿掉；玩家下线（没人收结果，直接丢）、换了维度或走出 {@link #RANGE} 格
-     * （{@link #TOO_FAR}）、{@link #IMPORT_TIMEOUT_MS} 没有新块（{@link #TIMEOUT}）的作废并发结果。
+     * （{@link #TOO_FAR}）、刻录机被拆（{@link #BURNER_GONE}）、{@link #IMPORT_TIMEOUT_MS} 没有新块或从 Begin 起超过
+     * {@link #IMPORT_DEADLINE_MS}（{@link #TIMEOUT}）的作废并发结果。
      */
     private void tickImports(long now, Function<UUID, PlayerView> players) {
         for (Iterator<Import> it = imports.values().iterator(); it.hasNext(); ) {
@@ -344,13 +356,17 @@ public final class DiscService implements DiscServerSink {
                 continue;
             }
             String why = !v.dim().equals(j.burner.dim()) || !inRange(v.pos(), j.burner.pos()) ? TOO_FAR
-                    : now - j.lastProgress >= IMPORT_TIMEOUT_MS ? TIMEOUT : null;
+                    : !burnerPresent.test(j.burner) ? BURNER_GONE
+                    : now - j.lastProgress >= IMPORT_TIMEOUT_MS || now - j.startedAt >= IMPORT_DEADLINE_MS ? TIMEOUT : null;
             if (why != null) {
                 it.remove();
                 sendResult(j.player, j.uploadId, false, why, "");
             }
         }
     }
+
+    /** 刻录机主格还在不在（服务器上由 {@code SongService.start} 装上真实的判断；默认永远在）。 */
+    public void burnerPresent(java.util.function.Predicate<DeskKey> present) { burnerPresent = present; }
 
     /** 玩家下线：丢掉他的传输和导入（灯在下一个 tick 跟着变）。 */
     public void forget(UUID player) {
@@ -379,9 +395,7 @@ public final class DiscService implements DiscServerSink {
      * @return null = 已开始；否则是失败原因（限速的只返回 {@link SongService#RATE_LIMITED}，其余同时发 {@link DiscImportResult}）。
      */
     public String importBegin(Actor a, PlayerView v, DiscImportBegin m, long now) {
-        if (!importBeginLimit.computeIfAbsent(a.id(), k -> new RateLimiter(IMPORT_BEGIN_LIMIT, 1000)).allow(now)) {
-            return SongService.RATE_LIMITED;
-        }
+        if (!allowImportBegin(a.id(), now)) return SongService.RATE_LIMITED;
         DiscConfig cfg = config.get();
         DiscHands h = hands.apply(a.id());
         if (h == null) return IO;   // 玩家不在线（不该发生：包就是他发的）
@@ -394,6 +408,9 @@ public final class DiscService implements DiscServerSink {
         if (h.blankCount() < 1) return rejectImport(a, m, NO_BLANK, "", now);
         int max = RiffSongFile.maxFileBytes(limits.get());
         if (m.totalBytes() > max) return rejectImport(a, m, IMPORT_TOO_LARGE, String.valueOf(max), now);
+        int running = 0;
+        for (Import o : imports.values()) if (!o.finished) running++;
+        if (running >= MAX_CONCURRENT_IMPORTS) return rejectImport(a, m, SERVER_BUSY, "", now);   // 在 quota.started 之前：被拒绝的不占冷却
         ChunkAssembler asm;
         try {
             asm = new ChunkAssembler(max, SongPayloads.CHUNK_BYTES, m.sha256(), m.chunkCount(), m.totalBytes());
@@ -404,6 +421,17 @@ public final class DiscService implements DiscServerSink {
         imports.put(a.id(), new Import(new DeskKey(v.dim(), m.burner().immutable()), a.id(), m.uploadId(), asm, now));
         sendBurnerState(a.id(), m.burner(), now);   // 冷却开始了，界面要知道
         return null;
+    }
+
+    private boolean allowImportBegin(UUID player, long now) {
+        return importBeginLimit.computeIfAbsent(player, k -> new RateLimiter(IMPORT_BEGIN_LIMIT, 1000)).allow(now);
+    }
+
+    /** Begin 指向的不是刻录机（或太远）：先过 Begin 限速，再回 {@link #TOO_FAR}（被限速的不回包，防一包换一包）。 */
+    boolean replyBadBurner(UUID player, UUID uploadId, long now) {
+        if (!allowImportBegin(player, now)) return false;
+        sendResult(player, uploadId, false, TOO_FAR, "");
+        return true;
     }
 
     private String rejectImport(Actor a, DiscImportBegin m, String key, String arg, long now) {
@@ -423,6 +451,10 @@ public final class DiscService implements DiscServerSink {
         }
         Import j = imports.get(a.id());
         if (j == null || j.finished || !j.uploadId.equals(m.uploadId())) return NO_IMPORT;
+        if (m.index() != j.assembler.received()) {   // 块必须按顺序到（客户端本来就是这样发的）
+            RiffCraft.LOG.debug("Disc import from {} out of order: chunk {} after {}", a.name(), m.index(), j.assembler.received());
+            return dropImport(j, BAD_TRANSFER, "");
+        }
         ChunkAssembler.Result r = j.assembler.accept(m.index(), m.data());
         switch (r.kind()) {
             case OK -> {
@@ -564,7 +596,7 @@ public final class DiscService implements DiscServerSink {
         BlockState st = p.position().distanceToSqr(pos.getCenter()) > (RANGE + 4) * (RANGE + 4) || !p.level().isLoaded(pos)
                 ? null : p.level().getBlockState(pos);
         if (st == null || !(st.getBlock() instanceof DiscBurnerBlock)) {
-            sendResult(p.getUUID(), msg.uploadId(), false, TOO_FAR, "");
+            replyBadBurner(p.getUUID(), msg.uploadId(), SongService.nowMs());
             return;
         }
         BlockPos main = MultiblockBlock.main(st, pos);

@@ -1118,6 +1118,12 @@ public final class SongService implements SongServerSink {
                 var net = dev.riffcraft.platform.Platform.get().network();
                 if (p != null && net.canSend(p, msg.type())) net.sendToPlayer(p, msg);
             });
+            discService.burnerPresent(key -> {   // 导入途中刻录机被拆就作废；区块没载入当作还在（不因为卸载而误杀）
+                ServerLevel l = levelOf(server, key.dim());
+                if (l == null || !l.isLoaded(key.pos())) return true;
+                BlockState st = l.getBlockState(key.pos());
+                return st.getBlock() instanceof dev.riffcraft.block.DiscBurnerBlock && st.getValue(dev.riffcraft.block.DiscBurnerBlock.CELL) == 0;
+            });
             s.burnHook(discService::burn);
             s.discService = discService;
             dev.riffcraft.jam.disc.DiscServerSink.install(discService);

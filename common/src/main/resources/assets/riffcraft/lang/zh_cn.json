@@ -672,5 +672,7 @@
  "gui.riffcraft.burner.importing": "正在上传… %s%%",
  "gui.riffcraft.burner.import_done": "已导入：%s",
  "gui.riffcraft.burner.import_failed": "导入失败：%s",
- "gui.riffcraft.burner.more_problems": "……还有 %s 个问题"
+ "gui.riffcraft.burner.more_problems": "……还有 %s 个问题",
+ "riffcraft.disc.import.server_busy": "服务器上同时导入的人太多，请稍后再试",
+ "riffcraft.disc.import.burner_gone": "刻录机不见了，这次导入作废"
 }

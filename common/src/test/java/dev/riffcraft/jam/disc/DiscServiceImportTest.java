@@ -588,4 +588,89 @@ class DiscServiceImportTest {
         svc.sendBurnerState(A.id(), BURNER, 10_000 + 20_000);
         assertEquals(40_000, lastState(A).cooldownLeftMs());
     }
+
+    // ───────────── 修复一轮：服务器总量上限、绝对期限、块顺序、限速回复、刻录机被拆 ─────────────
+
+    Actor extra(int n) {
+        Actor a = new Actor(new UUID(0, 100 + n), "P" + n, false);
+        hands.put(a.id(), new FakeHands(3));
+        views.put(a.id(), near());
+        return a;
+    }
+
+    @Test
+    void serverWideCapRejectsTheNextBeginAndFreesWhenOneEnds() {
+        config = new DiscConfig(true, 60, 1000);
+        List<Actor> players = new ArrayList<>(List.of(A, B));
+        for (int i = 0; i < DiscService.MAX_CONCURRENT_IMPORTS - 2; i++) players.add(extra(i));
+        for (Actor a : players) assertNull(begin(a, upload(new byte[SongPayloads.CHUNK_BYTES * 2]), 1000), a.name());
+        Actor late = extra(50);
+        assertEquals(DiscService.SERVER_BUSY, begin(late, upload(good()), 1000));
+        assertEquals(DiscService.SERVER_BUSY, lastResult(late).key());
+        assertEquals(0, quota.cooldownLeftMs(late.id(), 1000, config), "被拒绝的请求不开始冷却");
+        svc.forget(A.id());   // 有一个结束了：位置空出来
+        assertNull(begin(late, upload(good()), 2000));
+    }
+
+    @Test
+    void finishedImportsDoNotCountTowardsTheCap() {
+        for (int i = 0; i < DiscService.MAX_CONCURRENT_IMPORTS + 2; i++) {
+            Actor a = extra(i);
+            assertNull(run(a, good(), 1000), "import " + i);   // 每个都做完：不占位置
+        }
+    }
+
+    @Test
+    void trickleIsAbortedAtTheAbsoluteDeadlineAndFreesTheBuffer() {
+        Upload u = upload(new byte[SongPayloads.CHUNK_BYTES * 4]);
+        assertNull(begin(A, u, 1000));
+        // 每次都在 60 秒内发一块：停滞超时永远不会触发
+        assertNull(svc.importChunk(A, new DiscImportChunk(u.id(), 0, u.chunks().get(0)), 50_000));
+        svc.tick(50_000, views::get);
+        assertNull(svc.importChunk(A, new DiscImportChunk(u.id(), 1, u.chunks().get(1)), 100_000));
+        svc.tick(100_000, views::get);
+        assertNull(lastResult(A), "还在期限之内");
+        svc.tick(1000 + DiscService.IMPORT_DEADLINE_MS, views::get);
+        assertEquals(DiscService.TIMEOUT, lastResult(A).key());
+        assertEquals(DiscService.NO_IMPORT, svc.importChunk(A, new DiscImportChunk(u.id(), 2, u.chunks().get(2)), 121_001));
+        assertFalse(svc.activeAt(new DeskKey(OW, BURNER)), "缓冲已释放，灯也熄了");
+    }
+
+    @Test
+    void chunksMustArriveInOrder() throws IOException {
+        Upload u = upload(new byte[SongPayloads.CHUNK_BYTES * 3]);
+        assertNull(begin(A, u, 1000));
+        assertEquals(DiscService.BAD_TRANSFER, svc.importChunk(A, new DiscImportChunk(u.id(), 1, u.chunks().get(1)), 1000));
+        assertEquals(DiscService.NO_IMPORT, svc.importChunk(A, new DiscImportChunk(u.id(), 0, u.chunks().get(0)), 1000));
+        assertEquals(DiscService.BAD_TRANSFER, lastResult(A).key());
+        assertEquals(0, discCount());
+    }
+
+    @Test
+    void badBurnerRepliesPassTheBeginLimiter() {
+        UUID id = UUID.randomUUID();
+        assertTrue(svc.replyBadBurner(A.id(), id, 5000));
+        assertTrue(svc.replyBadBurner(A.id(), id, 5001));
+        int before = sent.size();
+        assertFalse(svc.replyBadBurner(A.id(), id, 5002), "每秒最多 2 个");
+        assertEquals(before, sent.size(), "被限速的不回包");
+        assertEquals(DiscService.TOO_FAR, lastResult(A).key());
+        assertTrue(svc.replyBadBurner(A.id(), id, 6002), "下一秒又可以");
+    }
+
+    @Test
+    void burnerRemovedMidUploadCancelsTheImport() {
+        boolean[] present = {true};
+        svc.burnerPresent(k -> present[0]);
+        Upload u = upload(new byte[SongPayloads.CHUNK_BYTES * 3]);
+        assertNull(begin(A, u, 1000));
+        svc.tick(1050, views::get);
+        assertNull(lastResult(A));
+        present[0] = false;
+        svc.tick(1100, views::get);
+        assertEquals(DiscService.BURNER_GONE, lastResult(A).key());
+        assertFalse(lastResult(A).ok());
+        assertEquals(DiscService.NO_IMPORT, svc.importChunk(A, new DiscImportChunk(u.id(), 0, u.chunks().get(0)), 1110));
+        assertFalse(svc.activeAt(new DeskKey(OW, BURNER)));
+    }
 }

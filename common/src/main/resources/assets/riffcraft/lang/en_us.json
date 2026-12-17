@@ -672,5 +672,7 @@
  "gui.riffcraft.burner.importing": "Uploading... %s%%",
  "gui.riffcraft.burner.import_done": "Imported: %s",
  "gui.riffcraft.burner.import_failed": "Import failed: %s",
- "gui.riffcraft.burner.more_problems": "...and %s more problems"
+ "gui.riffcraft.burner.more_problems": "...and %s more problems",
+ "riffcraft.disc.import.server_busy": "Too many imports are running on this server; try again shortly",
+ "riffcraft.disc.import.burner_gone": "The disc burner is gone; this import was cancelled"
 }
