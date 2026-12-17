@@ -8,6 +8,8 @@ public interface DiscServerSink {
 
     default void onExportRequest(DiscPayloads.DiscExportRequest msg, ServerPlayer p) {}
     default void onLabelColor(DiscPayloads.DiscLabelColor msg, ServerPlayer p) {}
+    default void onImportBegin(DiscPayloads.DiscImportBegin msg, ServerPlayer p) {}
+    default void onImportChunk(DiscPayloads.DiscImportChunk msg, ServerPlayer p) {}
 
     static DiscServerSink current() { return Holder.sink; }
 

@@ -6,6 +6,8 @@ public interface DiscClientSink {
 
     default void onExportBegin(DiscPayloads.DiscExportBegin msg) {}
     default void onExportChunk(DiscPayloads.DiscExportChunk msg) {}
+    default void onBurnerState(DiscPayloads.BurnerState msg) {}
+    default void onImportResult(DiscPayloads.DiscImportResult msg) {}
 
     static DiscClientSink current() { return Holder.sink; }
 

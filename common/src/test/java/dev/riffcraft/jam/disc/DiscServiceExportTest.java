@@ -72,7 +72,9 @@ class DiscServiceExportTest {
                     @Override public void send(UUID player, CustomPacketPayload msg) {}
                 });
         svc = new DiscService(songs, store, hands::get, k -> Direction.NORTH, transfers,
-                (k, active, progress) -> lamps.add(k.pos().toShortString() + " " + active + " " + progress));
+                (k, active, progress) -> lamps.add(k.pos().toShortString() + " " + active + " " + progress),
+                () -> SongLimits.DEFAULTS, DiscConfig::fromConfig,
+                new ImportQuota(dir.resolve("quota.json"), java.time.Instant::now, java.time.ZoneId.systemDefault()));
         svc.sender((p, m) -> sent.add(Map.entry(p, m)));
     }
 

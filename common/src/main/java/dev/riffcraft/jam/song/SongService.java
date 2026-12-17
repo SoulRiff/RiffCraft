@@ -1109,7 +1109,10 @@ public final class SongService implements SongServerSink {
             s.discs = new DiscStore(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/discs"));
             DiscService discService = new DiscService(s, s.discs, id -> PlayerDiscHands.of(server.getPlayerList().getPlayer(id)),
                     key -> deskFacing(levelOf(server, key.dim()), key.pos()), new dev.riffcraft.jam.disc.DiscTransfers(),
-                    (key, active, progress) -> dev.riffcraft.block.DiscBurnerBlock.setLamps(levelOf(server, key.dim()), key.pos(), active, progress));
+                    (key, active, progress) -> dev.riffcraft.block.DiscBurnerBlock.setLamps(levelOf(server, key.dim()), key.pos(), active, progress),
+                    SongLimits::fromConfig, dev.riffcraft.jam.disc.DiscConfig::fromConfig,
+                    new dev.riffcraft.jam.disc.ImportQuota(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/import-quota.json"),
+                            Instant::now, java.time.ZoneId.systemDefault()));
             discService.sender((id, msg) -> {
                 ServerPlayer p = server.getPlayerList().getPlayer(id);
                 var net = dev.riffcraft.platform.Platform.get().network();

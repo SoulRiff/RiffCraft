@@ -30,6 +30,13 @@ public final class ServerConfig {
     /** 录音台被拆后，孤立的歌保留几天。 */
     public static final Value<Integer> SONGS_ORPHAN_DAYS = CONFIG.intRange("songs", "orphanDays", dev.riffcraft.jam.song.SongLimits.DEFAULTS.orphanDays(), 1, 365);
 
+    /** 刻录机是否允许导入 .riffsong（关掉后导出照常，J3）。 */
+    public static final Value<Boolean> DISCS_IMPORT_ENABLED = CONFIG.bool("discs", "importEnabled", true);
+    /** 同一玩家两次导入之间的冷却秒数（从服务器接受导入请求时开始算，失败的尝试也算）。 */
+    public static final Value<Integer> DISCS_IMPORT_COOLDOWN_SECONDS = CONFIG.intRange("discs", "importCooldownSeconds", 60, 0, 86400);
+    /** 每个玩家每天（服务器本地日期）最多成功导入几张。 */
+    public static final Value<Integer> DISCS_IMPORTS_PER_DAY = CONFIG.intRange("discs", "importsPerDay", 10, 1, 1000);
+
     private ServerConfig() {}
 
     public static void save() { CONFIG.save(); }

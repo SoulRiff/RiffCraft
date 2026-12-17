@@ -468,4 +468,60 @@ class PayloadRoundTripTest {
         assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor(16));
         assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscLabelColor(-1));
     }
+
+    // ───────────── J3 导入（Task 12） ─────────────
+
+    @Test
+    void importPacketsRoundTrip() {
+        UUID id = new UUID(5, 6);
+        String sha = "cd".repeat(32);
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin(new BlockPos(4, 65, -8), id, 70000, 3, sha));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscImportChunk.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscImportChunk(id, 2, bytes(SongPayloads.CHUNK_BYTES, 9)));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.BurnerState.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(new BlockPos(1, 2, 3), true, 59_000, 7, 8, 60, 4194304));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.BurnerState.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(new BlockPos(1, 2, 3), false, 0, 0, 32, 600, 67108864));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscImportResult.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscImportResult(id, false, "riffcraft.riffsong.error.track_limit", "8"));
+        roundTrip(dev.riffcraft.jam.disc.DiscPayloads.DiscImportResult.CODEC,
+                new dev.riffcraft.jam.disc.DiscPayloads.DiscImportResult(id, true, "riffcraft.disc.import.done", "Song"));
+    }
+
+    @Test
+    void importPacketsRejectHostileValues() {
+        UUID id = new UUID(1, 2);
+        String sha = "ab".repeat(32);
+        BlockPos at = new BlockPos(0, 0, 0);
+        // Begin：和导出一样，块数装不下总字节、总字节超硬上限、哈希不是 64 位十六进制都拒绝
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin(at, id, 100_000, 2, sha));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin(
+                at, id, SongPayloads.MAX_TOTAL_HARD + 1, 4000, sha));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin(at, id, 100, 1, "xyz"));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscImportBegin(at, id, 0, 1, sha));
+        // 块：大于 30 KB 在解码前拒绝
+        ByteBuf b = Unpooled.buffer();
+        b.writeLong(1);
+        b.writeLong(2);
+        net.minecraft.network.VarInt.write(b, 0);
+        net.minecraft.network.VarInt.write(b, SongPayloads.CHUNK_BYTES + 1);
+        b.writeBytes(new byte[SongPayloads.CHUNK_BYTES + 1]);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> dev.riffcraft.jam.disc.DiscPayloads.DiscImportChunk.CODEC.decode(b));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.DiscImportChunk(id, 0, new byte[0]));
+        // BurnerState：数字都在设置允许的范围内
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(at, true, -1, 1, 8, 60, 4194304));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(at, true, 0, 1001, 8, 60, 4194304));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(at, true, 0, 1, 33, 60, 4194304));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(at, true, 0, 1, 8, 601, 4194304));
+        assertThrows(IllegalArgumentException.class, () -> new dev.riffcraft.jam.disc.DiscPayloads.BurnerState(at, true, 0, 1, 8, 60, 67108865));
+        // Result：过长的键 / 参数在解码时拒绝（不是截断）
+        ByteBuf r = Unpooled.buffer();
+        r.writeLong(1);
+        r.writeLong(2);
+        r.writeBoolean(false);
+        net.minecraft.network.VarInt.write(r, 100_000);
+        r.writeBytes(new byte[64]);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> dev.riffcraft.jam.disc.DiscPayloads.DiscImportResult.CODEC.decode(r));
+    }
 }

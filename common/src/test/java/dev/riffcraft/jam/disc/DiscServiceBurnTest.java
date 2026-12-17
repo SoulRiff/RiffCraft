@@ -115,7 +115,9 @@ class DiscServiceBurnTest {
     int hookCalls;
 
     DiscService service(DiscStore store) {
-        DiscService d = new DiscService(svc, store, hands::get, key -> facing, new DiscTransfers(), (k, a, p) -> {});
+        DiscService d = new DiscService(svc, store, hands::get, key -> facing, new DiscTransfers(), (k, a, p) -> {},
+                () -> SongLimits.DEFAULTS, DiscConfig::fromConfig,
+                new ImportQuota(dir.resolve("quota.json"), java.time.Instant::now, java.time.ZoneId.systemDefault()));
         d.wallClock(() -> CLOCK);
         svc.burnHook((a, k, s) -> {
             hookCalls++;

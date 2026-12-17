@@ -70,6 +70,15 @@ public final class ModNetwork {
                 m -> DiscClientSink.current().onExportBegin(m));
         n.toClientOptional(DiscPayloads.DiscExportChunk.TYPE, DiscPayloads.DiscExportChunk.CODEC,
                 m -> DiscClientSink.current().onExportChunk(m));
+        // J3 刻录机导入：客户端分块上传 .riffsong，服务器回刻录机状态和导入结果；同样可选
+        n.toServerOptional(DiscPayloads.DiscImportBegin.TYPE, DiscPayloads.DiscImportBegin.CODEC,
+                (m, p) -> DiscServerSink.current().onImportBegin(m, p));
+        n.toServerOptional(DiscPayloads.DiscImportChunk.TYPE, DiscPayloads.DiscImportChunk.CODEC,
+                (m, p) -> DiscServerSink.current().onImportChunk(m, p));
+        n.toClientOptional(DiscPayloads.BurnerState.TYPE, DiscPayloads.BurnerState.CODEC,
+                m -> DiscClientSink.current().onBurnerState(m));
+        n.toClientOptional(DiscPayloads.DiscImportResult.TYPE, DiscPayloads.DiscImportResult.CODEC,
+                m -> DiscClientSink.current().onImportResult(m));
     }
 
     /** 客户端 → 服务端：时钟同步 ping，带发出时的本机 nanoTime（服务器原样带回）。 */
