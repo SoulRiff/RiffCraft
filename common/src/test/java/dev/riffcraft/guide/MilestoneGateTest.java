@@ -39,4 +39,12 @@ class MilestoneGateTest {
         assertTrue(gate.accept(u, "amp_connected", true, 0));
         assertTrue(gate.accept(u, "amp_connected", true, 0));
     }
+
+    @Test
+    void firstNoteRequiresPlayingLevelAndGuitar() {
+        assertFalse(Milestones.firstNote(true, 5, false));
+        assertFalse(Milestones.firstNote(true, 0, true));
+        assertFalse(Milestones.firstNote(false, 5, true));
+        assertTrue(Milestones.firstNote(true, 5, true));
+    }
 }

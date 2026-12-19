@@ -1134,12 +1134,7 @@ public final class SongService implements SongServerSink {
                 BlockState st = l.getBlockState(key.pos());
                 return st.getBlock() instanceof dev.riffcraft.block.DiscBurnerBlock && st.getValue(dev.riffcraft.block.DiscBurnerBlock.CELL) == 0;
             });
-            java.util.function.BiConsumer<UUID, String> grant = (id, mid) -> {
-                ServerPlayer sp = server.getPlayerList().getPlayer(id);
-                if (sp != null) dev.riffcraft.guide.Milestones.grant(sp, mid);
-            };
-            s.milestone = grant;
-            discService.milestone(grant);
+            discService.milestone(s.milestone);
             s.burnHook(discService::burn);
             s.discService = discService;
             dev.riffcraft.jam.disc.DiscServerSink.install(discService);

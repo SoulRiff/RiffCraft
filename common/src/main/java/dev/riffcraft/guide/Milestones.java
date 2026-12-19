@@ -17,6 +17,11 @@ public final class Milestones {
     /** 服务端唯一的客户端上报闸门。 */
     public static final MilestoneGate GATE = new MilestoneGate();
 
+    /** 第一声：正在演奏、电平大于 0，且手持吉他（服务端规则）。 */
+    public static boolean firstNote(boolean playing, int level, boolean holdingGuitar) {
+        return playing && level > 0 && holdingGuitar;
+    }
+
     /** 发放里程碑。触发器还没注册（单元测试）或玩家为空时什么都不做。 */
     public static void grant(ServerPlayer p, String id) {
         if (p == null) return;

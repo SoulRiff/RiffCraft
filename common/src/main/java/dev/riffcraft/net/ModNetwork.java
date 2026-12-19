@@ -228,7 +228,7 @@ public final class ModNetwork {
         StringWear.update(p, msg.playing(), level);          // 服务器按演奏状态磨损琴弦
         dev.riffcraft.api.event.RiffEvents.PLAY_STATE.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
         Platform.get().network().sendToTracking(p, new PlayStateUpdate(p.getId(), msg.playing(), level));
-        if (msg.playing() && level > 0) dev.riffcraft.guide.Milestones.grant(p, dev.riffcraft.guide.Milestones.FIRST_NOTE);
+        if (dev.riffcraft.guide.Milestones.firstNote(msg.playing(), level, dev.riffcraft.jam.net.LiveAudioRelay.heldOk(p))) dev.riffcraft.guide.Milestones.grant(p, dev.riffcraft.guide.Milestones.FIRST_NOTE);
     }
 
     /** 客户端上报的里程碑：白名单、限速、手持吉他都过了才发放，否则静默忽略。 */
