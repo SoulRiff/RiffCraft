@@ -1,7 +1,16 @@
 package dev.riffcraft.block;
 
 import com.mojang.serialization.MapCodec;
+import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
+import dev.riffcraft.item.GuitarItem;
+import dev.riffcraft.signal.CableType;
+import dev.riffcraft.signal.Jack;
+import dev.riffcraft.signal.SignalGraph;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.phys.Vec3;
 import dev.riffcraft.block.multi.Cells;
 import dev.riffcraft.block.multi.MultiblockBlock;
 import dev.riffcraft.block.multi.MultiblockRules;
@@ -40,11 +49,15 @@ import java.util.UUID;
  * J3 起是 2 宽 × 2 高的整套摆设（§18：录音桌 + 居中的 4 轨机 + 两侧监听音箱，{@link MultiblockShape#DESK}），
  * 只有主格（cell 0）有方块实体，歌的 DeskKey 就是主格坐标；任一格右键都转发到主格。
  * 放置者成为队长；拆掉时歌移到 orphaned/。红石（只看主格）：上升沿 = 播放，下降沿 = 停止，不受权限限制。
+ * 录音台也是吉他信号链的终点（JackHost，插口在主格背面）：乐器线 / 跳线接 IN，音箱线接 SPEAKER_IN；
+ * 潜行 + 手持吉他右键 = 无线配对（写 WIRELESS_PAIR，和无线接收器同一组件）。
  * 右键：服务端保证有歌并把当前状态立即发给这个玩家；客户端打开操作面板（RecordingDeskScreen，不用容器菜单）。
  * 方块状态 playing / rec 只在主格上有意义（multipart 按它们换灯），由服务器在状态变化时改。
  * J2 的单格旧存档：方块实体没有 multi 标记，载入后主格检查一次，能长成整套就补上其余三格，否则保持只有主格（构建者决定 13）。
  */
-public class RecordingDeskBlock extends MultiblockBlock {
+public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
+    /** 接入范围（格）：吉他无线配对录音台、客户端解析信号链都用它；服务器用 SongService.RECORD_RANGE，同值。 */
+    public static final double LINK_RANGE = 32;
     public static final MapCodec<RecordingDeskBlock> CODEC = simpleCodec(RecordingDeskBlock::new);
     public static final IntegerProperty CELL = IntegerProperty.create("cell", 0, 3);
     /** 上一次看到的红石信号，用来判断边沿（外观不变）。 */
@@ -143,6 +156,19 @@ public class RecordingDeskBlock extends MultiblockBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         BlockPos main = main(state, pos);
+        // 潜行 + 手持吉他右键 = 和录音台无线配对（原版潜行持物时只走 useWithoutItem）；不潜行照常开面板
+        if (player.isSecondaryUseActive()) {
+            ItemStack guitar = player.getOffhandItem().getItem() instanceof GuitarItem ? player.getOffhandItem()
+                    : player.getMainHandItem().getItem() instanceof GuitarItem ? player.getMainHandItem() : ItemStack.EMPTY;
+            if (!guitar.isEmpty()) {
+                if (!level.isClientSide) {
+                    guitar.set(ModRegistry.WIRELESS_PAIR.get(), main.immutable());
+                    level.playSound(null, main, SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.BLOCKS, 0.5f, 1.6f);
+                    player.displayClientMessage(Component.translatable("message.riffcraft.desk_paired"), true);
+                }
+                return InteractionResult.sidedSuccess(level.isClientSide);
+            }
+        }
         if (level.isClientSide) {
             dev.riffcraft.client.ClientAccess.openRecordingDesk(main);
         } else if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be) {
@@ -152,6 +178,28 @@ public class RecordingDeskBlock extends MultiblockBlock {
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
+
+    // ───────────── 插口（JackHost）：录音台是信号链的终点，插口在主格背面 ─────────────
+
+    @Override
+    public BlockPos masterPos(BlockState state, BlockPos pos) { return main(state, pos); }
+
+    @Override
+    public @Nullable Jack pickJack(BlockState state, BlockPos pos, Vec3 hit, CableType type) {
+        return type.speaker() ? Jack.SPEAKER_IN : Jack.IN;
+    }
+
+    @Override
+    public boolean hasJack(BlockState state, Jack jack) { return cell(state) == 0 && (jack == Jack.IN || jack == Jack.SPEAKER_IN); }
+
+    @Override
+    public Vec3 jackPosition(BlockState state, BlockPos pos, Jack jack) {
+        // 主格桌面背面（朝北模型 z 靠近 1 的一侧），线路输入在右、乐器输入在左
+        return JackHost.local(state, pos, jack == Jack.SPEAKER_IN ? 0.35 : 0.65, 6, 0.97);
+    }
+
+    @Override
+    public SignalGraph.NodeKind nodeKind() { return SignalGraph.NodeKind.DESK; }
 
     @Override
     protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block block, BlockPos from, boolean moving) {

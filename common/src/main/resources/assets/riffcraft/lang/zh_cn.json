@@ -110,6 +110,7 @@
  "message.riffcraft.signal.no_amp": "没有接到箱头（%s）",
  "message.riffcraft.signal.wireless_out_of_range": "无线信号丢失：离%s太远",
  "message.riffcraft.wireless_paired": "已与无线接收器配对",
+ "message.riffcraft.desk_paired": "已与录音台配对",
  "tooltip.riffcraft.wireless": "无线接收器：%s",
  "tooltip.riffcraft.wireless_none": "无线接收器：未配对",
  "block.riffcraft.pedal": "效果器",

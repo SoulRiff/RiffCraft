@@ -287,7 +287,9 @@ public final class ClientAudio {
             }
         }
 
-        BlockPos ampPos = BlockPos.of(ok.amp().id());
+        // 没有箱头（吉他直连录音台）：Task 2 接管，这里先走原来的"无箱头"分支
+        if (ok.amp().isEmpty()) return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+        BlockPos ampPos = BlockPos.of(ok.amp().get().id());
         if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity amp)) {
             return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
         }

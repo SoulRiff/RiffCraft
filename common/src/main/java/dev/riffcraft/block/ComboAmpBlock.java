@@ -43,9 +43,20 @@ public class ComboAmpBlock extends AmpHeadBlock {
 
     // 插口：面板左端的乐器输入，背面的外接音箱输出
     // 插口与模型一致（朝北模型 x 大 = 观众左）：美式在正面面板左端，A 类在顶部面板左端
+    // 二合一多一个乐器信号输出（线路输出），在背面，接录音台；乐器线点哪个插口按离点击位置近的选
+    @Override
+    public Jack pickJack(BlockState state, BlockPos pos, Vec3 hit, CableType type) {
+        if (type.speaker()) return super.pickJack(state, pos, hit, type);
+        return hit.distanceToSqr(jackPosition(state, pos, Jack.OUT)) < hit.distanceToSqr(jackPosition(state, pos, Jack.IN)) ? Jack.OUT : Jack.IN;
+    }
+
+    @Override
+    public boolean hasJack(BlockState state, Jack jack) { return jack == Jack.OUT || super.hasJack(state, jack); }
+
     @Override
     public Vec3 jackPosition(BlockState state, BlockPos pos, Jack jack) {
         if (jack == Jack.SPEAKER_OUT) return JackHost.local(state, pos, 0.5, 5, 0.72);
+        if (jack == Jack.OUT) return JackHost.local(state, pos, 0.8, 5, 0.72);
         return voicing == AmpVoicing.CHIME ? JackHost.local(state, pos, 0.92, 13.5, 0.61)
                 : JackHost.local(state, pos, 0.92, 10.5, 0.27);
     }

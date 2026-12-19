@@ -110,6 +110,7 @@
  "message.riffcraft.signal.no_amp": "Not connected to an amp (%s)",
  "message.riffcraft.signal.wireless_out_of_range": "Wireless signal lost: too far from the %s",
  "message.riffcraft.wireless_paired": "Paired with the wireless receiver",
+ "message.riffcraft.desk_paired": "Paired with the recording desk",
  "tooltip.riffcraft.wireless": "Wireless receiver: %s",
  "tooltip.riffcraft.wireless_none": "Wireless receiver: not paired",
  "block.riffcraft.pedal": "Pedal",
