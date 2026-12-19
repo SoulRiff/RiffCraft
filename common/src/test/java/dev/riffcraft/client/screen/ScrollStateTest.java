@@ -2,6 +2,9 @@ package dev.riffcraft.client.screen;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScrollStateTest {
@@ -99,5 +102,54 @@ class ScrollStateTest {
         assertTrue(s.inViewport(17));
         assertFalse(s.inViewport(16));
         assertFalse(s.inViewport(240));
+    }
+
+    // ---- 整个 K 菜单：各种 GUI 缩放和窗口高度下，每个控件都能滚到
+
+    /** 和原版 Window.calculateScale 一样：缩放不让 GUI 小于 320×240（用户选 0 = 自动 = 尽量大）。 */
+    private static int effectiveScale(int fbW, int fbH, int requested) {
+        int i = 1;
+        while (i != requested && i < fbW && i < fbH && fbW / (i + 1) >= 320 && fbH / (i + 1) >= 240) i++;
+        return i;
+    }
+
+    private static int scaled(int px, int scale) {
+        return (int) Math.ceil(px / (double) scale);
+    }
+
+    @Test
+    void everyControlIsReachableAtAllGuiScales() {
+        int[] heights = {240, 300, 360, 480, 600, 720, 768, 900, 1080};
+        for (int fbH : heights) for (int req = 1; req <= 4; req++) for (boolean w : new boolean[]{false, true})
+            for (int warn = 3; warn <= 5; warn++) for (int info = 1; info <= AudioScreenLayout.MAX_INFO_LINES; info++) {
+                int fbW = Math.max(320, fbH * 16 / 9);
+                int scale = effectiveScale(fbW, fbH, req);
+                int h = scaled(fbH, scale);
+                AudioScreenLayout l = AudioScreenLayout.compute(h, warn, w);
+                ScrollState s = state(AudioScreenLayout.VIEW_TOP, l.viewBottom(h), l.contentBottom(info));
+                List<int[]> bands = new ArrayList<>(l.bands());
+                bands.add(0, new int[]{AudioScreenLayout.WARN_TOP, warn * 10 + 6});   // 防回声提醒框
+                bands.add(new int[]{l.infoY(), info * 11 - 2});                       // 底部信息区
+                String ctx = "fb=" + fbW + "x" + fbH + " scale=" + scale + " h=" + h + " wasapi=" + w + " warn=" + warn + " info=" + info;
+                for (int[] b : bands) {
+                    // 能找到一个合法偏移让整条落在视口里
+                    int lo = Math.max(0, b[0] + b[1] - s.viewBottom()), hi = Math.min(s.maxOffset(), b[0] - s.viewTop());
+                    assertTrue(lo <= hi, ctx + " band y=" + b[0] + " h=" + b[1] + " unreachable (max=" + s.maxOffset() + ")");
+                }
+                // 最底下那条（信息区）在滚到底时完整可见
+                int[] last = bands.get(bands.size() - 1);
+                int y = last[0] - s.maxOffset();
+                assertTrue(y >= s.viewTop() && y + last[1] <= s.viewBottom(), ctx + " bottom not visible at max offset, y=" + y);
+                // 内容放得下就不出滚动条
+                if (l.contentBottom(info) <= l.viewBottom(h)) assertFalse(s.scrollable(), ctx);
+            }
+    }
+
+    @Test
+    void contentBottomCoversInfoLines() {
+        AudioScreenLayout l = AudioScreenLayout.compute(240, 4, true);
+        assertTrue(l.contentBottom(1) > l.infoY());
+        assertEquals(11, l.contentBottom(3) - l.contentBottom(2));
+        assertTrue(l.contentBottom(1) > l.bottom());
     }
 }
