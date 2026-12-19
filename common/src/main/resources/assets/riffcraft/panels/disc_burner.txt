@@ -1,22 +1,29 @@
-texture riffcraft:item/gear/gen/e9ca4e3d7812
-crop 0 0 128 80
-rect disc 4 11 124 23
-rect status 4 25 124 37
-rect progress 4 39 124 45
-rect swatch0 4 49 14 57
-rect swatch1 16 49 26 57
-rect swatch2 28 49 38 57
-rect swatch3 40 49 50 57
-rect swatch4 52 49 62 57
-rect swatch5 64 49 74 57
-rect swatch6 76 49 86 57
-rect swatch7 88 49 98 57
-rect swatch8 4 59 14 67
-rect swatch9 16 59 26 67
-rect swatch10 28 59 38 67
-rect swatch11 40 59 50 67
-rect swatch12 52 59 62 67
-rect swatch13 64 59 74 67
-rect swatch14 76 59 86 67
-rect swatch15 88 59 98 67
-rect export 102 49 124 67
+texture riffcraft:gui/panels/disc_burner
+texsize 248 150
+crop 0 0 248 150
+rect done 232 2 244 14
+rect status 4 17 244 29
+rect list 4 32 124 124
+rect disc 128 32 244 44
+rect swatch0 129 47 141 54
+rect swatch1 143 47 155 54
+rect swatch2 157 47 169 54
+rect swatch3 171 47 183 54
+rect swatch4 185 47 197 54
+rect swatch5 199 47 211 54
+rect swatch6 213 47 225 54
+rect swatch7 227 47 239 54
+rect swatch8 129 56 141 63
+rect swatch9 143 56 155 63
+rect swatch10 157 56 169 63
+rect swatch11 171 56 183 63
+rect swatch12 185 56 197 63
+rect swatch13 199 56 211 63
+rect swatch14 213 56 225 63
+rect swatch15 227 56 239 63
+rect info 128 66 244 88
+rect problems 128 90 244 124
+rect progress 4 130 96 142
+rect percent 99 130 123 142
+rect export 140 129 190 145
+rect import 194 129 244 145
