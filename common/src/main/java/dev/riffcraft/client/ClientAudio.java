@@ -255,6 +255,7 @@ public final class ClientAudio {
         float master = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
         SignalGraph.Result r = SignalScan.scan(player, guitar);
         if (r instanceof SignalGraph.Broken b) {
+            connectedDesk = java.util.Optional.empty();
             if (signalHintTicks++ % 40 == 0) {
                 player.displayClientMessage(SignalScan.describe(player.level(), b).copy().withStyle(ChatFormatting.YELLOW), true);
             }
@@ -287,15 +288,21 @@ public final class ClientAudio {
             }
         }
 
-        // 没有箱头（吉他直连录音台）：Task 2 接管，这里先走原来的"无箱头"分支
-        if (ok.amp().isEmpty()) return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
-        BlockPos ampPos = BlockPos.of(ok.amp().get().id());
-        if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity amp)) {
-            return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+        // 链终点：录音台（声音从录音台出来）或箱头；吉他直连录音台是干声
+        BlockPos ampPos = ok.amp().map(an -> BlockPos.of(an.id())).orElse(null);
+        AmpHeadBlockEntity amp = null;
+        if (ampPos != null) {
+            if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity a)) {
+                connectedDesk = java.util.Optional.empty();   // 箱头所在区块没加载：沿用原来的兜底
+                return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+            }
+            amp = a;
         }
-        int cabs = amp.effectiveCabinets();
-        // 声音从音箱位置发出：按距离衰减，按左右方向声像
-        Vec3 src = Vec3.atCenterOf(ampPos).subtract(0, cabs * 0.5, 0);
+        ChainEnd end = ChainEnd.of(ok, amp == null ? 0 : amp.effectiveCabinets());
+        connectedDesk = end.desk();
+        // 声音从终点位置发出：按距离衰减，按左右方向声像（箱头单独出声时声源在箱体中部）
+        Vec3 src = Vec3.atCenterOf(end.soundAt());
+        if (end.desk().isEmpty()) src = src.subtract(0, end.cabinets() * 0.5, 0);
         Vec3 d = src.subtract(player.getEyePosition());
         double dist = d.length();
         float att = (float) (1.0 / (1.0 + Math.max(0, dist - 1.5) * 0.25));
@@ -304,8 +311,14 @@ public final class ClientAudio {
         float pan = dist < 1e-3 ? 0f : (float) ((d.x * rx + d.z * rz) / dist);
         float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att * master;
         float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att * master;
-        return new ChainConfig(types, on, params, true, amp.params(), cabs, gl, gr, amp.model());
+        if (!end.ampSim()) return new ChainConfig(types, on, params, false, new float[6], 0, master, master);   // 干声：没有箱头，增益为 master
+        return new ChainConfig(types, on, params, true, amp.params(), end.cabinets(), gl, gr, amp.model());
     }
+
+    /** 最近一次 build 里链终点的录音台；链断了或没有录音台时为空。 */
+    private static volatile java.util.Optional<BlockPos> connectedDesk = java.util.Optional.empty();
+
+    public static java.util.Optional<BlockPos> connectedDesk() { return connectedDesk; }
 
     private static boolean inRange(Player p, BlockPos pos, double r) {
         return p.distanceToSqr(Vec3.atCenterOf(pos)) <= r * r;
