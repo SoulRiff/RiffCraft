@@ -1,6 +1,7 @@
 package dev.riffcraft.client.screen;
 
 import dev.riffcraft.client.ClientAudio;
+import dev.riffcraft.ClientConfig;
 import dev.riffcraft.client.render.DeskVisuals;
 import dev.riffcraft.client.screen.RecordingDeskLayout.Rect;
 import dev.riffcraft.jam.client.DeskClient;
@@ -133,10 +134,26 @@ public class RecordingDeskScreen extends Screen {
 
     private UUID me() { return minecraft.player == null ? new UUID(0, 0) : minecraft.player.getUUID(); }
 
-    /** 吉他输入状态：每帧从引擎取一次（截图夹具给固定值）。 */
+    /** 输入状态：每帧从引擎取一次，设备在不在用缓存（截图夹具给固定值）。 */
     private InputStatus input() {
         if (fixture != null) return fixture.input();
-        return InputStatus.of(ClientAudio.ENGINE.isRunning(), ClientAudio.ENGINE.status());
+        return InputStatus.of(ClientAudio.ENGINE.isRunning(), ClientAudio.ENGINE.status(), inputDeviceAvailable, ClientAudio.isPlaying());
+    }
+
+    /** 配置的输入设备在不在；打开时查一次，之后每 2 秒查一次（插拔后会跟着变）。 */
+    private boolean inputDeviceAvailable = true;
+    private long deviceCheckedAt = Long.MIN_VALUE;
+    private static final long DEVICE_CHECK_MS = 2000;
+
+    private void checkInputDevice(long now) {
+        if (fixture != null || now - deviceCheckedAt < DEVICE_CHECK_MS) return;
+        deviceCheckedAt = now;
+        try {
+            inputDeviceAvailable = InputStatus.deviceAvailable(ClientAudio.ENGINE.inputDevices(ClientConfig.BACKEND.get()),
+                    ClientConfig.INPUT_DEVICE.get());
+        } catch (Throwable t) {
+            inputDeviceAvailable = true;   // 枚举出错：不拦录音，交给引擎报告
+        }
     }
 
     // ───────────── 控件 ─────────────
@@ -275,6 +292,7 @@ public class RecordingDeskScreen extends Screen {
             onClose();
             return;
         }
+        checkInputDevice(System.currentTimeMillis());
         flush(now, false);
         refresh(now);
     }
@@ -692,7 +710,7 @@ public class RecordingDeskScreen extends Screen {
         Rect lamp = layout.get("lamp_input");
         if (lamp.contains(mouseX, mouseY)) {
             InputStatus in = input();
-            g.renderTooltip(font, in.connected() ? tr("input_on_hint") : Component.translatable(in.hintKey()), mouseX, mouseY);
+            g.renderTooltip(font, in.device() ? tr("input_on_hint") : Component.translatable(InputStatus.HINT), mouseX, mouseY);
         }
     }
 
@@ -701,9 +719,9 @@ public class RecordingDeskScreen extends Screen {
         Rect r = layout.get("lamp_input");
         InputStatus in = input();
         Rect led = new Rect(r.x() + 2, r.y() + 4, 4, 4);
-        PanelView.lamp(g, led, in.connected(), LED_GREEN);
-        String text = fit((in.connected() ? tr("input_on") : tr("input_off")).getString(), r.w() - 11);
-        g.drawString(font, text, r.x() + 9, r.y() + 2, in.connected() ? LCD_INK : INK_DIM, false);
+        PanelView.lamp(g, led, in.device(), LED_GREEN);
+        String text = fit((in.device() ? tr("input_on") : tr("input_off")).getString(), r.w() - 11);
+        g.drawString(font, text, r.x() + 9, r.y() + 2, in.device() ? LCD_INK : INK_DIM, false);
     }
 
     private void drawStatus(GuiGraphics g, SongState st, boolean synced, long serverNow) {

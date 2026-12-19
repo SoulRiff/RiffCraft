@@ -13,6 +13,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
@@ -33,7 +34,11 @@ public class SetupWizardScreen extends Screen {
      * 截图冒烟用的夹具：给定状态机、电平、延迟和"现在"的时刻，不碰真实的音频引擎。
      * 设备列表固定成一个假的声卡名。
      */
-    public record Fixture(SetupWizard wizard, float peak, double latencyMs, long nowMs) {}
+    public record Fixture(SetupWizard wizard, float peak, double latencyMs, long nowMs, String engineStatus) {
+        public Fixture(SetupWizard wizard, float peak, double latencyMs, long nowMs) {
+            this(wizard, peak, latencyMs, nowMs, "OK");
+        }
+    }
 
     static final String FIXTURE_DEVICE = "USB Audio Interface";
     private static final int W = SetupWizardLayout.W;
@@ -51,6 +56,8 @@ public class SetupWizardScreen extends Screen {
     private final List<Button> nav = new ArrayList<>();
     private DeviceList inputs, outputs;
     private boolean startedEngine;
+    /** 拔掉声卡：步骤行变成提示；插回去自己重开引擎。 */
+    private final WizardEngineWatch engineWatch = new WizardEngineWatch();
     private Page shownPage;
     private SetupWizardLayout lay;
     private int appliedOffset = Integer.MIN_VALUE;
@@ -216,8 +223,31 @@ public class SetupWizardScreen extends Screen {
     public void tick() {
         super.tick();
         if (fixture != null) return;
+        watchEngine(System.currentTimeMillis());
         float peak = ClientAudio.ENGINE.isRunning() ? ClientAudio.ENGINE.inputPeak() : 0;
         wizard.onLevel(peak, SetupWizard.signalGate(ClientConfig.GATE_THRESHOLD_DB.get()), now());
+    }
+
+    /** 自己开的引擎停了（声卡拔掉后引擎会停下）：每 2 秒看一眼配置的输入设备回来没有，回来了就重开。 */
+    private void watchEngine(long now) {
+        if (!startedEngine || ClientAudio.isPlaying() || ClientAudio.ENGINE.isRunning() || !engineWatch.dueForCheck(now)) return;
+        boolean present;
+        try {
+            present = InputStatus.deviceAvailable(ClientAudio.ENGINE.inputDevices(ClientConfig.BACKEND.get()), ClientConfig.INPUT_DEVICE.get());
+        } catch (Throwable t) {
+            present = false;
+        }
+        if (engineWatch.shouldRestart(true, false, present, now)) {
+            ClientAudio.startEngine();
+            reloadDevices();   // 设备列表也跟着刷新（插回去的设备名可能变了）
+            rebuildWidgets();
+        }
+    }
+
+    /** 步骤行要显示的提示（null = 显示"第几步"）。 */
+    private String engineAlert() {
+        if (fixture != null) return WizardEngineWatch.alert(true, false, fixture.engineStatus());
+        return WizardEngineWatch.alert(startedEngine, ClientAudio.ENGINE.isRunning(), ClientAudio.ENGINE.status());
     }
 
     // ---------------- 结束
@@ -265,8 +295,14 @@ public class SetupWizardScreen extends Screen {
         int cx = width / 2;
         Page p = wizard.page();
         g.drawCenteredString(font, title, cx, lay.titleY(), 0xFFFFFF);
-        g.drawCenteredString(font, Component.translatable("gui.riffcraft.wizard.step", p.ordinal() + 1, Page.values().length,
-                Component.translatable(SetupWizard.titleKey(p))), cx, lay.stepY(), 0xFFB0B0B0);
+        String alert = engineAlert();
+        if (alert != null) {   // 声卡拔掉 / 引擎出错：步骤行换成红色提示（一直看得见，不跟着滚）
+            g.drawCenteredString(font, Language.getInstance().getVisualOrder(font.substrByWidth(ClientAudio.text(alert), width - 8)),
+                    cx, lay.stepY(), 0xFFFF6060);
+        } else {
+            g.drawCenteredString(font, Component.translatable("gui.riffcraft.wizard.step", p.ordinal() + 1, Page.values().length,
+                    Component.translatable(SetupWizard.titleKey(p))), cx, lay.stepY(), 0xFFB0B0B0);
+        }
 
         boolean inView = scroll.inViewport(mouseY) && !overScrollbar(mouseX, mouseY);
         int my = inView ? mouseY : -10_000;

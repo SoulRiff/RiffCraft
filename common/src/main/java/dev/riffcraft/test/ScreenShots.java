@@ -65,9 +65,9 @@ public final class ScreenShots {
 
     static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
-    static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done"};
+    static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
-    /** 14 个界面 × GUI 缩放 2、3 = 28 张。 */
+    /** 15 个界面 × GUI 缩放 2、3 = 30 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -105,7 +105,9 @@ public final class ScreenShots {
             case "wizard-listen" -> w.answerEcho(true);
             default -> { }
         }
-        return new SetupWizardScreen(null, new SetupWizardScreen.Fixture(w, peak, 11.3, now));
+        String status = name.equals("wizard-disconnected") ? "gui.riffcraft.device_disconnected" : "OK";   // 拔掉声卡：步骤行变红色提示
+        if (name.equals("wizard-disconnected")) peak = 0;
+        return new SetupWizardScreen(null, new SetupWizardScreen.Fixture(w, peak, 11.3, now, status));
     }
 
     private static Screen deskScreen(String name) {
