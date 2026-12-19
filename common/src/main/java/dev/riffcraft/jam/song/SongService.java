@@ -370,6 +370,8 @@ public final class SongService implements SongServerSink {
     }
 
     private BurnHook burnHook;
+    /** 新手指南里程碑出口（UUID 对应的在线玩家，id）；服务器启动时装上，测试里默认什么都不做。 */
+    private java.util.function.BiConsumer<UUID, String> milestone = (u, id) -> {};
     private DiscStore discs;
     /** 唱片服务（刻录机导出等）；唱片库打不开时为 null。 */
     private DiscService discService;
@@ -574,7 +576,9 @@ public final class SongService implements SongServerSink {
                 if (s.members().size() >= SongPayloads.MAX_MEMBERS) yield "band full";
                 Set<UUID> m = new HashSet<>(s.members());
                 m.add(c.target());
-                yield commit(d, s.withMembers(m));
+                String res = commit(d, s.withMembers(m));
+                if (res == null) milestone.accept(c.target(), dev.riffcraft.guide.Milestones.BAND_MEMBER);
+                yield res;
             }
             case REMOVE_MEMBER -> {
                 if (c.target() == null) yield "no target";
@@ -794,6 +798,7 @@ public final class SongService implements SongServerSink {
         publishPlaying();   // 音轨数变了
         RiffEvents.TRACK_RECORDED.post(new TrackRecordedEvent(levels.apply(d.key.dim()), d.key.pos(), d.songId,
                 new RecordedTrack(meta.id(), meta.recorder(), meta.recorderName(), meta.samples()), meta.recorder()));
+        milestone.accept(meta.recorder(), dev.riffcraft.guide.Milestones.TRACK_RECORDED);
         return null;
     }
 
@@ -1105,6 +1110,10 @@ public final class SongService implements SongServerSink {
             RiffCraft.LOG.warn("Cannot purge orphaned songs: {}", e.toString());
         }
         SongService s = new SongService(store, SongLimits::fromConfig, new ServerBroadcaster(server), dim -> levelOf(server, dim));
+        s.milestone = (id, mid) -> {   // 光盘服务装不上时，录音/乐队里程碑照样发
+            ServerPlayer sp = server.getPlayerList().getPlayer(id);
+            if (sp != null) dev.riffcraft.guide.Milestones.grant(sp, mid);
+        };
         s.lamps((key, playing, rec) -> setLamps(levelOf(server, key.dim()), key.pos(), playing, rec));
         try {
             s.discs = new DiscStore(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/discs"));
@@ -1125,6 +1134,12 @@ public final class SongService implements SongServerSink {
                 BlockState st = l.getBlockState(key.pos());
                 return st.getBlock() instanceof dev.riffcraft.block.DiscBurnerBlock && st.getValue(dev.riffcraft.block.DiscBurnerBlock.CELL) == 0;
             });
+            java.util.function.BiConsumer<UUID, String> grant = (id, mid) -> {
+                ServerPlayer sp = server.getPlayerList().getPlayer(id);
+                if (sp != null) dev.riffcraft.guide.Milestones.grant(sp, mid);
+            };
+            s.milestone = grant;
+            discService.milestone(grant);
             s.burnHook(discService::burn);
             s.discService = discService;
             dev.riffcraft.jam.disc.DiscServerSink.install(discService);

@@ -30,6 +30,8 @@ public final class ModNetwork {
         n.toServer(AmpParam.TYPE, AmpParam.CODEC, ModNetwork::handleAmp);
         n.toServer(PedalParam.TYPE, PedalParam.CODEC, ModNetwork::handlePedal);
         n.toServer(PlayState.TYPE, PlayState.CODEC, ModNetwork::handlePlayState);
+        // 新手指南里程碑：可选频道，旧服务器没有它也能连
+        n.toServerOptional(Milestone.TYPE, Milestone.CODEC, ModNetwork::handleMilestone);
         n.toServer(Stomp.TYPE, Stomp.CODEC, ModNetwork::handleStomp);
         n.toServer(PedalBlockParam.TYPE, PedalBlockParam.CODEC, ModNetwork::handlePedalBlock);
         n.toServer(BoardPedalParam.TYPE, BoardPedalParam.CODEC, ModNetwork::handleBoardPedal);
@@ -129,6 +131,17 @@ public final class ModNetwork {
         public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    /** 客户端 → 服务端：新手指南里程碑上报（只接受白名单里的 id）。 */
+    public record Milestone(String id) implements CustomPacketPayload {
+        public static final Type<Milestone> TYPE = new Type<>(RiffCraft.id("milestone"));
+        public static final StreamCodec<ByteBuf, Milestone> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(32), Milestone::id,
+                Milestone::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     /** 服务端 → 附近客户端：某个玩家的演奏状态。 */
     public record PlayStateUpdate(int entityId, boolean playing, byte level) implements CustomPacketPayload {
         public static final Type<PlayStateUpdate> TYPE = new Type<>(RiffCraft.id("play_state_update"));
@@ -215,6 +228,15 @@ public final class ModNetwork {
         StringWear.update(p, msg.playing(), level);          // 服务器按演奏状态磨损琴弦
         dev.riffcraft.api.event.RiffEvents.PLAY_STATE.post(new dev.riffcraft.api.event.GuitarPlayStateEvent(p, msg.playing(), level));
         Platform.get().network().sendToTracking(p, new PlayStateUpdate(p.getId(), msg.playing(), level));
+        if (msg.playing() && level > 0) dev.riffcraft.guide.Milestones.grant(p, dev.riffcraft.guide.Milestones.FIRST_NOTE);
+    }
+
+    /** 客户端上报的里程碑：白名单、限速、手持吉他都过了才发放，否则静默忽略。 */
+    private static void handleMilestone(Milestone msg, ServerPlayer p) {
+        if (dev.riffcraft.guide.Milestones.GATE.accept(p.getUUID(), msg.id(),
+                dev.riffcraft.jam.net.LiveAudioRelay.heldOk(p), System.currentTimeMillis())) {
+            dev.riffcraft.guide.Milestones.grant(p, msg.id());
+        }
     }
 
     private static void handlePlayStateUpdate(PlayStateUpdate msg) {

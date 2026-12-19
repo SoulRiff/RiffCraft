@@ -105,6 +105,7 @@ public class RecordPlayerBlock extends MultiblockBlock {
         Use r = useItem(SongService.get(), DeskKey.of(level, main), true, data, true, mainFacing(level, main, state), SongService.nowMs());
         if (r == Use.INSERTED) {
             be.setDisc(takeFromHand(stack));
+            if (player instanceof ServerPlayer sp) dev.riffcraft.guide.Milestones.grant(sp, dev.riffcraft.guide.Milestones.DISC_PLAYED);
             player.displayClientMessage(Component.translatable("riffcraft.record_player.inserted", title(data)), true);
         } else {
             player.displayClientMessage(Component.translatable("riffcraft.record_player.missing"), true);

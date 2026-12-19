@@ -205,6 +205,10 @@ public final class DiscService implements DiscServerSink {
     /** 发包的出口（服务器：按玩家 UUID 找到在线玩家、对方有这个频道才发）。 */
     public void sender(BiConsumer<UUID, CustomPacketPayload> send) { sender = send; }
 
+    /** 新手指南里程碑出口（玩家 UUID，id）；默认什么都不做。 */
+    private BiConsumer<UUID, String> milestone = (u, id) -> {};
+    public void milestone(BiConsumer<UUID, String> m) { milestone = m; }
+
     /**
      * 把录音台上的这首歌刻成一张母带唱片给 actor。权限和录音阶段由 {@link SongService#command} 先查过；
      * 这里再拦一次零轨（{@link DiscStore#burn} 本身接受零轨）。
@@ -215,6 +219,7 @@ public final class DiscService implements DiscServerSink {
         if (h == null) return IO;   // 玩家不在线（不该发生：命令就是他发的）
         String err = tryBurn(a, key, song, h);
         if (err != null) h.tell(err);
+        else milestone.accept(a.id(), dev.riffcraft.guide.Milestones.DISC_BURNED);
         return err;
     }
 
@@ -508,6 +513,7 @@ public final class DiscService implements DiscServerSink {
         // 导入的唱片：制作信息和标签颜色用文件里的，没有刻录者（悬停显示"导入"），刻录时刻 = 现在
         h.giveMaster(MasterDisc.of(snap, wallClock.getAsLong(), "").withLabelColor(song.labelColor()));
         quota.succeeded(a.id());
+        milestone.accept(a.id(), dev.riffcraft.guide.Milestones.DISC_BURNED);
         j.finished = true;   // 留一个 tick：灯先亮满，再由 tick 拿掉
         String name = snap.song().name();
         sendResult(a.id(), j.uploadId, true, IMPORTED, name);

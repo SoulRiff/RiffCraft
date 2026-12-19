@@ -43,6 +43,7 @@ public final class CommonHooks {
 
     public static void onPlayerLogout(Player p) {
         StringWear.forget(p.getUUID());
+        dev.riffcraft.guide.Milestones.GATE.forget(p.getUUID());
         dev.riffcraft.jam.net.LiveAudioRelay.forget(p.getUUID());
         var songs = dev.riffcraft.jam.song.SongService.get();
         if (songs != null) songs.logout(p.getUUID());     // 他在录的那条立即作废

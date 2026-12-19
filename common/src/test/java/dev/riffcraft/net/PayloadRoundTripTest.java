@@ -157,9 +157,9 @@ class PayloadRoundTripTest {
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
                 m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request",
-                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk"),
+                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk", m + "milestone"),
                 Set.copyOf(n.toServer));
-        assertEquals(16, n.toServer.size(), "ids must be unique");
+        assertEquals(17, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
                 m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
                 m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
@@ -168,7 +168,8 @@ class PayloadRoundTripTest {
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
                 m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
                 m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk",
-                m + "disc_import_begin", m + "disc_import_chunk", m + "burner_state", m + "disc_import_result"), n.optional);
+                m + "disc_import_begin", m + "disc_import_chunk", m + "burner_state", m + "disc_import_result",
+                m + "milestone"), n.optional);
     }
 
     @Test
