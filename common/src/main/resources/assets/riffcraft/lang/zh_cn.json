@@ -756,7 +756,7 @@
  "gui.riffcraft.wizard.listen.no": "没有，声音正常",
  "gui.riffcraft.wizard.listen.help": "你同时听到了声卡自己的声音。关掉声卡的直接监听（Direct Monitor），不要再开外部效果器、箱体模拟或 IR，只送干净的吉他信号——音箱交给 RiffCraft。",
  "gui.riffcraft.wizard.latency.title": "延迟",
- "gui.riffcraft.wizard.latency.body": "越低手感越好。觉得跟手慢，就把缓冲调小；听到噼啪爆音，就把缓冲调大。",
+ "gui.riffcraft.wizard.latency.body": "延迟越低越跟手。觉得慢，就把缓冲调小；听到噼啪爆音，就调大。",
  "gui.riffcraft.wizard.latency.off": "延迟：音频开始运行后显示",
  "gui.riffcraft.wizard.done.title": "准备好了",
  "gui.riffcraft.wizard.done.body": "这样就能弹出声音：",
