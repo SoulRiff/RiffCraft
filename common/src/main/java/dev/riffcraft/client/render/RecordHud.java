@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 public final class RecordHud {
     private RecordHud() {}
 
-    static final int X = 4, FROM_BOTTOM = 30, SIZE = 6;
+    static final int X = 4, FROM_BOTTOM = 30, SIZE = 10;
 
     public static void render(GuiGraphics g, DeltaTracker dt) {
         Minecraft mc = Minecraft.getInstance();
@@ -22,10 +22,11 @@ public final class RecordHud {
         int y = g.guiHeight() - FROM_BOTTOM;
         if (ArmDot.lit(st, DeskClient.nowMs())) {
             int c = ArmDot.color(st);
+            g.fill(X - 1, y - 1, X + SIZE + 1, y + SIZE + 1, 0xFF000000);   // 1 px 黑色描边
             g.fill(X, y, X + SIZE, y + SIZE, c);
         }
         if (st == ArmDot.State.READY) {
-            g.drawString(mc.font, Component.translatable("gui.riffcraft.hud.armed"), X + SIZE + 4, y - 1, ArmDot.READY_COLOR, true);
+            g.drawString(mc.font, Component.translatable("gui.riffcraft.hud.armed"), X + SIZE + 5, y + 1, ArmDot.READY_COLOR, true);
         }
     }
 }

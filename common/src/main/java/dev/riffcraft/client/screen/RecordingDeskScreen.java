@@ -759,6 +759,9 @@ public class RecordingDeskScreen extends Screen {
             } else if (d.phase() == RecPhase.IDLE && !in.connected() && c.couldRecordButForInput()) {
                 text = Component.translatable(in.hintKey());
                 ink = LCD_WARN;
+            } else if (d.phase() == RecPhase.IDLE && !linkedHere() && !reservedHere() && c.couldRecordButForInput()) {
+                text = tr("connect_first");
+                ink = LCD_WARN;
             } else {
                 text = switch (d.phase()) {
                     case IDLE -> tr(d.playing() ? "playing" : "stopped", st.song().tracks().size());
