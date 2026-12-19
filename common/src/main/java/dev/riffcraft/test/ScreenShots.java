@@ -4,6 +4,9 @@ import dev.riffcraft.ModRegistry;
 import dev.riffcraft.client.screen.DiscBurnerScreen;
 import dev.riffcraft.client.screen.InputStatus;
 import dev.riffcraft.client.screen.RecordingDeskScreen;
+import dev.riffcraft.client.screen.SetupWizardScreen;
+import dev.riffcraft.guide.SetupWizard;
+import dev.riffcraft.guide.SetupWizard.Page;
 import dev.riffcraft.jam.client.DeskClient;
 import dev.riffcraft.jam.client.DeskStates;
 import dev.riffcraft.jam.clock.ClockClient;
@@ -62,15 +65,47 @@ public final class ScreenShots {
 
     static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
+    static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done"};
 
-    /** 8 个界面 × GUI 缩放 2、3 = 16 张。 */
+    /** 14 个界面 × GUI 缩放 2、3 = 28 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
             for (String n : DESK) out.add(new Shot(n, k, () -> deskScreen(n)));
             for (String n : BURNER) out.add(new Shot(n, k, () -> burnerScreen(n)));
+            for (String n : WIZARD) out.add(new Shot(n, k, () -> wizardScreen(n)));
         }
         return out;
+    }
+
+    /** 设置向导夹具：翻到对应页；"弹几下"页一张已检测到信号，一张是 10 秒没信号出提示；"听一听"页显示回声说明。 */
+    static SetupWizardScreen wizardScreen(String name) {
+        SetupWizard w = new SetupWizard();
+        Page page = switch (name) {
+            case "wizard-signal", "wizard-signal-silent" -> Page.SIGNAL;
+            case "wizard-listen" -> Page.LISTEN;
+            case "wizard-latency" -> Page.LATENCY;
+            case "wizard-done" -> Page.DONE;
+            default -> Page.INPUT;
+        };
+        while (w.page() != page) w.next();
+        float peak = 0.25f;
+        long now = 0;
+        switch (name) {
+            case "wizard-signal" -> {
+                w.onLevel(0.4f, 0.01f, 0);
+                w.onLevel(0.4f, 0.01f, 600);
+                peak = 0.4f;
+            }
+            case "wizard-signal-silent" -> {
+                w.showSilentHelp(0);   // 进页时刻 0，"现在" 10 秒后
+                now = 10_000;
+                peak = 0;
+            }
+            case "wizard-listen" -> w.answerEcho(true);
+            default -> { }
+        }
+        return new SetupWizardScreen(null, new SetupWizardScreen.Fixture(w, peak, 11.3, now));
     }
 
     private static Screen deskScreen(String name) {

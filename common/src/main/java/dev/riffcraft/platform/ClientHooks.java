@@ -215,7 +215,9 @@ public final class ClientHooks {
 
     public static void onClientTick() {
         while (OPEN_AUDIO_SETTINGS.consumeClick()) {
-            Minecraft.getInstance().setScreen(new AudioSettingsScreen(null));
+            // 还没做过首次设置：按 K 先进向导（向导里随时可以跳过，进入完整设置）
+            Minecraft.getInstance().setScreen(ClientConfig.wizardDone()
+                    ? new AudioSettingsScreen(null) : new dev.riffcraft.client.screen.SetupWizardScreen(null));
         }
         ClientAudio.tick();
         while (FOOTSWITCH.consumeClick()) {

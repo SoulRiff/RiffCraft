@@ -86,6 +86,13 @@ class SetupWizardTest {
     }
 
     @Test
+    void signalGateIgnoresHumBelowFloor() {
+        // 默认噪声门 −62 dB 太低：按 −40 dB 判；噪声门设得更高就用噪声门
+        assertEquals(0.01f, SetupWizard.signalGate(-62), 1e-6f);
+        assertEquals(0.1f, SetupWizard.signalGate(-20), 1e-6f);
+    }
+
+    @Test
     void silentHelpAfterTenSeconds() {
         long t0 = 50_000;
         SetupWizard w = at(Page.SIGNAL);

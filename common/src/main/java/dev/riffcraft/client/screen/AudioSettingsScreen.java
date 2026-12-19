@@ -21,15 +21,15 @@ import java.util.List;
 /** 按 K 打开：防回声提醒、输入/输出设备、通道、缓冲、后端、增益、电平表、估算延迟。 */
 public class AudioSettingsScreen extends Screen {
     private static final String[] BACKENDS = AudioEngine.backendChoices();
-    private static final int[] BUFFERS = {64, 128, 256, 512};
     private static final int W = 300;
     /** 多久之内有声音就算"正在听到"。 */
     private static final long HEARD_WINDOW_NANOS = 3_000_000_000L;
     private static final int MAX_HEARD_ROWS = 4;
+    /** "设置向导"小按钮的宽度（放在标题右边）。 */
+    private static final int RERUN_W = 72;
 
     private final Screen parent;
-    private List<String> inputs = new ArrayList<>(), outputs = new ArrayList<>();
-    private int inputIndex, outputIndex;
+    private DeviceList inputs = DeviceList.of(List.of(), "", false), outputs = DeviceList.of(List.of(), "", false);
     private boolean testing;
     private List<FormattedCharSequence> warnLines = List.of();
     private int warnTop, meterY, infoY, devY, levelY, pickY, othersY, listY, outStatusY;
@@ -41,8 +41,7 @@ public class AudioSettingsScreen extends Screen {
     private boolean wasapiUi;
     private int wasapiStatusY = -1;
     private Button retryButton;
-    private float peakHoldDb = -60f;
-    private long peakHoldAt;
+    private final LevelMeter meter = new LevelMeter();
 
     public AudioSettingsScreen(Screen parent) {
         super(Component.translatable("gui.riffcraft.audio_settings"));
@@ -61,31 +60,13 @@ public class AudioSettingsScreen extends Screen {
         int y = lay.devY();
         devY = y;
 
-        addRenderableWidget(Button.builder(inputLabel(), b -> {
-            inputIndex = (inputIndex + 1) % inputs.size();
-            ClientConfig.INPUT_DEVICE.set(inputs.get(inputIndex));
-            b.setMessage(inputLabel());
-            restartIfRunning();
-        }).bounds(left, y, 148, 20).build());
-        addRenderableWidget(Button.builder(outputLabel(), b -> {
-            outputIndex = (outputIndex + 1) % outputs.size();
-            ClientConfig.OUTPUT_DEVICE.set(outputs.get(outputIndex));
-            b.setMessage(outputLabel());
-            restartIfRunning();
-        }).bounds(left + 152, y, 148, 20).build());
+        addRenderableWidget(AudioControls.inputButton(inputs, left, y, 148));
+        addRenderableWidget(AudioControls.outputButton(outputs, left + 152, y, 148));
         y += 24;
 
         boolean win = java.util.Arrays.asList(BACKENDS).contains("wasapi");   // Windows：后端名更长，给它多留点宽度
-        addRenderableWidget(Button.builder(channelLabel(), b -> {
-            ClientConfig.INPUT_CHANNEL.set(1 - ClientConfig.INPUT_CHANNEL.get());
-            b.setMessage(channelLabel());
-            restartIfRunning();
-        }).bounds(left, y, win ? 76 : 96, 20).build());
-        addRenderableWidget(Button.builder(bufferLabel(), b -> {
-            ClientConfig.BUFFER_FRAMES.set(next(BUFFERS, ClientConfig.BUFFER_FRAMES.get()));
-            b.setMessage(bufferLabel());
-            restartIfRunning();
-        }).bounds(left + (win ? 80 : 100), y, 96, 20).build());
+        addRenderableWidget(AudioControls.channelButton(left, y, win ? 76 : 96));
+        addRenderableWidget(AudioControls.bufferButton(left + (win ? 80 : 100), y, 96));
         addRenderableWidget(Button.builder(backendLabel(), b -> {
             String cur = ClientConfig.BACKEND.get();
             int i = 0;
@@ -175,6 +156,9 @@ public class AudioSettingsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(left + 152, y, 148, 20).build());
         infoY = y + 26;
+        // 标题右边一个小按钮：重新运行首次设置向导
+        addRenderableWidget(Button.builder(Component.translatable("gui.riffcraft.wizard.rerun"), b -> openWizard())
+                .bounds(left + W - RERUN_W, 3, RERUN_W, 13).build());
     }
 
     /** 只重建"其他玩家"的行按钮；不动别的控件，更不重新枚举设备。 */
@@ -274,41 +258,16 @@ public class AudioSettingsScreen extends Screen {
     private void reloadDevices() {
         dev.riffcraft.audio.io.BluetoothCallMode.clearCache();
         String backend = ClientConfig.BACKEND.get();
-        inputs = new ArrayList<>();
-        inputs.add("");
-        inputs.addAll(ClientAudio.ENGINE.inputDevices(backend));
-        outputs = new ArrayList<>();
-        outputs.add("");
-        outputs.addAll(ClientAudio.ENGINE.outputDevices(backend));
-        String in = dev.riffcraft.audio.io.DeviceNames.resolve(ClientConfig.INPUT_DEVICE.get(), inputs.subList(1, inputs.size()));
-        inputIndex = Math.max(0, inputs.indexOf(in == null ? ClientConfig.INPUT_DEVICE.get() : in));
-        outputIndex = Math.max(0, outputs.indexOf(ClientConfig.OUTPUT_DEVICE.get()));
-    }
-
-    private static int next(int[] opts, int cur) {
-        for (int i = 0; i < opts.length; i++) if (opts[i] == cur) return opts[(i + 1) % opts.length];
-        return opts[1];
+        inputs = DeviceList.of(ClientAudio.ENGINE.inputDevices(backend), ClientConfig.INPUT_DEVICE.get(), true);
+        outputs = DeviceList.of(ClientAudio.ENGINE.outputDevices(backend), ClientConfig.OUTPUT_DEVICE.get(), false);
     }
 
     /** 引擎在运行就重启（startEngine 内部先 stop 再 start，保证只有一个音频线程）。 */
     private void restartIfRunning() {
-        if (ClientAudio.ENGINE.isRunning()) ClientAudio.startEngine();
-    }
-
-    private Component deviceName(String d) {
-        return d.isEmpty() ? Component.translatable("gui.riffcraft.default_device") : Component.literal(dev.riffcraft.audio.io.DeviceNames.display(d));
+        AudioControls.restartIfRunning();
     }
 
     private static final boolean MAC = System.getProperty("os.name", "").toLowerCase().contains("mac");
-
-    private Component inputLabel() { return Component.translatable("gui.riffcraft.device", deviceName(inputs.get(inputIndex))); }
-    private Component outputLabel() { return Component.translatable("gui.riffcraft.output_device", deviceName(outputs.get(outputIndex))); }
-    private Component channelLabel() { return Component.translatable("gui.riffcraft.channel", ClientConfig.INPUT_CHANNEL.get() + 1); }
-
-    private Component bufferLabel() {
-        int f = ClientConfig.BUFFER_FRAMES.get();
-        return Component.translatable("gui.riffcraft.buffer", f, String.format("%.1f", f / 48.0));
-    }
 
     private Component backendLabel() {
         return Component.translatable("gui.riffcraft.backend",
@@ -375,23 +334,9 @@ public class AudioSettingsScreen extends Screen {
 
         // 输入电平表：−60…0 dB，刻度、峰值保持（1.5 秒）、降噪门限（蓝线）
         float peak = ClientAudio.ENGINE.isRunning() ? ClientAudio.ENGINE.inputPeak() : 0;
-        double db = 20 * Math.log10(Math.max(peak, 1e-5));
-        long now = System.currentTimeMillis();
-        if (db >= peakHoldDb || now - peakHoldAt > 1500) { peakHoldDb = (float) Math.max(-60, db); peakHoldAt = now; }
-        g.fill(left, meterY, left + W, meterY + 11, 0xFF202020);
-        int color = db > -3 ? 0xFFE04040 : db > -12 ? 0xFFE0C040 : 0xFF40C060;
-        g.fill(left + 1, meterY + 1, left + 1 + (int) ((W - 2) * frac(db)), meterY + 10, color);
-        for (int t : new int[]{-48, -36, -24, -12, -6, -3}) {
-            int tx = left + 1 + (int) ((W - 2) * frac(t));
-            g.fill(tx, meterY + 8, tx + 1, meterY + 11, 0xFF606060);
-        }
-        int hxp = left + 1 + (int) ((W - 2) * frac(peakHoldDb));
-        if (peakHoldDb > -59) g.fill(hxp - 1, meterY + 1, hxp + 1, meterY + 10, 0xFFFFFFFF);
-        int gx = left + 1 + (int) ((W - 2) * frac(ClientConfig.GATE_THRESHOLD_DB.get()));
-        g.fill(gx, meterY - 1, gx + 1, meterY + 12, 0xFF4090FF);
-        if (mouseX >= left && mouseX < left + W && mouseY >= meterY && mouseY < meterY + 11) {
-            g.renderTooltip(font, Component.translatable("gui.riffcraft.meter_tip", String.format("%.0f", peakHoldDb),
-                    String.format("%.0f", ClientConfig.GATE_THRESHOLD_DB.get())), mouseX, mouseY);
+        meter.draw(g, left, meterY, W, peak, ClientConfig.GATE_THRESHOLD_DB.get(), System.currentTimeMillis());
+        if (LevelMeter.hovered(left, meterY, W, mouseX, mouseY)) {
+            g.renderTooltip(font, meter.tooltip(ClientConfig.GATE_THRESHOLD_DB.get()), mouseX, mouseY);
         }
 
         if (wasapiUi && wasapiStatusY >= 0) drawWasapiLine(g, left, wasapiStatusY, mouseX, mouseY);
@@ -400,13 +345,11 @@ public class AudioSettingsScreen extends Screen {
         if (ClientAudio.ENGINE.isRunning()) {
             LatencyEstimate l = ClientAudio.ENGINE.latency();
             double ms = l.totalMs();
-            int lc = ms <= 25 ? 0x60E060 : ms <= 40 ? 0xE0C040 : 0xE05050;
-            g.drawCenteredString(font, Component.translatable("gui.riffcraft.latency",
-                    String.format("%.1f", ms), ClientAudio.ENGINE.backendName()), cx, y, lc);
+            g.drawCenteredString(font, AudioControls.latencyText(ms, ClientAudio.ENGINE.backendName()), cx, y, AudioControls.latencyColor(ms));
             y += 11;
             String in = ClientAudio.ENGINE.actualInput(), out = ClientAudio.ENGINE.actualOutput();
             g.drawCenteredString(font, Component.translatable("gui.riffcraft.in_use",
-                    deviceName(in), deviceName(out)), cx, y, 0xAAAAAA);
+                    AudioControls.deviceName(in), AudioControls.deviceName(out)), cx, y, 0xAAAAAA);
             y += 11;
         }
         String warn = ClientAudio.ENGINE.warning();
@@ -414,12 +357,7 @@ public class AudioSettingsScreen extends Screen {
         if (!warn.isEmpty()) { g.drawCenteredString(font, ClientAudio.text(warn), cx, y, 0xFF6060); y += 11; }
         else if (!st.isEmpty() && !"OK".equals(st)) { g.drawCenteredString(font, ClientAudio.text(st), cx, y, 0xFF6060); y += 11; }
         if (bluetoothHandsFree()) {   // 蓝牙耳机通话模式：一行短提示，悬停看按平台的完整建议
-            Component bt = Component.translatable("gui.riffcraft.bt_handsfree.short");
-            int bw = font.width(bt);
-            g.drawCenteredString(font, bt, cx, y, 0xFFFF55);
-            if (mouseX >= cx - bw / 2 && mouseX < cx + bw / 2 + 1 && mouseY >= y - 1 && mouseY < y + 10) {
-                g.renderTooltip(font, font.split(Component.translatable(ClientAudio.bluetoothAdviceKey()), 260), mouseX, mouseY);
-            }
+            if (AudioControls.drawBluetoothHint(g, font, cx, y, mouseX, mouseY)) g.renderTooltip(font, AudioControls.bluetoothTip(font), mouseX, mouseY);
             y += 11;
         }
         if (ClientAudio.timeBasedEffectsActive()) {
@@ -431,17 +369,20 @@ public class AudioSettingsScreen extends Screen {
 
     /** 选中的（或正在用的）输入/输出是蓝牙耳机的通话模式。 */
     private boolean bluetoothHandsFree() {
-        if (dev.riffcraft.audio.io.BluetoothCallMode.active(inputs.get(inputIndex), outputs.get(outputIndex))) return true;
-        return ClientAudio.ENGINE.isRunning() && ClientAudio.usingBluetoothHandsFree();
-    }
-
-    private static float frac(double db) {
-        return (float) Math.max(0, Math.min(1, (db + 60) / 60));
+        return AudioControls.bluetoothHandsFree(inputs.selected(), outputs.selected());
     }
 
     private void heading(GuiGraphics g, String key, int rightX, int y) {
         Component c = Component.translatable(key);
         g.drawString(font, c, rightX - font.width(c), y, 0xFFB0B0B0, false);
+    }
+
+    /** 换到设置向导：测试中的引擎先停（向导会自己开），设置先存。 */
+    private void openWizard() {
+        if (testing && !ClientAudio.isPlaying()) ClientAudio.ENGINE.stop();
+        testing = false;
+        ClientConfig.save();
+        minecraft.setScreen(new SetupWizardScreen(parent));
     }
 
     @Override
