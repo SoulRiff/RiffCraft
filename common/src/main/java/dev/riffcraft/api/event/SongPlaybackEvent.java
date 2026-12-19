@@ -1,5 +1,6 @@
 package dev.riffcraft.api.event;
 
+import dev.riffcraft.api.SongSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -13,6 +14,8 @@ import java.util.UUID;
  * <li>playing = true：按"播放"键 / 红石上升沿让停着的歌开始；"回到开头"让在放的歌从头开始（新的开始时刻）；
  *     按"录音"时为了让 loop 0 对齐录音起点而定下的开始时刻（可能在将来，预备拍结束才出声）。
  *     已经在放时再按播放、红石再给信号，不触发。</li>
+ * <li>唱机（{@link SongSource#PLAYER}，J3）：放入唱片并开始放 = playing = true；取出唱片（含唱机被拆）、红石下降沿 = playing = false；
+ *     红石上升沿让停着的唱机开始 = playing = true。唱机区块载入 / 卸载同样不触发（走 {@link dev.riffcraft.api.RiffCraftApi#currentSongs()}）。</li>
  * <li>playing = false（{@link #getStartedAtServerMs()} 为 −1）：按"停止"键 / 红石下降沿；
  *     录音作废时恢复成原来停着的状态；拆掉一台正在放的录音台。</li>
  * </ul>
@@ -25,13 +28,15 @@ import java.util.UUID;
 public class SongPlaybackEvent {
     private final ServerLevel level;
     private final BlockPos pos;
+    private final SongSource source;
     private final UUID songId;
     private final boolean playing;
     private final long startedAtServerMs;
 
-    public SongPlaybackEvent(ServerLevel level, BlockPos pos, UUID songId, boolean playing, long startedAtServerMs) {
+    public SongPlaybackEvent(ServerLevel level, BlockPos pos, SongSource source, UUID songId, boolean playing, long startedAtServerMs) {
         this.level = level;
         this.pos = pos;
+        this.source = source;
         this.songId = songId;
         this.playing = playing;
         this.startedAtServerMs = startedAtServerMs;
@@ -42,6 +47,9 @@ public class SongPlaybackEvent {
 
     /** 录音台方块坐标。 */
     public BlockPos getPos() { return pos; }
+
+    /** 来源种类：录音台（{@link SongSource#DESK}）或唱机（{@link SongSource#PLAYER}）。 */
+    public SongSource getSource() { return source; }
 
     public UUID getSongId() { return songId; }
 

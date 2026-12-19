@@ -963,7 +963,7 @@ public final class SongService implements SongServerSink {
     }
 
     private void postPlayback(Desk d, boolean on, long startedAt) {
-        RiffEvents.SONG_PLAYBACK.post(new SongPlaybackEvent(levels.apply(d.key.dim()), d.key.pos(), d.songId, on, startedAt));
+        RiffEvents.SONG_PLAYBACK.post(new SongPlaybackEvent(levels.apply(d.key.dim()), d.key.pos(), d.kind, d.songId, on, startedAt));
     }
 
     private void publishPlaying() {
@@ -971,7 +971,7 @@ public final class SongService implements SongServerSink {
         for (Desk d : desks.values()) {
             Song s = d.song;
             if (s.startedAtServerMs() < 0) continue;
-            l.add(new PlayingSong(d.key.dim(), d.key.pos(), s.id(), s.name(), s.bpm(), s.bars(), s.startedAtServerMs(),
+            l.add(new PlayingSong(d.key.dim(), d.key.pos(), d.kind, s.id(), s.name(), s.bpm(), s.bars(), s.startedAtServerMs(),
                     s.loopSamples(), s.tracks().size()));
         }
         l.sort(Comparator.comparing(PlayingSong::dimension).thenComparing(PlayingSong::pos));

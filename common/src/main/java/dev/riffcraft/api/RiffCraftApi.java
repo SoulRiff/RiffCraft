@@ -46,10 +46,10 @@ public final class RiffCraftApi {
 
     // ---------------- 录音台（服务器）
     /**
-     * 服务器上当前在放的歌（已载入的录音台里开始时刻 ≥ 0 的，含录音预备拍里开始时刻在将来的）。
+     * 服务器上当前在放的歌（已载入的录音台和唱机（见 {@link PlayingSong#source()}）里开始时刻 ≥ 0 的，含录音预备拍里开始时刻在将来的）。
      * 返回不可变列表，元素是不可变快照；任何线程都可以调（读的是服务器主线程最近一次发布的快照）。
      * 不在服务器上（纯客户端、服务器没在运行）时为空列表。"现在有哪些在放"以这里为准：它也反映区块载入 / 卸载
-     * （进出内存的录音台），而 {@link dev.riffcraft.api.event.RiffEvents#SONG_PLAYBACK} 只报走带变化（开始 / 停止），
+     * （进出内存的录音台 / 唱机），而 {@link dev.riffcraft.api.event.RiffEvents#SONG_PLAYBACK} 只报走带变化（开始 / 停止），
      * 区块载入 / 卸载和服务器关闭都不发事件。
      */
     public static List<PlayingSong> currentSongs() {

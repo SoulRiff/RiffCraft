@@ -2,6 +2,11 @@ package dev.riffcraft.jam.song;
 
 import dev.riffcraft.api.PlayingSong;
 import dev.riffcraft.api.RiffCraftApi;
+import dev.riffcraft.api.SongSource;
+import dev.riffcraft.jam.disc.DiscStore;
+import dev.riffcraft.jam.disc.RiffSongFixtures;
+import dev.riffcraft.jam.song.SongService.DeskKey;
+import dev.riffcraft.jam.song.SongService.Registration;
 import dev.riffcraft.api.event.RiffEvents;
 import dev.riffcraft.api.event.SongPlaybackEvent;
 import dev.riffcraft.api.event.TrackRecordedEvent;
@@ -244,5 +249,77 @@ class ApiEventsTest {
         assertNull(cmd(MEMBER, Op.STOP, 1100));
         assertEquals(1, snap.size());
         assertTrue(h.svc.playingSongs().isEmpty());
+    }
+
+    // ───────────── 唱机（J3）：来源种类 ─────────────
+
+    static final DeskKey PLAYER = new DeskKey(SongServiceTest.OW, new net.minecraft.core.BlockPos(30, 64, 0));
+
+    /** 接上唱片库并导入一张快照，返回 discId。 */
+    UUID disc() throws java.io.IOException {
+        DiscStore ds = new DiscStore(dir.resolve("discs"));
+        h.svc.discs(ds);
+        return ds.importSong(RiffSongFixtures.small(), new UUID(0, 1)).discId();
+    }
+
+    @Test
+    void playerInsertEjectFiresPlayback() throws java.io.IOException {
+        UUID disc = disc();
+        assertEquals(Registration.OK, h.svc.registerPlayer(PLAYER, disc, net.minecraft.core.Direction.EAST, true, 1000));
+        assertEquals(1, playback.size());
+        SongPlaybackEvent e = playback.get(0);
+        assertTrue(e.isPlaying());
+        assertEquals(SongSource.PLAYER, e.getSource());
+        assertEquals(PLAYER.pos(), e.getPos());
+        h.svc.ejectPlayer(PLAYER);
+        assertEquals(2, playback.size());
+        assertFalse(playback.get(1).isPlaying());
+        assertEquals(SongSource.PLAYER, playback.get(1).getSource());
+        // 录音台的事件来源是 DESK
+        h.newSong();
+        assertNull(cmd(MEMBER, Op.PLAY, 3000));
+        assertEquals(SongSource.DESK, playback.get(2).getSource());
+    }
+
+    @Test
+    void currentSongsListsPlayersWithSource() throws java.io.IOException {
+        UUID disc = disc();
+        h.newSong();
+        assertNull(cmd(MEMBER, Op.PLAY, 1000));
+        assertEquals(Registration.OK, h.svc.registerPlayer(PLAYER, disc, net.minecraft.core.Direction.EAST, true, 1000));
+        List<PlayingSong> l = h.svc.playingSongs();
+        assertEquals(2, l.size());
+        for (PlayingSong s : l) {
+            assertEquals(s.pos().equals(PLAYER.pos()) ? SongSource.PLAYER : SongSource.DESK, s.source());
+        }
+        assertEquals(1, l.stream().filter(s -> s.source() == SongSource.PLAYER).count());
+    }
+
+    @Test
+    void redstoneOnPlayerFires() throws java.io.IOException {
+        UUID disc = disc();
+        assertEquals(Registration.OK, h.svc.registerPlayer(PLAYER, disc, net.minecraft.core.Direction.EAST, false, 1000));
+        assertTrue(playback.isEmpty(), "inserted stopped: no event");
+        assertTrue(h.svc.redstone(PLAYER, true, 2000));
+        assertEquals(1, playback.size());
+        assertTrue(playback.get(0).isPlaying());
+        assertEquals(SongSource.PLAYER, playback.get(0).getSource());
+        assertTrue(h.svc.redstone(PLAYER, false, 3000));
+        assertEquals(2, playback.size());
+        assertFalse(playback.get(1).isPlaying());
+        assertEquals(SongSource.PLAYER, playback.get(1).getSource());
+    }
+
+    @Test
+    void chunkUnloadOfPlayerDoesNotFire() throws java.io.IOException {
+        UUID disc = disc();
+        assertEquals(Registration.OK, h.svc.registerPlayer(PLAYER, disc, net.minecraft.core.Direction.EAST, true, 1000));
+        playback.clear();
+        h.svc.unregister(PLAYER, disc);
+        assertTrue(playback.isEmpty());
+        assertTrue(h.svc.playingSongs().isEmpty());
+        assertEquals(Registration.OK, h.svc.loadPlayer(PLAYER, disc, net.minecraft.core.Direction.EAST, true, 5000));
+        assertTrue(playback.isEmpty());
+        assertEquals(SongSource.PLAYER, h.svc.playingSongs().get(0).source());
     }
 }
