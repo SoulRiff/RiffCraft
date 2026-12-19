@@ -45,7 +45,7 @@ MASTER=0 MODE=loopback tools/mp_latency_run.sh /tmp/mp4 85            # 客户�
 | `riffcraft.test.quit` | 客户端 | 到时间后正常退出，默认 true |
 | `riffcraft.test.idleQuitSec` | 接收端 | 收到过咔哒后这么多秒没再收到就汇总并退出，默认 0（不用） |
 | `riffcraft.test.desk` | 发送端 / loopback | `true` = J2 录音台冒烟（`DeskSmoke`）：右键 8 格内的录音台；没有音轨就录一轨，有音轨就等投影出现；打 `[rc-test] desk ok …`、截图后退出。用法：服务器控制台 `op` 玩家、给拨片和木吉他、`setblock` 一台录音台；跑两次客户端（录音 → 重进世界看投影） |
-| `riffcraft.test.shots` | 发送端 / loopback | `true` = J3 界面截图冒烟（`ScreenShots`）：用夹具状态打开录音台（空闲 / 录音中 / 未接吉他 / "更多"抽屉）和刻录机（导出 / 导入有问题 / 上传中）界面，GUI 缩放 2、3 各拍一张，共 14 张 `screenshots/ui-<名字>-gui<k>.png`，打 `[rc-test] shots ok 14` 后退出。一键脚本：`tools/ui_shots_run.sh <输出目录>`（服务器 + 一个客户端，截图复制到 docs/preview/） |
+| `riffcraft.test.shots` | 发送端 / loopback | `true` = J3 界面截图冒烟（`ScreenShots`）：用夹具状态打开录音台（空闲 / 自己在录 / 别人在录 / 未接吉他 / "更多"抽屉）和刻录机（导出 / 导入有问题 / 上传中）界面，GUI 缩放 2、3 各拍一张，共 16 张 `screenshots/ui-<名字>-gui<k>.png`，打 `[rc-test] shots ok 16` 后退出。一键脚本：`tools/ui_shots_run.sh <输出目录>`（服务器 + 一个客户端，截图复制到 docs/preview/） |
 | `riffcraft.test.onsetThreshold` | 接收端 | 起音阈值（线性），默认 0.05 ≈ −26 dBFS |
 | `riffcraft.test.netDelayMs` / `netJitterMs` | 接收端 | 下行包人为延迟 + 均匀抖动 0..jitter（在调度线程里等，再交回主线程） |
 | `riffcraft.test.loopback=true` | 服务器 | LiveAudioRelay 也把发送者自己的音频发回给他（默认排除发送者） |

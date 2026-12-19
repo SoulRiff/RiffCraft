@@ -43,7 +43,7 @@ import java.util.concurrent.CompletableFuture;
  */
 public class DiscBurnerScreen extends Screen {
     private static final int LCD_INK = 0x5AE678, LCD_DIM = 0x2E7A40, RED = 0xF06040, AMBER = 0xF0B030, WHITE = 0xE6E6E0, DIM = 0x8A8C92;
-    private static final int LED_ON = 0xFFFFB830, SEG_ON = 0xFFFF3A28, SEG_OFF = 0xFF3E1612, SELECTED = 0x6046DC64;
+    private static final int LED_ON = 0xFFFFB830, SEG_ON = 0xFFFF3A28, SEG_OFF = PanelView.SEG_GHOST, SELECTED = 0x6046DC64;
 
     /** 截图夹具（{@code test/ScreenShots}）：固定的刻录机状态、文件夹、选中第几个、上传进度。平时为 null。 */
     public record Fixture(DiscPayloads.BurnerState state, Path songsDir, int select, float uploadProgress) {}

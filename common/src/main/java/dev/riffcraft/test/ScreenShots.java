@@ -34,7 +34,7 @@ import java.util.function.Supplier;
  * 只有 {@link TestConfig#ACTIVE} 且 {@link TestConfig#shotsSmoke()} 时才会被加载和调用，平时完全不动。
  * <p>按 {@link #plan()} 逐张：设 GUI 缩放 → 打开界面（录音台的夹具状态每 tick 直接放进 {@link DeskStates#CLIENT}；
  * 输入状态、抽屉、电平表用 {@link RecordingDeskScreen.Fixture}；刻录机用夹具 BurnerState 和 riffcraft-test/ 里的两个 .riffsong）
- * → 等几 tick 画稳 → 截到游戏目录的 screenshots/ui-&lt;名字&gt;-gui&lt;k&gt;.png。全部拍完打 {@code [rc-test] shots ok N} 并退出。
+ * → 等几 tick 画稳 → 截到游戏目录的 screenshots/ui-&lt;名字&gt;-gui&lt;k&gt;.png。每 tick 清掉原版的提示框（toast）；全部拍完打 {@code [rc-test] shots ok N} 并退出。
  * 不碰真实的音频引擎，也不发任何命令给服务器（夹具录音台在 1000 格外，回放不会去下载它的音轨）。
  */
 public final class ScreenShots {
@@ -60,10 +60,10 @@ public final class ScreenShots {
     private static long t0;
     private static Path songsDir;
 
-    static final String[] DESK = {"desk-idle", "desk-recording", "desk-no-input", "desk-drawer"};
+    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
 
-    /** 7 个界面 × GUI 缩放 2、3 = 14 张。 */
+    /** 8 个界面 × GUI 缩放 2、3 = 16 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -88,7 +88,7 @@ public final class ScreenShots {
 
     static int trackCount(String name) {
         return switch (name) {
-            case "desk-recording" -> 5;
+            case "desk-recording", "desk-recording-other" -> 5;
             case "desk-no-input" -> 2;
             default -> 3;
         };
@@ -100,7 +100,9 @@ public final class ScreenShots {
         Song s = ShotFixtures.deskSong(me, name.equals("desk-no-input") ? "" : "Midnight Loop", n, true);
         return switch (name) {
             case "desk-idle" -> ShotFixtures.state(deskPos, s.withStartedAt(t0 - 1500), null, RecPhase.IDLE, -1);
-            case "desk-recording" -> ShotFixtures.state(deskPos, s.withStartedAt(t0 - 3000), new UUID(0x5107, 1), RecPhase.RECORDING, t0 - 3000);
+            // 自己在录（看到的是"停止录音"键和亮着的 REC）；desk-recording-other 是别人在录
+            case "desk-recording" -> ShotFixtures.state(deskPos, s.withStartedAt(t0 - 3000), me, RecPhase.RECORDING, t0 - 3000);
+            case "desk-recording-other" -> ShotFixtures.state(deskPos, s.withStartedAt(t0 - 3000), new UUID(0x5107, 1), RecPhase.RECORDING, t0 - 3000);
             default -> ShotFixtures.state(deskPos, s, null, RecPhase.IDLE, -1);
         };
     }
@@ -119,6 +121,7 @@ public final class ScreenShots {
             return false;
         }
         Shot shot = plan.get(index);
+        mc.getToasts().clear();      // 只在截图冒烟里：不要原版的"无法验证聊天消息"、社交教程之类的提示挡住画面
         if (shot.name().startsWith("desk")) DeskStates.CLIENT.put(deskState(shot.name()), DeskClient.nowMs());
         if (ticks - shotTick < SETTLE_TICKS) return false;
         if (mc.screen == null || mc.screen.getClass() != shot.screen().get().getClass()) {

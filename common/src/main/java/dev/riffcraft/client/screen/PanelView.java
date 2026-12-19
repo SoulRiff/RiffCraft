@@ -150,6 +150,9 @@ public final class PanelView {
     private static final int SMALL_W = 4, SMALL_H = 7, SMALL_GAP = 2;
 
     /** 小号七段数码管：在显示窗 win（含 1 像素凹槽）里居中画 digits 位数字，右对齐，不亮的段画暗影；value &lt; 0 全不亮。 */
+    /** 小数码管不亮的段：像真的 LED 数码管那样隐约看得见，但明显比亮段暗。 */
+    public static final int SEG_GHOST = 0xFF5E2219;
+
     public static void drawSevenSegSmall(GuiGraphics g, RecordingDeskLayout.Rect win, int digits, int value, int on, int off) {
         int w = digits * SMALL_W + (digits - 1) * SMALL_GAP;
         int x0 = win.x() + (win.w() - w + 1) / 2, y0 = win.y() + (win.h() - SMALL_H + 1) / 2;

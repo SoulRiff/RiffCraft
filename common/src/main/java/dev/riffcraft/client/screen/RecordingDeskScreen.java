@@ -67,7 +67,7 @@ public class RecordingDeskScreen extends Screen {
     private static final double ADD_RANGE = 16;
     private static final int LED_GREEN = 0xFF50F070, LED_RED = 0xFFFF3A2C, LED_AMBER = 0xFFFFB830;
     private static final int LIT_MUTE = 0x90F0A020, LIT_SOLO = 0x9040D060, LIT_ARMED = 0xA0F03028, LIT_METRO = 0x80F0B030;
-    private static final int SEG_ON = 0xFFFF3A28, SEG_OFF = 0xFF3E1612;
+    private static final int SEG_ON = 0xFFFF3A28, SEG_OFF = PanelView.SEG_GHOST;
     private static final int LCD_INK = 0x5AE678, LCD_DIM = 0x2E7A40, LCD_WARN = 0xF0B030;
     private static final int INK = 0xE2E2DC, INK_DIM = 0x8A8C92, TAPE_INK = 0x202020, TAPE_OWN = 0x1E3C8C;
     private static final int METER_G = 0xFF46DC64, METER_Y = 0xFFECC83C, METER_R = 0xFFEC3C32;
@@ -638,11 +638,48 @@ public class RecordingDeskScreen extends Screen {
         PanelView.lamp(g, layout.get("led_play"), playing, LED_GREEN);
         PanelView.lamp(g, layout.get("led_rec"), st.phase() == RecPhase.RECORDING || v.recBlinkOn(), LED_RED);
         PanelView.lamp(g, layout.get("led_amber"), v.amberOn(), LED_AMBER);
+        TransportLights t = TransportLights.of(st.phase(), v.recBlinkOn(), playing, synced, serverNow, st.phaseStartedAtServerMs());
+        drawRecCap(g, layout.get("rec"), t);
+        if (t.play() == TransportLights.Light.ON) drawCap(g, layout.get("play"), 0xFF2E9A4A, 0xFF7AE08E, 0xFF1A5A2A, PLAY_GLYPH, 3, 0xFFE4FFE8);
         if (song.metronome() && playing && synced) {           // 节拍器键在放的时候每拍闪一下
-            long beat = 60_000L / song.bpm(), t = serverNow - song.startedAtServerMs();
-            if (t >= 0 && Math.floorMod(t, beat) < beat / 4) {
+            long beat = 60_000L / song.bpm(), since = serverNow - song.startedAtServerMs();
+            if (since >= 0 && Math.floorMod(since, beat) < beat / 4) {
                 Rect m = layout.get("metro");
                 g.fill(m.x() + 1, m.y() + 1, m.right() - 1, m.bottom() - 1, 0x50FFE060);
+            }
+        }
+    }
+
+    private static final String[] REC_GLYPH = {"01110", "11111", "11111", "11111", "01110"};
+    private static final String[] PLAY_GLYPH = {"1000000", "1100111", "1110111", "1100111", "1000000"};
+
+    /** REC 键帽：OFF 用贴图里的暗红键帽；DIM 半亮红；ON 亮红 + 白热的圆点 + 按呼吸强度的一圈红光晕。 */
+    private static void drawRecCap(GuiGraphics g, Rect r, TransportLights t) {
+        switch (t.rec()) {
+            case OFF -> { }
+            case DIM -> drawCap(g, r, 0xFFA62A24, 0xFFD0544A, 0xFF6A1814, REC_GLYPH, 4, 0xFFF0A090);
+            case ON -> {
+                int a = Math.round(t.recGlow() * 0xA0);
+                if (a > 0) {
+                    g.fill(r.x() - 2, r.y() - 2, r.right() + 2, r.bottom() + 2, (a / 3) << 24 | 0xFF3020);
+                    g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, a << 24 | 0xFF3828);
+                }
+                drawCap(g, r, 0xFFEE3A2E, 0xFFFF8A78, 0xFFA41E18, REC_GLYPH, 4, 0xFFFFF0E8);
+            }
+        }
+    }
+
+    /** 盖一个亮的键帽（和 tools/models/guipanel.py 的 key 同样的形状：1 像素暗缝内是键帽，上亮下暗，中间印符号）。 */
+    private static void drawCap(GuiGraphics g, Rect r, int face, int hi, int lo, String[] glyph, int gx, int ink) {
+        int x0 = r.x() + 1, y0 = r.y() + 1, x1 = r.right() - 1, y1 = r.bottom() - 1;
+        g.fill(x0, y0, x1, y1, face);
+        g.fill(x0, y0, x1, y0 + 1, hi);
+        g.fill(x0, y0, x0 + 1, y1, hi);
+        g.fill(x0, y1 - 1, x1, y1, lo);
+        g.fill(x1 - 1, y0, x1, y1, lo);
+        for (int j = 0; j < glyph.length; j++) {
+            for (int i = 0; i < glyph[j].length(); i++) {
+                if (glyph[j].charAt(i) == '1') g.fill(r.x() + gx + i, r.y() + 3 + j, r.x() + gx + i + 1, r.y() + 4 + j, ink);
             }
         }
     }

@@ -64,6 +64,8 @@ KNOB_EQ = (40, 92, 170)      # EQ 旋钮帽（蓝）
 KNOB_PAN = (200, 200, 196)   # 声像旋钮帽（灰白）
 KEY = (70, 72, 78)           # 走带键
 KEY_REC = (190, 36, 32)      # 录音键
+GUI_REC_IDLE = (92, 30, 28)  # 界面上空闲的录音键帽：暗红，录音时由 Java 盖上亮的（TransportLights）
+GUI_REC_INK = (168, 70, 62)  # 空闲录音键上的圆点
 LCD = (18, 30, 22)
 LCD_INK = (90, 230, 120)
 METER_OFF = (20, 24, 20)
@@ -355,8 +357,9 @@ def panel_texture():
     put = P.put
 
     # 顶排：走带键 + 正上方的灯
-    for name, x0, rgb, g in (("rew", 4, KEY, "rew"), ("play", 17, KEY, "play_stop"), ("rec", 30, KEY_REC, "rec")):
-        P.key(put(name, (x0, KEY_Y[0], x0 + 12, KEY_Y[1])), rgb, GLYPH[g])
+    for name, x0, rgb, g, ink in (("rew", 4, KEY, "rew", INK), ("play", 17, KEY, "play_stop", INK),
+                                  ("rec", 30, GUI_REC_IDLE, "rec", GUI_REC_INK)):
+        P.key(put(name, (x0, KEY_Y[0], x0 + 12, KEY_Y[1])), rgb, GLYPH[g], ink=ink)
     for name, x0 in (("led_amber", 8), ("led_play", 21), ("led_rec", 34)):
         P.led_socket(put(name, (x0, 3, x0 + 4, 6)), LED_OFF[name])
     # BPM、小节数码管
