@@ -30,6 +30,8 @@ public final class RiffConfig {
     private final List<Value<?>> values = new ArrayList<>();
     private Supplier<Path> dir;
     private volatile boolean loaded;
+    private volatile boolean fileExisted;                          // 加载时已有配置文件（json，或迁移自 toml）
+    private volatile java.util.Set<String> fileKeys = java.util.Set.of();   // 加载时文件里已有的 "段.键"
     private volatile int epoch;   // 每次 reload 加 1：get() 据此发现自己读到的是 reload 中途的值
 
     /** baseName：不带扩展名的文件名（得到 baseName.json，迁移来源 baseName.toml）。 */
@@ -121,12 +123,18 @@ public final class RiffConfig {
     private void load() {
         Path json = dir.get().resolve(baseName + ".json");
         Path toml = dir.get().resolve(baseName + ".toml");
+        fileExisted = false;
+        fileKeys = java.util.Set.of();
         try {
             if (Files.isRegularFile(json)) {
-                apply(JsonParser.parseString(Files.readString(json)).getAsJsonObject());
+                JsonObject root = JsonParser.parseString(Files.readString(json)).getAsJsonObject();
+                recordKeys(root);
+                apply(root);
             } else {
                 if (Files.isRegularFile(toml)) {
-                    apply(TomlLite.parse(Files.readString(toml)));
+                    JsonObject root = TomlLite.parse(Files.readString(toml));
+                    recordKeys(root);
+                    apply(root);
                     RiffCraft.LOG.info("Migrated {} to {}", toml.getFileName(), json.getFileName());
                 }
                 write();
@@ -134,6 +142,22 @@ public final class RiffConfig {
         } catch (IOException | RuntimeException e) {
             RiffCraft.LOG.warn("Could not read {}, using defaults: {}", json, e.toString());
         }
+    }
+
+    private void recordKeys(JsonObject root) {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (Value<?> v : values) {
+            JsonElement section = root.get(v.section);
+            if (section != null && section.isJsonObject() && section.getAsJsonObject().has(v.key)) keys.add(v.section + "." + v.key);
+        }
+        fileKeys = keys;
+        fileExisted = true;
+    }
+
+    /** 加载时配置文件（或待迁移的旧 toml）已存在、但里面没有这个键：说明这是升级前的老配置。 */
+    public boolean loadedFromLegacyFile(String section, String key) {
+        ensureLoaded();
+        return fileExisted && !fileKeys.contains(section + "." + key);
     }
 
     private void apply(JsonObject root) {

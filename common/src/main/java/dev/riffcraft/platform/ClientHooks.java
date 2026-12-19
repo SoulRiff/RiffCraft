@@ -315,6 +315,7 @@ public final class ClientHooks {
 
     public static void onLogout() {
         ClientAudio.shutdown();
+        ClientAudio.onWorldLeave();
         dev.riffcraft.client.render.ProjectionRenderer.clear();   // 先拿掉投影（释放皮肤贴图），再清演奏状态
         RemoteStates.clear();
         LiveJam.onLogout();

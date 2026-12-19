@@ -733,5 +733,6 @@
  "advancements.riffcraft.guide.on_air.title": "正在播放",
  "advancements.riffcraft.guide.on_air.description": "完成，或者叫朋友来合奏",
  "advancements.riffcraft.guide.band.title": "乐队",
- "advancements.riffcraft.guide.band.description": "邀请朋友加入你的乐队"
+ "advancements.riffcraft.guide.band.description": "邀请朋友加入你的乐队",
+ "riffcraft.guide.press_k": "按 K 键设置你的吉他音色"
 }

@@ -161,6 +161,8 @@ public final class ClientAudio {
         var unstable = player != null ? ENGINE.takeWasapiUnstableNotice() : null;
         if (unstable != null)   // 看门狗：某设备独占一直爆音，重开成功后按实际结果提示（共享低延迟 / 共享 / OpenAL；K 菜单"重试 WASAPI"解除）
             player.displayClientMessage(Component.translatable(unstable.messageKey(), unstable.device()).withStyle(ChatFormatting.YELLOW), false);
+        if (player != null && GUIDE.shouldHint(player.getOffhandItem().getItem() instanceof GuitarItem, ClientConfig.wizardDone()))
+            player.displayClientMessage(Component.translatable("riffcraft.guide.press_k"), true);   // 新手：提示按 K 做首次设置
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调
@@ -210,6 +212,27 @@ public final class ClientAudio {
                 dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar))
                 .withBody(bodyOf(guitar));
         ENGINE.setConfig(lastConfig);
+        reportMilestones(lastConfig);
+    }
+
+    /** 本世界的客户端里程碑状态；退出世界时清空。 */
+    private static final dev.riffcraft.guide.ClientGuideState GUIDE = new dev.riffcraft.guide.ClientGuideState();
+
+    public static void onWorldLeave() { GUIDE.resetWorld(); }
+
+    /** 用已解析的信号链上报：接上音箱且在出声 = amp_connected；链里有效果器 = pedal_in_chain。服务端没有这个频道（旧服）就不发。 */
+    private static void reportMilestones(ChainConfig c) {
+        if (!c.hasAmp() || localLevel() <= 0f) return;
+        sendMilestone(dev.riffcraft.guide.Milestones.AMP_CONNECTED);
+        for (PedalDefinition t : c.pedalTypes()) {
+            if (t != null) { sendMilestone(dev.riffcraft.guide.Milestones.PEDAL_IN_CHAIN); break; }
+        }
+    }
+
+    private static void sendMilestone(String id) {
+        var net = dev.riffcraft.platform.Platform.get().network();
+        if (!net.serverAccepts(dev.riffcraft.net.ModNetwork.Milestone.TYPE)) return;   // 先问再记：旧服上不占用名额
+        if (GUIDE.shouldReport(id)) net.sendToServer(new dev.riffcraft.net.ModNetwork.Milestone(id));
     }
 
     private static int signalHintTicks;
