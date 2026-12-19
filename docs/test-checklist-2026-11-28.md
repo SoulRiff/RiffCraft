@@ -282,3 +282,19 @@ Do each item once in singleplayer (S) and once with two clients (2C). A is the l
 | 回退原因（`WASAPI not in use` / `disabled: previous run crashed`） | 正常使用时不应出现；出现就按 W7/W8 查原因 |
 
 注意：iVCam 之类的虚拟麦克风在空闲时会持续送 SILENT 包并带 DATA_DISCONTINUITY；这些计为 `idleDisc`（设备空闲，没有音频丢失），不算 glitch。
+
+---
+
+## N. 新手指南 / First-run guide
+
+每项单人世界做一遍（N-8 需要两个客户端）。NeoForge 与 Fabric 各勾一次。NF = NeoForge，FB = Fabric。
+
+- [ ] **N-1 新配置拿吉他提示按 K**：删掉（或改名）`config/riffcraft-client.json` 后进游戏，手里拿吉他、不按 K 时会提示按 K；按 K 进入 5 页设置向导（选输入设备 → 检查信号 → 听一听 → 延迟 → 完成）。 NF [ ] FB [ ]
+- [ ] **N-2 旧配置直接进设置页**：保留旧版 `config/riffcraft-client.json`（已有配置、没有 `setupWizardDone`）进游戏，拿吉他不出提示，按 K 直接进普通设置页。 NF [ ] FB [ ]
+- [ ] **N-3 随时能跳过、不卡页**：任何一页点"跳过，进入完整设置"都直接进 K 菜单；不弹琴也能一路点"下一步"到完成。之后再按 K 不再弹向导。 NF [ ] FB [ ]
+- [ ] **N-4 没有输入设备也能完成**：向导里拔掉声卡（或电脑没有输入设备）时页面有提示，不卡住，能一路跳过 / 完成。 NF [ ] FB [ ]
+- [ ] **N-5 矮窗口能点到"设置向导"**：K 菜单标题栏的"设置向导"按钮在窗口很矮（需要滚动）时也能看见、能点到；GUI 缩放 1–4 各试一次。 NF [ ] FB [ ]
+- [ ] **N-6 配方书里有吉他和拨片**：新建世界进入后打开配方书，能看到吉他和拨片的配方（RiffCraft 配方全部解锁）。 NF [ ] FB [ ]
+- [ ] **N-7 9 个进度按顺序完成**：在 RiffCraft 标签页按顺序完成 9 个进度（RiffCraft → 第一把吉他 → 第一声 → 插电 → 踩下去 → 第一轨 → 母带 → 正在播放，加上乐队）；每个只弹进度提示，聊天栏没有全服公告。 NF [ ] FB [ ]
+- [ ] **N-8 两个客户端组乐队**：两个客户端，A 邀请 B 进乐队；被邀请的 B 拿到"乐队"进度。 NF [ ] FB [ ]
+- [ ] **N-9 重跑向导后设置保留**：在 K 菜单点"设置向导"重跑一遍（改选或跳过），完成后原有设置（输入 / 输出设备、音量等）都还在。 NF [ ] FB [ ]

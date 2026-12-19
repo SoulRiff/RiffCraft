@@ -22,6 +22,7 @@
 10. 想做的功能：Loop / 乐队、鼓机、机械动力联动
 11. 附属模组 API 规划
 12. 测试与提交
+13. 新手指南：吉他标签与 milestone 触发器（Guide: guitar tag & milestone trigger）
 
 ---
 
@@ -489,3 +490,33 @@ cd tools && python3 -m unittest models.test_outlines models.test_raster models.t
 ```
 （需要 JDK 21；Windows 上用 `gradlew.bat`。）
 提交前：所有测试通过；新增内容有测试；新素材写进 `CREDITS.md`；见 `CONTRIBUTING.md`。
+
+---
+
+## 13. 新手指南：吉他标签与 milestone 触发器
+
+RiffCraft 的新手引导（按 L 的 RiffCraft 进度标签页、K 菜单里的设置向导）有两处对附属模组开放：
+
+**物品标签 `#riffcraft:guitars`**（内置文件 `data/riffcraft/tags/item/guitars.json`）
+- 引导里"手里拿着吉他"的判断走这个标签，而不是具体物品列表。
+- 附属模组用普通的数据标签把自己的吉他物品追加进去：在自己的模组（或数据包）里放同名的 `data/riffcraft/tags/item/guitars.json`，写 `"replace": false`：
+```json
+{
+  "replace": false,
+  "values": ["myaddon:guitar_traveler"]
+}
+```
+- 不要写 `"replace": true`，否则会把内置吉他全部顶掉。
+
+**进度触发器 `riffcraft:milestone`**
+- 条件字段 `id`（字符串）。附属模组可以在自己的进度里用它当判据：
+```json
+{
+  "criteria": {
+    "done": { "trigger": "riffcraft:milestone", "conditions": { "id": "track_recorded" } }
+  }
+}
+```
+- 内置 id：`first_note`、`amp_connected`、`pedal_in_chain`、`track_recorded`、`disc_burned`、`disc_played`、`band_member`。
+- `first_guitar` **不是** milestone——它是原版的 `minecraft:inventory_changed`（物品为 `#riffcraft:guitars`），不能用作上面的 `id`。
+- 服务器只发放内置的这几个 id，附属模组不能注册新的 milestone id。

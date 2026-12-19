@@ -22,8 +22,9 @@
    |---|---|---|
    | `riffcraft-neoforge-1.21.1-<version>.jar` | NeoForge 1.21.1 | — |
    | `riffcraft-fabric-1.21.1-<version>.jar` | Fabric Loader ≥ 0.16.14 | Fabric API |
-2. Plug your guitar into your audio interface, start the game and press **K**: pick the input device and channel, and check that the level meter moves.
+2. Plug your guitar into your audio interface, start the game and press **K**: the first time opens a 5-page setup wizard (pick input device → check signal → listen → latency → done), and you can skip to the full settings from any page; after that K goes straight to the settings menu, and the "Setup wizard" button in its title bar reruns it.
 3. **Guitar in your off hand, pick in your main hand, right-click to play.** Cable the guitar into pedals and an amp, and the sound comes out of the cabinet.
+4. Not sure what's next? Press **L** and open the **RiffCraft** tab in the vanilla advancements screen: it walks you from First Guitar to playing a disc. Every survival recipe is in the recipe book, unlocked as soon as you enter a world.
 
 > You need a guitar and an input your computer can see (an audio interface is best). Headphones beat speakers, since they avoid feedback.
 > To avoid hearing yourself twice, turn off your interface's Direct Monitor, don't run an external amp sim or IR, and send a clean DI signal.
