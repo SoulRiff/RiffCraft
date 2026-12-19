@@ -1015,10 +1015,10 @@ class SongServiceTest {
         assertEquals("denied", move(other, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now + 1000));
         assertEquals(new Vec3(1, 0, 2), song().tracks().get(0).offset());
         assertNull(move(MEMBER, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now + 2000), "本人可以");
-        assertEquals(new Vec3(1.5, 0, 2), song().tracks().get(0).offset());
+        assertEquals(new Vec3(0.5, 0, 2), song().tracks().get(0).offset(), "朝北：玩家的右 = −X");
         assertNull(move(LEADER, t, 0, -1, 1, net.minecraft.core.Direction.EAST, now + 3000), "队长可以改全部");
         TrackMeta m = song().tracks().get(0);
-        assertEquals(new Vec3(2.0, 0, 2), m.offset(), "朝东的台面：前方 = +X");
+        assertEquals(new Vec3(0.0, 0, 2), m.offset(), "朝东：远离玩家（↑）= −X");
         assertEquals(60f, m.yaw());
     }
 
@@ -1046,7 +1046,7 @@ class SongServiceTest {
         sent.clear();
         assertNull(move(MEMBER, t, 0, 1, -1, net.minecraft.core.Direction.SOUTH, 100_000));
         assertFalse(sent.isEmpty(), "附近玩家收到新状态（刻录读的也是这份）");
-        assertEquals(new Vec3(1, 0, 1.5), song().tracks().get(0).offset(), "朝南的台面：台面坐标往后 = −Z");
+        assertEquals(new Vec3(1, 0, 2.5), song().tracks().get(0).offset(), "朝南：↓（朝玩家）= +Z");
         assertEquals(30f, song().tracks().get(0).yaw());
     }
 

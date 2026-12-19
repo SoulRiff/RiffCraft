@@ -219,7 +219,7 @@ public class RecordingDeskScreen extends Screen {
         refresh(DeskClient.nowMs());
     }
 
-    /** 站位键 → {dx, dz, dyaw}：台面坐标里的半格步数（→ = 台面右边，↑ = 台面前方）和 15° 步数（顺时针为正）。 */
+    /** 站位键 → {dx, dz, dyaw}：玩家视角（站在台面正面看向录音台）的半格步数（→ = 玩家的右，↑ = 远离玩家）和 15° 步数（顺时针为正）。 */
     private static final Map<String, int[]> MOVES = Map.of(
             "move_left", new int[]{-1, 0, 0}, "move_right", new int[]{1, 0, 0},
             "move_up", new int[]{0, -1, 0}, "move_down", new int[]{0, 1, 0},
