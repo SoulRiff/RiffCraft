@@ -1,0 +1,26 @@
+{
+  "display": {
+    "icon": {
+      "id": "riffcraft:recording_desk"
+    },
+    "title": {
+      "translate": "advancements.riffcraft.guide.first_track.title"
+    },
+    "description": {
+      "translate": "advancements.riffcraft.guide.first_track.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "parent": "riffcraft:guide/plugged_in",
+  "criteria": {
+    "done": {
+      "trigger": "riffcraft:milestone",
+      "conditions": {
+        "id": "track_recorded"
+      }
+    }
+  }
+}
