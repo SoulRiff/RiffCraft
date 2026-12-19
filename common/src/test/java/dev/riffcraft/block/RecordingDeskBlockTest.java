@@ -91,4 +91,11 @@ class RecordingDeskBlockTest {
         assertTrue(songs.register(DESK, id, 0).ok(), "the song can be registered again when the chunk reloads");
         assertEquals(PLACER, song().leader());
     }
+
+    /** 配对判定的纯逻辑：不潜行或点的不是录音台都不配对。（录音台实例要方块引导，这里只测否定分支。） */
+    @Test
+    void guitarPairingNeedsSneakAndDesk() {
+        assertFalse(RecordingDeskBlock.pairsOnUse(true, null));
+        assertFalse(RecordingDeskBlock.pairsOnUse(false, null));
+    }
 }

@@ -3,23 +3,22 @@ package dev.riffcraft.block;
 import com.mojang.serialization.MapCodec;
 import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
-import dev.riffcraft.item.GuitarItem;
-import dev.riffcraft.signal.CableType;
-import dev.riffcraft.signal.Jack;
-import dev.riffcraft.signal.SignalGraph;
-import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.phys.Vec3;
 import dev.riffcraft.block.multi.Cells;
 import dev.riffcraft.block.multi.MultiblockBlock;
 import dev.riffcraft.block.multi.MultiblockRules;
 import dev.riffcraft.block.multi.MultiblockShape;
-import dev.riffcraft.jam.song.SongService;
+import dev.riffcraft.item.GuitarItem;
 import dev.riffcraft.jam.song.SongService.DeskKey;
+import dev.riffcraft.jam.song.SongService;
+import dev.riffcraft.signal.CableType;
+import dev.riffcraft.signal.Jack;
+import dev.riffcraft.signal.SignalGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -36,6 +35,7 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
@@ -50,7 +50,7 @@ import java.util.UUID;
  * 只有主格（cell 0）有方块实体，歌的 DeskKey 就是主格坐标；任一格右键都转发到主格。
  * 放置者成为队长；拆掉时歌移到 orphaned/。红石（只看主格）：上升沿 = 播放，下降沿 = 停止，不受权限限制。
  * 录音台也是吉他信号链的终点（JackHost，插口在主格背面）：乐器线 / 跳线接 IN，音箱线接 SPEAKER_IN；
- * 潜行 + 手持吉他右键 = 无线配对（写 WIRELESS_PAIR，和无线接收器同一组件）。
+ * 潜行 + 吉他右键 = 无线配对（写 WIRELESS_PAIR，和无线接收器同一组件），由 GuitarItem.useOn 处理（原版潜行持物不走方块的 use）。
  * 右键：服务端保证有歌并把当前状态立即发给这个玩家；客户端打开操作面板（RecordingDeskScreen，不用容器菜单）。
  * 方块状态 playing / rec 只在主格上有意义（multipart 按它们换灯），由服务器在状态变化时改。
  * J2 的单格旧存档：方块实体没有 multi 标记，载入后主格检查一次，能长成整套就补上其余三格，否则保持只有主格（构建者决定 13）。
@@ -156,19 +156,6 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         BlockPos main = main(state, pos);
-        // 潜行 + 手持吉他右键 = 和录音台无线配对（原版潜行持物时只走 useWithoutItem）；不潜行照常开面板
-        if (player.isSecondaryUseActive()) {
-            ItemStack guitar = player.getOffhandItem().getItem() instanceof GuitarItem ? player.getOffhandItem()
-                    : player.getMainHandItem().getItem() instanceof GuitarItem ? player.getMainHandItem() : ItemStack.EMPTY;
-            if (!guitar.isEmpty()) {
-                if (!level.isClientSide) {
-                    guitar.set(ModRegistry.WIRELESS_PAIR.get(), main.immutable());
-                    level.playSound(null, main, SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.BLOCKS, 0.5f, 1.6f);
-                    player.displayClientMessage(Component.translatable("message.riffcraft.desk_paired"), true);
-                }
-                return InteractionResult.sidedSuccess(level.isClientSide);
-            }
-        }
         if (level.isClientSide) {
             dev.riffcraft.client.ClientAccess.openRecordingDesk(main);
         } else if (level.getBlockEntity(main) instanceof RecordingDeskBlockEntity be) {
@@ -177,6 +164,17 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
             if (songs != null) songs.sendState(DeskKey.of(level, main), player.getUUID());   // 不等补发，面板马上有内容
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    /** 吉他 useOn 是否该配对录音台：潜行 + 点的是录音台（纯逻辑，测试直接调）。 */
+    public static boolean pairsOnUse(boolean sneaking, Block clicked) { return sneaking && clicked instanceof RecordingDeskBlock; }
+
+    /** 把吉他和录音台主格配对（服务端调用）。 */
+    public static void pair(Level level, BlockState state, BlockPos pos, Player player, ItemStack guitar) {
+        BlockPos main = main(state, pos);
+        guitar.set(ModRegistry.WIRELESS_PAIR.get(), main.immutable());
+        level.playSound(null, main, SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.BLOCKS, 0.5f, 1.6f);
+        player.displayClientMessage(Component.translatable("message.riffcraft.desk_paired"), true);
     }
 
     // ───────────── 插口（JackHost）：录音台是信号链的终点，插口在主格背面 ─────────────

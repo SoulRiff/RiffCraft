@@ -10,6 +10,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -19,6 +21,17 @@ import java.util.List;
  * 潜行右键效果器板或箱头：插线连接。潜行右键空气：拔掉所有线。
  */
 public class GuitarItem extends Item {
+    /** 潜行右键录音台 = 配对（原版潜行持物时不走方块自己的右键，所以放在物品这边）。 */
+    @Override
+    public InteractionResult useOn(UseOnContext ctx) {
+        Level level = ctx.getLevel();
+        var state = level.getBlockState(ctx.getClickedPos());
+        Player player = ctx.getPlayer();
+        if (player == null || !dev.riffcraft.block.RecordingDeskBlock.pairsOnUse(player.isSecondaryUseActive(), state.getBlock())) return super.useOn(ctx);
+        if (!level.isClientSide) dev.riffcraft.block.RecordingDeskBlock.pair(level, state, ctx.getClickedPos(), player, ctx.getItemInHand());
+        return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
     private final boolean acoustic;
     /** 目录条目；旧版物品（guitar_st 等）为 null。 */
     private final dev.riffcraft.catalog.GuitarEntry entry;
