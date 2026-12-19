@@ -429,8 +429,10 @@ class DiscServiceBurnTest {
 
     @Test
     void burnOpIsLast() {
+        // 线上传的是序号：J2 的 14 个之后先是 BURN（Task 7），再是 SET_CREDITS（Task 13，§19），新操作只能接在后面
         Op[] ops = Op.values();
-        assertEquals(Op.BURN, ops[ops.length - 1], "new ops go at the end (wire ordinal)");
+        assertEquals(14, Op.BURN.ordinal(), "BURN keeps its wire ordinal");
+        assertEquals(Op.SET_CREDITS, ops[ops.length - 1], "new ops go at the end (wire ordinal)");
         assertTrue(SongPayloads.Op.BURN.ordinal() > SongPayloads.Op.REMOVE_MEMBER.ordinal());
     }
 }

@@ -122,7 +122,7 @@ class RecordingDeskLayoutTest {
     void mainViewHasNoForeignControls() throws IOException {
         // 搬进"更多"抽屉的和别处（K 菜单、效果器、鼓机、刻录机、个人设置）的功能都不在主界面上
         List<String> gone = List.of("name_box", "export", "band", "add", "remove", "clear", "burn", "credits", "members", "rename");
-        List<String> foreign = List.of("device", "input_gain", "gain", "latency", "tone", "effect", "amp", "drum", "riffsong",
+        List<String> foreign = List.of("device", "input_gain", "gain", "latency", "tone", "effect", "amplifier", "pedal", "drum", "riffsong",
                 "import", "others_volume", "knob");
         for (RecordingDeskLayout l : everyLayout(panel())) {
             for (String k : l.controls().keySet()) {

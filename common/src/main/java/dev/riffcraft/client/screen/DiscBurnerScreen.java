@@ -285,7 +285,7 @@ public class DiscBurnerScreen extends Screen {
                 : tr(heldStack().is(ModRegistry.MASTER_DISC.get()) ? "disc_invalid" : "disc_none"));
         for (PanelKey k : swatches) k.active = disc;
         Component block = importBlock();
-        importKey.active = block == null && fixture == null;
+        importKey.active = block == null;   // 截图夹具里也照常显示（pressImport 在夹具下什么都不发）
         importKey.setLabel(block == null ? tr("import_hint") : block);
     }
 
