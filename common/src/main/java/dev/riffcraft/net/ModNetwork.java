@@ -66,6 +66,8 @@ public final class ModNetwork {
         // 自由站位录音：接入声明（C2S）和预留位状态（S2C），同样可选
         n.toServerOptional(SongPayloads.DeskLink.TYPE, SongPayloads.DeskLink.CODEC,
                 (m, p) -> SongServerSink.current().onDeskLink(m, p));
+        n.toServerOptional(SongPayloads.MoveProjection.TYPE, SongPayloads.MoveProjection.CODEC,
+                (m, p) -> SongServerSink.current().onMoveProjection(m, p));
         n.toClientOptional(SongPayloads.ArmState.TYPE, SongPayloads.ArmState.CODEC,
                 m -> SongClientSink.current().onArmState(m));
         // J3 刻录机：导出（服务器分块下发 .riffsong）和 §19 标签颜色；可选频道

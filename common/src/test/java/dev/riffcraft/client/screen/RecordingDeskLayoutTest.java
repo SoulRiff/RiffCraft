@@ -103,6 +103,25 @@ class RecordingDeskLayoutTest {
     }
 
     @Test
+    void moveKeysSitInTheBottomBar() throws IOException {
+        for (RecordingDeskLayout l : everyLayout(panel())) {
+            String at = at(l);
+            Rect add = l.get("add_track");
+            Rect last = null;
+            for (String k : RecordingDeskLayout.MOVE_KEYS) {
+                Rect r = l.get(k);
+                assertEquals(add.y(), r.y(), at + " " + k + " on the bottom bar row");
+                assertTrue(r.x() > add.right(), at + " " + k + " after add_track");
+                assertTrue(l.get("rows").bottom() <= r.y(), at + " " + k + " below the track list");
+                if (last != null) assertTrue(r.x() >= last.right(), at + " " + k + " after the previous key");
+                last = r;
+            }
+            // 翻页数字（"1/2"，约 17 像素宽）画在 prev 左边 4 像素，键不能压到它
+            assertTrue(last.right() <= l.get("prev").x() - 4 - 17, at + " move keys clear the page number");
+        }
+    }
+
+    @Test
     void compactPixelSizes() throws IOException {
         RecordingDeskLayout l = RecordingDeskLayout.compute(panel(), 1920, 1080, 2);
         for (String k : List.of("rew", "play", "rec", "metro", "mute0", "solo0", "delete0")) {

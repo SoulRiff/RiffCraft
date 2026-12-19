@@ -352,6 +352,32 @@ public final class SongPayloads {
     }
 
     /**
+     * 客户端 → 服务端：调整某条音轨投影的站位（录音台面板的方向键）。dx、dz 是半格步数、dyaw 是 15° 步数，各为 −1 / 0 / 1，
+     * 以台面朝向为参照（见 ProjectionMove）；reset 留给唱机（恢复录音时的站位），录音台不接。
+     */
+    public record MoveProjection(BlockPos pos, UUID track, int dx, int dz, int dyaw, boolean reset) implements CustomPacketPayload {
+        public static final Type<MoveProjection> TYPE = new Type<>(RiffCraft.id("move_projection"));
+        public static final StreamCodec<ByteBuf, MoveProjection> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    writeUuid(b, m.track);
+                    b.writeByte(m.dx);
+                    b.writeByte(m.dz);
+                    b.writeByte(m.dyaw);
+                    b.writeBoolean(m.reset);
+                },
+                b -> guard(() -> new MoveProjection(BlockPos.STREAM_CODEC.decode(b), readUuid(b), b.readByte(), b.readByte(), b.readByte(),
+                        b.readBoolean())));
+
+        public MoveProjection {
+            Objects.requireNonNull(pos);
+            Objects.requireNonNull(track);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /**
      * 服务端 → 客户端：玩家自己的预留位状态。pos 为 {@link BlockPos#ZERO} 且 reserved = false 表示没有预留位；
      * busyByOther = 同一台录音台上别人正在录（黄点）。
      */

@@ -58,7 +58,9 @@ import java.util.function.Supplier;
  */
 public class RecordingDeskScreen extends Screen {
     /** 截图夹具（{@code test/ScreenShots}）：固定的输入状态、一打开就展开抽屉、固定的电平表读数。平时为 null。 */
-    public record Fixture(InputStatus input, boolean drawerOpen, float[] meters, boolean linked) {}
+    public record Fixture(InputStatus input, boolean drawerOpen, float[] meters, boolean linked, int selectedTrack) {
+        public Fixture(InputStatus input, boolean drawerOpen, float[] meters, boolean linked) { this(input, drawerOpen, meters, linked, -1); }
+    }
 
     /** 旋钮 / 推子停手这么久才发命令（服务器每人每秒最多 10 条命令）。 */
     private static final long DEBOUNCE_MS = 150;
@@ -90,6 +92,10 @@ public class RecordingDeskScreen extends Screen {
     private Sheet sheet = Sheet.NONE;
 
     private PanelKey rec, play, rew, metro, more, done, prev, next, addTrack, addRec;
+    /** 选中的音轨（点名字那一格选中，再点取消）；选中时底栏出现站位键，见 {@link RecordingDeskLayout#MOVE_KEYS}。 */
+    private UUID selected;
+    private boolean selectedFromFixture;
+    private final Map<String, PanelKey> moveKeys = new java.util.LinkedHashMap<>();
     private StepKnob tempo, bars;
     private final PanelKey[] mute = new PanelKey[RecordingDeskLayout.ROWS];
     private final PanelKey[] solo = new PanelKey[RecordingDeskLayout.ROWS];
@@ -200,12 +206,39 @@ public class RecordingDeskScreen extends Screen {
         }
         // 浮层在后面加：点击按添加顺序找，后加的不会被底下的控件抢走（底下的控件在浮层打开时也隐藏）
         addRec = addRenderableWidget(new PanelKey(layout.addMenu().get("add_rec"), tr("add_rec"), this::pressAddRec));
+        moveKeys.clear();
+        for (String k : RecordingDeskLayout.MOVE_KEYS) {
+            int[] d = MOVES.get(k);
+            moveKeys.put(k, addRenderableWidget(new PanelKey(layout.get(k), tr(k), () -> sendMove(d[0], d[1], d[2]))));
+        }
         drawerKeys.clear();
         for (String item : DeskDrawer.ITEMS) {
             drawerKeys.put(item, addRenderableWidget(new PanelKey(layout.drawer().get(item), tr("drawer." + item), () -> pressDrawer(item))));
         }
         buildSheet();
         refresh(DeskClient.nowMs());
+    }
+
+    /** 站位键 → {dx, dz, dyaw}：台面坐标里的半格步数（→ = 台面右边，↑ = 台面前方）和 15° 步数（顺时针为正）。 */
+    private static final Map<String, int[]> MOVES = Map.of(
+            "move_left", new int[]{-1, 0, 0}, "move_right", new int[]{1, 0, 0},
+            "move_up", new int[]{0, -1, 0}, "move_down", new int[]{0, 1, 0},
+            "rot_ccw", new int[]{0, 0, -1}, "rot_cw", new int[]{0, 0, 1});
+
+    private static final Map<String, String[]> MOVE_GLYPHS = Map.of(
+            "move_left", new String[]{"00100", "01000", "11111", "01000", "00100"},
+            "move_right", new String[]{"00100", "00010", "11111", "00010", "00100"},
+            "move_up", new String[]{"00100", "01110", "10101", "00100", "00100"},
+            "move_down", new String[]{"00100", "00100", "10101", "01110", "00100"},
+            // 旋转键没有手画的点阵：直接印 ↺ ↻（原版字体里有），见 drawKeyText
+            "rot_ccw", new String[]{}, "rot_cw", new String[]{});
+
+    /** 发一步站位调整；越界、没权限由服务器静默拒绝。 */
+    private void sendMove(int dx, int dz, int dyaw) {
+        if (selected == null) return;
+        var net = Platform.get().network();
+        if (!net.serverAccepts(SongPayloads.MoveProjection.TYPE)) return;
+        net.sendToServer(new SongPayloads.MoveProjection(pos, selected, dx, dz, dyaw, false));
     }
 
     private PanelKey key(String name, Component label, Runnable onPress) {
@@ -318,6 +351,7 @@ public class RecordingDeskScreen extends Screen {
             for (int i = 0; i < RecordingDeskLayout.ROWS; i++) showRow(i, false);
             for (PanelKey k : drawerKeys.values()) k.visible = k.active = false;
             addRec.visible = false;
+            for (PanelKey k : moveKeys.values()) k.visible = k.active = false;
             return;
         }
         Song song = st.song();
@@ -369,6 +403,16 @@ public class RecordingDeskScreen extends Screen {
             faders[i].sync(t.volume());
         }
 
+        if (fixture != null && fixture.selectedTrack() >= 0 && !selectedFromFixture && fixture.selectedTrack() < song.tracks().size()) {
+            selected = song.tracks().get(fixture.selectedTrack()).id();   // 截图夹具：直接选中某条
+            selectedFromFixture = true;
+        }
+        TrackMeta sel = selected == null ? null : song.tracks().stream().filter(t -> t.id().equals(selected)).findFirst().orElse(null);
+        if (sel == null) selected = null;   // 选中的音轨被删了
+        for (PanelKey k : moveKeys.values()) {
+            k.visible = sel != null && !overlay;
+            k.active = sel != null && c.volume(sel);   // 权限同音量：本人的音轨，队长全部
+        }
         int blanks = blankDiscs();
         boolean exportReady = !WavExport.busy() && !song.tracks().isEmpty() && missingTracks(st) == 0;
         for (String item : DeskDrawer.ITEMS) {
@@ -788,6 +832,16 @@ public class RecordingDeskScreen extends Screen {
         g.drawString(font, fit(tr("more").getString(), m.w() - 12), m.x() + 10, m.y() + 2, INK, false);
         Rect a = layout.get("add_track");
         g.drawString(font, fit(tr("add_track").getString(), a.w() - 14), a.x() + 11, a.y() + 2, addTrack.active ? INK : INK_DIM, false);
+        for (var e : moveKeys.entrySet()) {
+            if (!e.getValue().visible) continue;
+            Rect r = layout.get(e.getKey());
+            String[] glyph = MOVE_GLYPHS.get(e.getKey());
+            drawCap(g, r, 0xFF5A5C64, 0xFF7C7E86, 0xFF34363C, glyph, (r.w() - 5) / 2, 0xFFE2E2DC);
+            if (glyph.length == 0) {
+                String ch = e.getKey().equals("rot_cw") ? "\u21BB" : "\u21BA";
+                g.drawString(font, ch, r.x() + (r.w() - font.width(ch)) / 2, r.y() + 1, 0xFFE2E2DC, false);
+            }
+        }
         SongState st = state();
         if (st != null) {
             int pages = Math.max(1, (st.song().tracks().size() + RecordingDeskLayout.ROWS - 1) / RecordingDeskLayout.ROWS);
@@ -814,6 +868,10 @@ public class RecordingDeskScreen extends Screen {
                 g.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom() - 1, BAY_DIM);
                 g.drawString(font, Integer.toString(idx + 1), name.x() + 3, name.y() + 1, 0x5A5C62, false);
                 continue;
+            }
+            if (t.id().equals(selected)) {
+                Rect row = new Rect(layout.get("rows").x(), name.y() - 2, layout.get("rows").w(), RecordingDeskLayout.ROW_H);
+                g.renderOutline(row.x() + 1, row.y() + 1, row.w() - 2, row.h() - 2, 0xFFE8C66A);
             }
             Rect head = layout.row("head", i);
             PlayerFaceRenderer.draw(g, skin(t.recorder()), head.x() + 1, head.y() + 1, 8);
@@ -976,7 +1034,22 @@ public class RecordingDeskScreen extends Screen {
                 return true;
             }
         }
+        if (layout != null && button == 0 && sheet == Sheet.NONE && !drawerOpen && !addMenuOpen && selectTrackAt(mx, my)) return true;
         return super.mouseClicked(mx, my, button);
+    }
+
+    /** 点音轨行的名字区：选中这条（再点取消）。 */
+    private boolean selectTrackAt(double mx, double my) {
+        SongState st = state();
+        if (st == null) return false;
+        for (int i = 0; i < RecordingDeskLayout.ROWS; i++) {
+            TrackMeta t = trackAt(st.song(), i);
+            if (t == null || !layout.row("name", i).contains(mx, my)) continue;
+            selected = t.id().equals(selected) ? null : t.id();
+            refresh(DeskClient.nowMs());
+            return true;
+        }
+        return false;
     }
 
     @Override

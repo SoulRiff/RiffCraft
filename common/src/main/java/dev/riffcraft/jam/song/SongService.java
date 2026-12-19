@@ -606,6 +606,29 @@ public final class SongService implements SongServerSink {
         return r;
     }
 
+    /**
+     * 录音台面板调整某条投影的站位（挪半格 / 转 15°）。权限同音量（本人的音轨，队长全部）；越过 MAX_OFFSET 拒绝。
+     * deskFacing 是录音台主格的朝向（调用方从方块读）。@return null = 执行了；否则是拒绝原因。
+     */
+    public String moveTrack(Actor a, PlayerView v, SongPayloads.MoveProjection m, Direction deskFacing, long now) {
+        clock = now;
+        if (!rates(a.id()).commands.allow(now)) return RATE_LIMITED;
+        if (v == null || !v.online()) return "offline";
+        Desk d = desks.get(new DeskKey(v.dim(), m.pos()));
+        if (d == null) return "no desk";
+        if (d.kind == SongSource.PLAYER) return READ_ONLY;
+        if (!within(d, v, NEAR_RANGE)) return "too far";
+        if (m.reset()) return "no reset on desk";
+        if (!SongPermissions.allowed(d.song, a.id(), a.op(), Op.VOLUME, m.track())) return "denied";
+        TrackMeta t = m.track() == null ? null : find(d.song, m.track());
+        if (t == null) return "no such track";
+        Optional<TrackMeta> moved = ProjectionMove.apply(t, m.dx(), m.dz(), m.dyaw(), deskFacing);
+        if (moved.isEmpty()) return "offset too far";
+        String r = editTrack(d, m.track(), x -> moved.get());
+        if (r == null) broadcast(d);
+        return r;
+    }
+
     /** 刻录：没有音轨、有人在录（预备拍和上传中也算）、出口没装、本人冷却中都拒绝，然后交给刻录出口。 */
     private String burn(Desk d, Actor a, long now) {
         if (d.song.tracks().isEmpty()) return DiscService.NOTHING_TO_BURN;
@@ -1357,6 +1380,11 @@ public final class SongService implements SongServerSink {
 
     @Override public void onUploadChunk(TrackUploadChunk msg, ServerPlayer p) {
         logRejected("upload chunk", p, uploadChunk(actorOf(p), msg, nowMs()));
+    }
+
+    @Override public void onMoveProjection(SongPayloads.MoveProjection msg, ServerPlayer p) {
+        Direction facing = deskFacing(p.serverLevel(), msg.pos());   // 面板发的是主格坐标，和命令一样
+        logRejected("move projection", p, moveTrack(actorOf(p), viewOf(p), msg, facing, nowMs()));
     }
 
     @Override public void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {

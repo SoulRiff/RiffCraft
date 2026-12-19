@@ -65,11 +65,11 @@ public final class ScreenShots {
     private static long t0;
     private static Path songsDir;
 
-    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "hud-armed"};
+    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "desk-move", "hud-armed"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
     static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
-    /** 18 个界面 × GUI 缩放 2、3 = 36 张。 */
+    /** 19 个界面 × GUI 缩放 2、3 = 38 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -117,7 +117,8 @@ public final class ScreenShots {
         InputStatus in = name.equals("desk-no-input") ? InputStatus.DISCONNECTED : InputStatus.CONNECTED;
         if (name.equals("hud-armed")) return new HudBackdrop();
         boolean linked = !name.equals("desk-connect-first");   // 其余截图都当作已接入
-        return new RecordingDeskScreen(deskPos, new RecordingDeskScreen.Fixture(in, name.equals("desk-drawer"), ShotFixtures.meters(tracks), linked));
+        return new RecordingDeskScreen(deskPos, new RecordingDeskScreen.Fixture(in, name.equals("desk-drawer"), ShotFixtures.meters(tracks), linked,
+                name.equals("desk-move") ? 1 : -1));   // desk-move：选中第二条音轨，底栏出现站位键
     }
 
     /** hud-armed 的背景：什么都不画，让世界和左下角的 HUD 点露出来。 */
@@ -138,6 +139,7 @@ public final class ScreenShots {
         return switch (name) {
             case "desk-recording", "desk-recording-other" -> 5;
             case "desk-no-input" -> 2;
+            case "desk-move" -> 7;   // 两页：翻页数字也在底栏，看站位键有没有压到它
             default -> 3;
         };
     }

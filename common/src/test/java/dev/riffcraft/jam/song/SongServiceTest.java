@@ -987,6 +987,69 @@ class SongServiceTest {
         assertEquals(-1, song().startedAtServerMs());
     }
 
+    // ---------- 站位调整（录音台面板方向键） ----------
+
+    /** 成员 MEMBER 录一条音轨（偏移 (1,0,2)、yaw 45），返回它的 id。 */
+    UUID memberTrack() {
+        long end = recordToUploading(MEMBER, 1000);
+        Payload p = payload(100);
+        UUID id = UUID.randomUUID();
+        assertNull(upload(MEMBER, begin(id, p, 48000, new byte[0]), p, end + 10));
+        return id;
+    }
+
+    String move(Actor a, UUID track, int dx, int dz, int dyaw, net.minecraft.core.Direction facing, long now) {
+        return svc.moveTrack(a, views.get(a.id()), new SongPayloads.MoveProjection(DESK.pos(), track, dx, dz, dyaw, false), facing, now);
+    }
+
+    @Test
+    void moveTrackPermissions() {
+        newSong();
+        UUID t = memberTrack();
+        long now = 100_000;
+        Actor other = new Actor(new UUID(0, 9), "Other", false);
+        views.put(other.id(), view(NEAR, true));
+        assertEquals("denied", move(OUTSIDER, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now));
+        // 另一个乐队成员：改不了别人的音轨
+        assertNull(cmd(LEADER, new SongCommand(DESK.pos(), Op.ADD_MEMBER, other.id(), 0, 0, 0f, false, ""), now));
+        assertEquals("denied", move(other, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now + 1000));
+        assertEquals(new Vec3(1, 0, 2), song().tracks().get(0).offset());
+        assertNull(move(MEMBER, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now + 2000), "本人可以");
+        assertEquals(new Vec3(1.5, 0, 2), song().tracks().get(0).offset());
+        assertNull(move(LEADER, t, 0, -1, 1, net.minecraft.core.Direction.EAST, now + 3000), "队长可以改全部");
+        TrackMeta m = song().tracks().get(0);
+        assertEquals(new Vec3(2.0, 0, 2), m.offset(), "朝东的台面：前方 = +X");
+        assertEquals(60f, m.yaw());
+    }
+
+    @Test
+    void moveTrackRejectsOutOfRangeAndUnknown() {
+        newSong();
+        UUID t = memberTrack();
+        long now = 100_000;
+        // 一直往 +X 挪到 MAX_OFFSET 附近再越界：被拒，偏移不变
+        for (int i = 0; i < 80; i++) move(MEMBER, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now += 200);
+        Vec3 edge = song().tracks().get(0).offset();
+        assertTrue(edge.length() <= SongService.MAX_OFFSET);
+        assertEquals("offset too far", move(MEMBER, t, 1, 0, 0, net.minecraft.core.Direction.NORTH, now += 200));
+        assertEquals(edge, song().tracks().get(0).offset());
+        assertEquals("no such track", move(LEADER, UUID.randomUUID(), 1, 0, 0, net.minecraft.core.Direction.NORTH, now += 200));
+        assertEquals("no reset on desk", svc.moveTrack(LEADER, views.get(LEADER.id()),
+                new SongPayloads.MoveProjection(DESK.pos(), t, 0, 0, 0, true), net.minecraft.core.Direction.NORTH, now += 200));
+    }
+
+    @Test
+    void moveTrackBroadcastsAndPersists() {
+        newSong();
+        UUID t = memberTrack();
+        nearby.add(LEADER.id());
+        sent.clear();
+        assertNull(move(MEMBER, t, 0, 1, -1, net.minecraft.core.Direction.SOUTH, 100_000));
+        assertFalse(sent.isEmpty(), "附近玩家收到新状态（刻录读的也是这份）");
+        assertEquals(new Vec3(1, 0, 1.5), song().tracks().get(0).offset(), "朝南的台面：台面坐标往后 = −Z");
+        assertEquals(30f, song().tracks().get(0).yaw());
+    }
+
     // ---------- 终审修复：往在放的歌里录，预备拍也要留出提前量 ----------
 
     @Test

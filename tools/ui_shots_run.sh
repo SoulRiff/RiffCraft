@@ -1,5 +1,5 @@
 #!/bin/bash
-# 界面截图冒烟（macOS，Fabric 开发环境）：本机一个专用服务器 + 一个开发客户端，全自动拍录音台、刻录机、设置向导界面的 36 张截图。
+# 界面截图冒烟（macOS，Fabric 开发环境）：本机一个专用服务器 + 一个开发客户端，全自动拍录音台、刻录机、设置向导界面的 38 张截图。
 #
 #   tools/ui_shots_run.sh <输出目录>
 #   例：tools/ui_shots_run.sh /tmp/ui1
@@ -7,12 +7,12 @@
 # 流程（仿照 tools/mp_latency_run.sh）：run-mac.sh 编译并导出运行类路径 → 在 run/ 启动服务器（EULA 已由用户为本地开发服务器同意，
 # online-mode=false；世界放在 <输出目录>/universe，不碰 run/world）→ 启动客户端 RcShots（-Driffcraft.test.role=sender
 # -Driffcraft.test.shots=true，窗口 1280 × 720，游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
-# → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 36"。
+# → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 38"。
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: ui_shots_run.sh <outdir>}"
 PORT=25565
-EXPECT=36
+EXPECT=38
 JAVA="$HOME/.jdks/jdk-21.0.13.1+2/Contents/Home/bin/java"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
