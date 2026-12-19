@@ -3,6 +3,7 @@ package dev.riffcraft.platform.neoforge;
 import dev.riffcraft.platform.MenuWithPosFactory;
 import dev.riffcraft.platform.Reg;
 import dev.riffcraft.platform.RegistryHelper;
+import net.minecraft.advancements.CriterionTrigger;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -39,6 +40,7 @@ final class NeoForgeRegistryHelper implements RegistryHelper {
     private final DeferredRegister<EntityType<?>> entities;
     private final DeferredRegister<CreativeModeTab> tabs;
     private final DeferredRegister<MenuType<?>> menus;
+    private final DeferredRegister<CriterionTrigger<?>> triggers;
 
     NeoForgeRegistryHelper(String modId) {
         this.modId = modId;
@@ -49,6 +51,7 @@ final class NeoForgeRegistryHelper implements RegistryHelper {
         entities = register(Registries.ENTITY_TYPE);
         tabs = register(Registries.CREATIVE_MODE_TAB);
         menus = register(Registries.MENU);
+        triggers = register(Registries.TRIGGER_TYPE);
     }
 
     private <T> DeferredRegister<T> register(ResourceKey<? extends Registry<T>> key) {
@@ -94,6 +97,10 @@ final class NeoForgeRegistryHelper implements RegistryHelper {
 
     @Override public Reg<CreativeModeTab> tab(String id, Supplier<CreativeModeTab> factory) {
         return reg(tabs.register(id, factory));
+    }
+
+    @Override public <T extends CriterionTrigger<?>> Reg<T> trigger(String id, Supplier<T> factory) {
+        return reg(triggers.register(id, factory));
     }
 
     @Override public <M extends AbstractContainerMenu> Reg<MenuType<M>> menuWithPos(String id, MenuWithPosFactory<M> factory) {

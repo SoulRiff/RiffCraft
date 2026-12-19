@@ -290,6 +290,7 @@ public final class ModRegistry {
     /** 触发本类与吉他目录的静态注册（须在各加载器触发注册之前调用）。 */
     public static void register() {
         dev.riffcraft.item.CatalogItems.init();
+        dev.riffcraft.guide.GuideTriggers.init();
     }
 
     private ModRegistry() {}

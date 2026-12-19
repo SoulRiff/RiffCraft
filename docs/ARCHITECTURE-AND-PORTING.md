@@ -88,6 +88,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | 功能 | NeoForge 1.21.1 用法 | Fabric 对应 | 备注 |
 |---|---|---|---|
 | 注册 | `DeferredRegister`（方块、物品、方块实体、菜单、数据组件、实体、创造标签页） | `Registry.register` + 初始化入口 | 物品 id 不变即可兼容存档 |
+| 进度触发器注册 | `DeferredRegister<CriterionTrigger<?>>`（`Registries.TRIGGER_TYPE`，`RegistryHelper.trigger`） | `Registry.register(BuiltInRegistries.TRIGGER_TYPES, …)` | 自定义触发器 `riffcraft:milestone`，条件只有 `id` |
 | 数据组件 | `DataComponentType.builder().persistent(codec).networkSynchronized(streamCodec)` | 同（原版 API） | 1.20.5 以前没有组件，要改回 NBT |
 | 网络包 | `RegisterPayloadHandlersEvent`、`CustomPacketPayload` + `StreamCodec` | `PayloadTypeRegistry` + `ServerPlayNetworking/ClientPlayNetworking` | 包结构可原样复用 |
 | 菜单（效果器板） | `IMenuTypeExtension.create`（额外数据：方块位置 + 槽位数） | `ExtendedScreenHandlerType` | |
