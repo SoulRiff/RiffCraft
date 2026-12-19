@@ -498,7 +498,7 @@ cd tools && python3 -m unittest models.test_outlines models.test_raster models.t
 RiffCraft 的新手引导（按 L 的 RiffCraft 进度标签页、K 菜单里的设置向导）有两处对附属模组开放：
 
 **物品标签 `#riffcraft:guitars`**（内置文件 `data/riffcraft/tags/item/guitars.json`）
-- 引导里"手里拿着吉他"的判断走这个标签，而不是具体物品列表。
+- "第一把吉他"进度（`minecraft:inventory_changed`）用这个标签判断背包里有没有吉他。弹奏本身（以及 `first_note`）仍然要求物品是 `GuitarItem`，只加标签不能让别的物品弹出声音。
 - 附属模组用普通的数据标签把自己的吉他物品追加进去：在自己的模组（或数据包）里放同名的 `data/riffcraft/tags/item/guitars.json`，写 `"replace": false`：
 ```json
 {
