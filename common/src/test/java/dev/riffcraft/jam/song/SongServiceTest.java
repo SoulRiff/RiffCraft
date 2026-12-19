@@ -290,6 +290,44 @@ class SongServiceTest {
         assertEquals(SongService.RATE_LIMITED, send5(MEMBER, hb));
     }
 
+    @Test
+    void deskLinkAtValidatesBeforeReadingTheBlock() {
+        newSong();
+        var hb = SongPayloads.LinkOp.HEARTBEAT;
+        int[] reads = {0};
+        java.util.function.Function<BlockPos, DeskKey> resolve = pos -> { reads[0]++; return DESK; };
+        // 太远：不看区块、不读方块
+        BlockPos far = new BlockPos(500, 64, 0);
+        assertEquals("too far to link", svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, far,
+                () -> { reads[0] += 100; return true; }, resolve, hb, 1000));
+        assertEquals(0, reads[0]);
+        // 没载入：不读方块
+        assertEquals("not loaded", svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, DESK.pos(), () -> false, resolve, hb, 1000));
+        assertEquals(0, reads[0]);
+        // 限速在最前面：用完配额后连距离都不查
+        for (int i = 0; i < 4; i++) svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, DESK.pos(), () -> true, resolve, hb, 2000);
+        int before = reads[0];
+        assertEquals(SongService.RATE_LIMITED, svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, DESK.pos(), () -> true, resolve, hb, 2000));
+        assertEquals(before, reads[0]);
+        // 通过：读一次方块并接入
+        assertNull(svc.deskLinkAt(OUTSIDER, views.get(OUTSIDER.id()), true, DESK.pos(), () -> true, resolve, hb, 3000));
+        assertEquals(DESK, svc.links().linked(OUTSIDER.id()).orElseThrow());
+        assertEquals("not a desk", svc.deskLinkAt(LEADER, views.get(LEADER.id()), true, DESK.pos(), () -> true, p -> null, hb, 3000));
+    }
+
+    @Test
+    void cancelMidTakeAbandons() {
+        newSong();
+        arm(MEMBER, 1000);
+        assertNull(rawCmd(MEMBER, Op.RECORD, 1000));
+        tick(1000 + LEAD + BAR);
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
+        assertNull(svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, SongPayloads.LinkOp.CANCEL, 1000 + LEAD + BAR + 10));
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+        assertTrue(song().tracks().isEmpty());
+        assertTrue(svc.links().reservation(MEMBER.id()).isEmpty());
+    }
+
     private String send5(Actor a, SongPayloads.LinkOp op) {
         String r = null;
         for (int i = 0; i < 5; i++) r = svc.deskLink(a, views.get(a.id()), true, DESK, op, 2000);

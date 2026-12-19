@@ -1119,6 +1119,27 @@ public final class SongService implements SongServerSink {
     public String deskLink(Actor a, PlayerView v, boolean holdingGuitar, DeskKey key, SongPayloads.LinkOp op, long now) {
         clock = now;
         if (!rates(a.id()).links.allow(now)) return RATE_LIMITED;
+        return applyLink(a, v, holdingGuitar, key, op, now);
+    }
+
+    /**
+     * 真服务器的入口：先限速，再看客户端给的位置离玩家够不够近（RECORD_RANGE + 1）、区块是否已载入，
+     * 通过后才 resolve（读方块状态，可能触发区块加载，所以必须在前面几步之后）。resolve 返回 null = 不是录音台。
+     */
+    public String deskLinkAt(Actor a, PlayerView v, boolean holdingGuitar, BlockPos pos, java.util.function.BooleanSupplier loaded,
+                             Function<BlockPos, DeskKey> resolve, SongPayloads.LinkOp op, long now) {
+        clock = now;
+        if (!rates(a.id()).links.allow(now)) return RATE_LIMITED;
+        if (v == null || !v.online()) return "offline";
+        double r = RECORD_RANGE + 1;
+        if (v.pos().distanceToSqr(Vec3.atCenterOf(pos)) > r * r) return "too far to link";
+        if (!loaded.getAsBoolean()) return "not loaded";
+        DeskKey key = resolve.apply(pos);
+        if (key == null) return "not a desk";
+        return applyLink(a, v, holdingGuitar, key, op, now);
+    }
+
+    private String applyLink(Actor a, PlayerView v, boolean holdingGuitar, DeskKey key, SongPayloads.LinkOp op, long now) {
         if (v == null || !v.online()) return "offline";
         switch (op) {
             case HEARTBEAT -> {
@@ -1140,6 +1161,11 @@ public final class SongService implements SongServerSink {
                 return r;
             }
             case CANCEL -> {
+                Desk d = desks.get(key);
+                if (d != null && a.id().equals(d.recorder)
+                        && (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING)) {
+                    fail(d, "recorder cancelled the reservation");   // 进行中的这条先作废
+                }
                 links.cancel(a.id());
                 sendArm(a.id());
                 return null;
@@ -1334,14 +1360,13 @@ public final class SongService implements SongServerSink {
     }
 
     @Override public void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {
-        BlockState st = p.level().getBlockState(msg.pos());
-        if (!(st.getBlock() instanceof RecordingDeskBlock)) {
-            logRejected("desk link " + msg.op(), p, "not a desk");
-            return;
-        }
-        DeskKey key = DeskKey.of(p.level(), RecordingDeskBlock.main(st, msg.pos()));
-        logRejected("desk link " + msg.op(), p,
-                deskLink(actorOf(p), viewOf(p), holdsGuitar(p), key, msg.op(), nowMs()));
+        var level = p.level();
+        logRejected("desk link " + msg.op(), p, deskLinkAt(actorOf(p), viewOf(p), holdsGuitar(p), msg.pos(),
+                () -> level.isLoaded(msg.pos()),
+                pos -> {
+                    BlockState st = level.getBlockState(pos);
+                    return st.getBlock() instanceof RecordingDeskBlock ? DeskKey.of(level, RecordingDeskBlock.main(st, pos)) : null;
+                }, msg.op(), nowMs()));
     }
 
     /** 副手或主手拿着吉他。 */
