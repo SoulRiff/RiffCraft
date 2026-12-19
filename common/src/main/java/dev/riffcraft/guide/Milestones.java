@@ -13,6 +13,8 @@ public final class Milestones {
     public static final String DISC_BURNED = "disc_burned";
     public static final String DISC_PLAYED = "disc_played";
     public static final String BAND_MEMBER = "band_member";
+    /** 第一次被服务器接受有效的录音台接入声明（服务端发放，不在客户端上报的允许列表里）。 */
+    public static final String DESK_CONNECTED = "desk_connected";
 
     /** 服务端唯一的客户端上报闸门。 */
     public static final MilestoneGate GATE = new MilestoneGate();

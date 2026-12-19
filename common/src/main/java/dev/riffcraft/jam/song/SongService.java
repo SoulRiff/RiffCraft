@@ -80,8 +80,8 @@ import java.util.function.UnaryOperator;
  * RECORDING = 录音起点；UPLOADING = 录音结束；IDLE = -1。录音长度恒为一轮（歌的 loopSamples）。
  */
 public final class SongService implements SongServerSink {
-    /** 录音者必须在录音台中心这么多格内（含边界）。 */
-    public static final double RECORD_RANGE = 16;
+    /** 接入 / 开录 / 录音中：录音者必须在录音台中心这么多格内（含边界）。客户端用 RecordingDeskBlock.LINK_RANGE，同值、各自独立。 */
+    public static final double RECORD_RANGE = 32;
     /** 广播状态 / 下发音轨 / 接受命令的范围（格）。 */
     public static final double NEAR_RANGE = 64;
     public static final long UPLOAD_TIMEOUT_MS = 30_000;
@@ -99,7 +99,7 @@ public final class SongService implements SongServerSink {
     public static final long BURN_COOLDOWN_MS = 3000;
     /** 皮肤 PNG 上限：只收 64×64 或 64×32、≤ 16 KB。 */
     public static final int MAX_SKIN_BYTES = 16384;
-    /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格。 */
+    /** 投影偏移（录音开始时录音者相对录音台的位置）的合理上限：录音范围再放宽 2 格（= 34）。 */
     public static final double MAX_OFFSET = RECORD_RANGE + 2;
     /** 每隔多久检查一次"新走进 64 格的玩家"并补发状态。 */
     static final long SYNC_INTERVAL_MS = 500;
@@ -200,6 +200,7 @@ public final class SongService implements SongServerSink {
         final RateLimiter commands = new RateLimiter(10, 1000);
         final RateLimiter chunks = new RateLimiter(40, 1000);
         final RateLimiter requests = new RateLimiter(20, 1000);
+        final RateLimiter links = new RateLimiter(4, 1000);
         /** 下一次允许刻录的服务器毫秒。 */
         long nextBurn = Long.MIN_VALUE;
     }
@@ -213,6 +214,12 @@ public final class SongService implements SongServerSink {
     private final Map<DeskKey, Parked> parked = new HashMap<>();
     private final Map<UUID, Rates> rates = new HashMap<>();
     private final Map<UUID, Upload> uploads = new HashMap<>();   // 按玩家：每人同时只能有一个上传
+    /** 最近一次入口给的服务器毫秒（接入心跳的时钟：测试里的 now 都是参数传进来的）。 */
+    private long clock;
+    /** 玩家和录音台的接入 / 预留位（只在内存里）。 */
+    private final DeskLinks links = new DeskLinks(() -> clock);
+    /** 上次发给每个玩家的 ArmState（没有 = 没预留位）；没变化就不重发。 */
+    private final Map<UUID, SongPayloads.ArmState> armSent = new HashMap<>();
     /** 本次运行里已经重定过开始时刻的歌（见类注释"重启"）。 */
     private final Set<UUID> rebased = new HashSet<>();
     private final TrackServer tracks;
@@ -372,6 +379,8 @@ public final class SongService implements SongServerSink {
     private BurnHook burnHook;
     /** 新手指南里程碑出口（UUID 对应的在线玩家，id）；服务器启动时装上，测试里默认什么都不做。 */
     private java.util.function.BiConsumer<UUID, String> milestone = (u, id) -> {};
+    /** 测试用：换里程碑出口。 */
+    void milestone(java.util.function.BiConsumer<UUID, String> sink) { milestone = sink; }
     private DiscStore discs;
     /** 唱片服务（刻录机导出等）；唱片库打不开时为 null。 */
     private DiscService discService;
@@ -457,6 +466,9 @@ public final class SongService implements SongServerSink {
             return;
         }
         abandon(d);
+        List<UUID> reserved = links.reservedPlayers(key);
+        links.deskRemoved(key);
+        for (UUID p : reserved) sendArm(p);
         SongPayloads.SongRemoved gone = new SongPayloads.SongRemoved(key.pos());
         for (UUID p : out.nearby(key)) out.send(p, gone);
         desks.remove(key);
@@ -535,6 +547,7 @@ public final class SongService implements SongServerSink {
 
     /** @return null = 执行了；否则是拒绝原因。 */
     public String command(Actor a, PlayerView v, SongCommand c, long now) {
+        clock = now;
         if (!rates(a.id()).commands.allow(now)) return RATE_LIMITED;
         if (v == null || !v.online()) return "offline";
         Desk d = desks.get(new DeskKey(v.dim(), c.pos()));
@@ -624,6 +637,8 @@ public final class SongService implements SongServerSink {
         SongLimits lim = limits.get();
         String limit = lim.recordProblem(s);
         if (limit != null) return limit;
+        if (!links.linked(a.id()).filter(d.key::equals).isPresent()) return "not linked";
+        if (!links.reservation(a.id()).filter(d.key::equals).isPresent()) return "no reservation";
 
         long bar = s.barMs();
         double loopMs = s.loopMs();
@@ -696,6 +711,7 @@ public final class SongService implements SongServerSink {
     // ───────────── 上传 ─────────────
 
     public String uploadBegin(Actor a, PlayerView v, TrackUploadBegin m, long now) {
+        clock = now;
         if (!rates(a.id()).chunks.allow(now)) return RATE_LIMITED;
         if (uploads.containsKey(a.id())) return "upload already in flight";
         Desk d = v == null ? null : desks.get(new DeskKey(v.dim(), m.pos()));
@@ -793,8 +809,11 @@ public final class SongService implements SongServerSink {
             return "io error";
         }
         d.song = next;
+        UUID recorder = d.recorder;
         endTake(d);   // 成功：开录时定下的开始时刻保留
+        links.cancel(recorder);   // 预留位用掉了
         broadcast(d);
+        sendArm(recorder);
         publishPlaying();   // 音轨数变了
         RiffEvents.TRACK_RECORDED.post(new TrackRecordedEvent(levels.apply(d.key.dim()), d.key.pos(), d.songId,
                 new RecordedTrack(meta.id(), meta.recorder(), meta.recorderName(), meta.samples()), meta.recorder()));
@@ -851,6 +870,7 @@ public final class SongService implements SongServerSink {
     void wallClock(Supplier<Instant> clock) { wallClock = clock; }
 
     public void tick(long now, Function<UUID, PlayerView> players) {
+        clock = now;
         if (nextPurge == Long.MIN_VALUE) {
             nextPurge = now + PURGE_INTERVAL_MS;
         } else if (now >= nextPurge) {
@@ -890,6 +910,10 @@ public final class SongService implements SongServerSink {
                 fail(d, "recorder left the desk");
                 return;
             }
+            if (!links.linked(d.recorder).filter(d.key::equals).isPresent()) {
+                fail(d, "recorder lost the desk link");   // 拔线 / 心跳丢了：这条作废，预留位保留
+                return;
+            }
             if (!v.playing()) {
                 fail(d, "recorder stopped playing");
                 return;
@@ -918,6 +942,8 @@ public final class SongService implements SongServerSink {
         rates.remove(player);
         uploads.remove(player);
         tracks.forget(player);
+        links.forget(player);
+        armSent.remove(player);
         for (Desk d : desks.values()) if (player.equals(d.recorder)) fail(d, "recorder disconnected");
     }
 
@@ -1059,6 +1085,67 @@ public final class SongService implements SongServerSink {
             for (UUID p : near) out.send(p, st);
         }
         d.seen = new HashSet<>(near);
+        for (UUID p : links.reservedPlayers(d.key)) sendArm(p);   // 录音阶段变了：有预留位的人的点跟着变
+    }
+
+    /** 玩家自己的预留位状态；busyByOther = 这台录音台上别人在录。 */
+    private SongPayloads.ArmState armOf(UUID p) {
+        DeskKey k = links.reservation(p).orElse(null);
+        if (k == null) return SongPayloads.ArmState.NONE;
+        Desk d = desks.get(k);
+        boolean busy = d != null && d.phase != RecordingPhase.IDLE && d.recorder != null && !d.recorder.equals(p);
+        return new SongPayloads.ArmState(k.pos(), true, busy);
+    }
+
+    /** 状态和上次发的不一样才发。 */
+    private void sendArm(UUID p) {
+        SongPayloads.ArmState now = armOf(p);
+        if (now.equals(armSent.getOrDefault(p, SongPayloads.ArmState.NONE))) return;
+        if (now.equals(SongPayloads.ArmState.NONE)) armSent.remove(p); else armSent.put(p, now);
+        out.send(p, now);
+    }
+
+    /** 玩家的接入 / 预留位表（测试直接用它建立接入状态）。 */
+    public DeskLinks links() { return links; }
+
+    /** 测试用：把接入心跳的时钟拨到 now（真服务器里每个入口都会自己更新）。 */
+    void clock(long now) { clock = now; }
+
+    /**
+     * 处理一条接入声明（调用方已把 pos 解析成录音台主格的 key，并检查了方块是录音台）。
+     * holdingGuitar = 玩家手持吉他（副手或主手）。HEARTBEAT 要在 RECORD_RANGE 内且手持吉他。
+     * @return null = 接受；否则拒绝原因。
+     */
+    public String deskLink(Actor a, PlayerView v, boolean holdingGuitar, DeskKey key, SongPayloads.LinkOp op, long now) {
+        clock = now;
+        if (!rates(a.id()).links.allow(now)) return RATE_LIMITED;
+        if (v == null || !v.online()) return "offline";
+        switch (op) {
+            case HEARTBEAT -> {
+                if (!holdingGuitar) return "no guitar";
+                if (!v.dim().equals(key.dim()) || v.pos().distanceToSqr(key.center()) > RECORD_RANGE * RECORD_RANGE) return "too far to link";
+                if (links.link(a.id(), key)) milestone.accept(a.id(), dev.riffcraft.guide.Milestones.DESK_CONNECTED);
+                return null;
+            }
+            case DISCONNECT -> {
+                links.unlink(a.id());
+                return null;
+            }
+            case RESERVE -> {
+                Desk d = desks.get(key);
+                if (d == null) return "no desk";
+                if (d.kind == SongSource.PLAYER) return READ_ONLY;
+                String r = links.reserve(a.id(), key, d.song.tracks().size(), limits.get().maxTracks());
+                sendArm(a.id());
+                return r;
+            }
+            case CANCEL -> {
+                links.cancel(a.id());
+                sendArm(a.id());
+                return null;
+            }
+        }
+        return null;
     }
 
     private void syncNewcomers(Desk d) {
@@ -1244,6 +1331,23 @@ public final class SongService implements SongServerSink {
 
     @Override public void onUploadChunk(TrackUploadChunk msg, ServerPlayer p) {
         logRejected("upload chunk", p, uploadChunk(actorOf(p), msg, nowMs()));
+    }
+
+    @Override public void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {
+        BlockState st = p.level().getBlockState(msg.pos());
+        if (!(st.getBlock() instanceof RecordingDeskBlock)) {
+            logRejected("desk link " + msg.op(), p, "not a desk");
+            return;
+        }
+        DeskKey key = DeskKey.of(p.level(), RecordingDeskBlock.main(st, msg.pos()));
+        logRejected("desk link " + msg.op(), p,
+                deskLink(actorOf(p), viewOf(p), holdsGuitar(p), key, msg.op(), nowMs()));
+    }
+
+    /** 副手或主手拿着吉他。 */
+    private static boolean holdsGuitar(ServerPlayer p) {
+        return p.getOffhandItem().getItem() instanceof dev.riffcraft.item.GuitarItem
+                || p.getMainHandItem().getItem() instanceof dev.riffcraft.item.GuitarItem;
     }
 
     @Override public void onTrackRequest(TrackRequest msg, ServerPlayer p) {

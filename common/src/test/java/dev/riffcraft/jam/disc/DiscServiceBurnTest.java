@@ -208,6 +208,8 @@ class DiscServiceBurnTest {
     void rejectedDuringCountInRecordingAndUploading() throws IOException {
         service(discs());
         deskSong(1);
+        svc.links().link(MEMBER.id(), DESK);   // 开录需要接入 + 预留位
+        assertNull(svc.links().reserve(MEMBER.id(), DESK, 0, 8));
         assertNull(svc.command(MEMBER, views.get(MEMBER.id()), SongCommand.of(DESK.pos(), Op.RECORD), 1000));
         assertEquals(RecordingPhase.COUNT_IN, svc.phase(DESK));
         assertEquals(DiscService.BUSY, burn(LEADER, 1001));
@@ -226,6 +228,7 @@ class DiscServiceBurnTest {
     long advanceUntil(RecordingPhase phase, long from) {
         for (long t = from; t < from + 60_000; t += 50) {
             svc.tick(t, views::get);
+            svc.links().link(MEMBER.id(), DESK);   // 客户端的心跳
             if (svc.phase(DESK) == phase) return t;
         }
         fail("never reached " + phase);

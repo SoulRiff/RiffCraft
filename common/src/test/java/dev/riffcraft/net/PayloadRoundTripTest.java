@@ -157,19 +157,31 @@ class PayloadRoundTripTest {
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
                 m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request",
-                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk", m + "milestone"),
+                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk", m + "milestone", m + "desk_link"),
                 Set.copyOf(n.toServer));
-        assertEquals(17, n.toServer.size(), "ids must be unique");
+        assertEquals(18, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
                 m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
-                m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
+                m + "arm_state", m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
                 m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
                 m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk",
                 m + "disc_import_begin", m + "disc_import_chunk", m + "burner_state", m + "disc_import_result",
-                m + "milestone"), n.optional);
+                m + "milestone", m + "desk_link", m + "arm_state"), n.optional);
+    }
+
+    @Test
+    void deskLinkAndArmStateRoundTrip() {
+        for (SongPayloads.LinkOp op : SongPayloads.LinkOp.values()) roundTrip(SongPayloads.DeskLink.CODEC, new SongPayloads.DeskLink(DESK, op));
+        roundTrip(SongPayloads.ArmState.CODEC, new SongPayloads.ArmState(DESK, true, false));
+        roundTrip(SongPayloads.ArmState.CODEC, new SongPayloads.ArmState(DESK, true, true));
+        roundTrip(SongPayloads.ArmState.CODEC, SongPayloads.ArmState.NONE);
+        ByteBuf bad = Unpooled.buffer();
+        BlockPos.STREAM_CODEC.encode(bad, DESK);
+        net.minecraft.network.VarInt.write(bad, 99);
+        assertThrows(io.netty.handler.codec.DecoderException.class, () -> SongPayloads.DeskLink.CODEC.decode(bad));
     }
 
     @Test

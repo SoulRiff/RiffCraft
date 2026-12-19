@@ -8,6 +8,7 @@ public interface SongClientSink {
     default void onRemoved(SongPayloads.SongRemoved msg) {}
     default void onDataBegin(SongPayloads.TrackDataBegin msg) {}
     default void onDataChunk(SongPayloads.TrackDataChunk msg) {}
+    default void onArmState(SongPayloads.ArmState msg) {}
 
     static SongClientSink current() { return Holder.sink; }
 

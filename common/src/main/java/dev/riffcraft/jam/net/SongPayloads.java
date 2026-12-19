@@ -328,6 +328,53 @@ public final class SongPayloads {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
+    // ───────────── 自由站位录音：接入 / 预留位 ─────────────
+
+    /** 接入声明的操作：心跳（每 2 秒，声明"我的链终点是这台录音台"）、断开、建预留位、取消预留位。 */
+    public enum LinkOp { HEARTBEAT, DISCONNECT, RESERVE, CANCEL }
+
+    /** 客户端 → 服务端：对录音台 pos 的接入声明。服务端限速、校验距离 / 手持吉他 / 方块。 */
+    public record DeskLink(BlockPos pos, LinkOp op) implements CustomPacketPayload {
+        public static final Type<DeskLink> TYPE = new Type<>(RiffCraft.id("desk_link"));
+        public static final StreamCodec<ByteBuf, DeskLink> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    VarInt.write(b, m.op.ordinal());
+                },
+                b -> guard(() -> new DeskLink(BlockPos.STREAM_CODEC.decode(b), readEnum(b, LinkOp.values(), "link op"))));
+
+        public DeskLink {
+            Objects.requireNonNull(pos);
+            Objects.requireNonNull(op);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /**
+     * 服务端 → 客户端：玩家自己的预留位状态。pos 为 {@link BlockPos#ZERO} 且 reserved = false 表示没有预留位；
+     * busyByOther = 同一台录音台上别人正在录（黄点）。
+     */
+    public record ArmState(BlockPos pos, boolean reserved, boolean busyByOther) implements CustomPacketPayload {
+        public static final Type<ArmState> TYPE = new Type<>(RiffCraft.id("arm_state"));
+        public static final StreamCodec<ByteBuf, ArmState> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    b.writeBoolean(m.reserved);
+                    b.writeBoolean(m.busyByOther);
+                },
+                b -> guard(() -> new ArmState(BlockPos.STREAM_CODEC.decode(b), b.readBoolean(), b.readBoolean())));
+
+        /** 没有预留位。 */
+        public static final ArmState NONE = new ArmState(BlockPos.ZERO, false, false);
+
+        public ArmState {
+            Objects.requireNonNull(pos);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
     // ───────────── C2S：命令 ─────────────
 
     /**

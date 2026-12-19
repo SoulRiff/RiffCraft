@@ -13,6 +13,7 @@ public interface SongServerSink {
     default void onUploadBegin(SongPayloads.TrackUploadBegin msg, ServerPlayer p) {}
     default void onUploadChunk(SongPayloads.TrackUploadChunk msg, ServerPlayer p) {}
     default void onTrackRequest(SongPayloads.TrackRequest msg, ServerPlayer p) {}
+    default void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {}
 
     static SongServerSink current() { return Holder.sink; }
 

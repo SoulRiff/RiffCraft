@@ -281,10 +281,10 @@ class RiffSongFileTest {
     }
 
     @Test
-    void rejectsOffsetBeyond18() {
-        rejects(oneTrackWith("[1.5,0.0,-2.0]", "[18.5,0.0,0.0]"), "bad_field");
-        rejects(oneTrackWith("[1.5,0.0,-2.0]", "[13.0,0.0,13.0]"), "bad_field");
-        assertDoesNotThrow(() -> RiffSongFile.read(oneTrackWith("[1.5,0.0,-2.0]", "[18.0,0.0,0.0]")));
+    void rejectsOffsetBeyond34() {
+        rejects(oneTrackWith("[1.5,0.0,-2.0]", "[34.5,0.0,0.0]"), "bad_field");
+        rejects(oneTrackWith("[1.5,0.0,-2.0]", "[25.0,0.0,25.0]"), "bad_field");
+        assertDoesNotThrow(() -> RiffSongFile.read(oneTrackWith("[1.5,0.0,-2.0]", "[34.0,0.0,0.0]")));
         rejects(oneTrackWith("[1.5,0.0,-2.0]", "[1.5,0.0]"), "bad_field");
         rejects(oneTrackWith("[1.5,0.0,-2.0]", "[1.5,0.0,0.0,0.0]"), "bad_field");
     }

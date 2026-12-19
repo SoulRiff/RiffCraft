@@ -75,10 +75,31 @@ class SongServiceTest {
         return id;
     }
 
-    String cmd(Actor a, SongCommand c, long now) { return svc.command(a, views.get(a.id()), c, now); }
-    String cmd(Actor a, Op op, long now) { return cmd(a, SongCommand.of(DESK.pos(), op), now); }
+    /** 已经接入的人：tick 时替他们续心跳（客户端每 2 秒声明一次，测试里一次推进好几秒）。 */
+    final Set<UUID> linkedPlayers = new java.util.LinkedHashSet<>();
 
-    void tick(long now) { svc.tick(now, views::get); }
+    /** 接入录音台 + 建预留位（不经过 RECORD 命令）；预留失败（轨数满）时静默，由后面的命令报真正的原因。 */
+    void arm(Actor a, long now) {
+        svc.clock(now);
+        svc.links().link(a.id(), DESK);
+        svc.links().reserve(a.id(), DESK, song().tracks().size(), limits.maxTracks());
+        linkedPlayers.add(a.id());
+    }
+
+    String cmd(Actor a, SongCommand c, long now) {
+        if (c.op() == Op.RECORD) arm(a, now);   // 开录需要先接入 + 预留位：已有测试默认已经就位
+        return rawCmd(a, c, now);
+    }
+    String cmd(Actor a, Op op, long now) { return cmd(a, SongCommand.of(DESK.pos(), op), now); }
+    /** 不补接入 / 预留位的命令。 */
+    String rawCmd(Actor a, Op op, long now) { return svc.command(a, views.get(a.id()), SongCommand.of(DESK.pos(), op), now); }
+    String rawCmd(Actor a, SongCommand c, long now) { return svc.command(a, views.get(a.id()), c, now); }
+
+    void tick(long now) {
+        svc.clock(now);
+        for (UUID id : linkedPlayers) svc.links().link(id, DESK);
+        svc.tick(now, views::get);
+    }
 
     Song song() { return svc.songAt(DESK).orElseThrow(); }
 
@@ -172,12 +193,135 @@ class SongServiceTest {
         assertNotNull(cmd(LEADER, Op.RECORD, 1000 + LEAD + BAR + 1), "busy while recording too");
     }
 
+    // ---------- 自由站位录音：接入 + 预留位 ----------
+
+    @Test
+    void recordNeedsLinkAndReservation() {
+        newSong();
+        assertEquals("not linked", rawCmd(MEMBER, Op.RECORD, 1000));
+        svc.links().link(MEMBER.id(), DESK);
+        assertEquals("no reservation", rawCmd(MEMBER, Op.RECORD, 1000));
+        assertNull(svc.links().reserve(MEMBER.id(), DESK, 0, 8));
+        assertNull(rawCmd(MEMBER, Op.RECORD, 1000));
+        assertEquals(RecordingPhase.COUNT_IN, svc.phase(DESK));
+    }
+
+    @Test
+    void secondArmedPlayerWaits() {
+        newSong();
+        arm(MEMBER, 1000);
+        arm(LEADER, 1000);
+        assertNull(rawCmd(MEMBER, Op.RECORD, 1000));
+        assertEquals("busy", rawCmd(LEADER, Op.RECORD, 1001));
+        assertEquals(DESK, svc.links().reservation(LEADER.id()).orElseThrow(), "B keeps the reservation");
+        assertEquals(MEMBER.id(), svc.recorder(DESK));
+    }
+
+    @Test
+    void disconnectMidTakeAbandons() {
+        newSong();
+        arm(MEMBER, 1000);
+        assertNull(rawCmd(MEMBER, Op.RECORD, 1000));
+        svc.tick(1000 + LEAD + BAR, views::get);   // 录音中（心跳刚好还没过期）
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK));
+        svc.tick(1000 + 5001, views::get);   // 5 秒没有续心跳
+        assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
+        assertTrue(song().tracks().isEmpty());
+        assertEquals(DESK, svc.links().reservation(MEMBER.id()).orElseThrow(), "reservation stays");
+    }
+
+    @Test
+    void recordRangeIs32() {
+        newSong();
+        views.put(MEMBER.id(), view(new Vec3(0.5 + 31, 64.5, 0.5), true));
+        assertNull(cmd(MEMBER, Op.RECORD, 1000));
+        assertNull(cmd(MEMBER, Op.STOP_RECORD, 1001));
+        views.put(MEMBER.id(), view(new Vec3(0.5 + 33, 64.5, 0.5), true));
+        assertEquals("too far to record", cmd(MEMBER, Op.RECORD, 1002));
+    }
+
+    @Test
+    void reservationClearedAfterCommit() {
+        newSong();
+        long end = recordToUploading(MEMBER, 1000);
+        assertTrue(svc.links().reservation(MEMBER.id()).isPresent());
+        Payload p = payload(100);
+        assertNull(upload(MEMBER, begin(UUID.randomUUID(), p, 48000, new byte[0]), p, end + 10));
+        assertEquals(1, song().tracks().size());
+        assertTrue(svc.links().reservation(MEMBER.id()).isEmpty());
+    }
+
+    @Test
+    void armStateFollowsReservationAndPhase() {
+        newSong();
+        arm(MEMBER, 1000);
+        arm(LEADER, 1000);
+        sent.clear();
+        // 经过服务的入口建预留位：发 ArmState
+        svc.links().cancel(MEMBER.id());
+        assertNull(svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, SongPayloads.LinkOp.RESERVE, 1100));
+        assertEquals(new SongPayloads.ArmState(DESK.pos(), true, false), lastArm(MEMBER.id()));
+        assertNull(svc.deskLink(LEADER, views.get(LEADER.id()), true, DESK, SongPayloads.LinkOp.RESERVE, 1100));
+        // 成员开录：队长的点变黄，成员自己不是
+        assertNull(rawCmd(MEMBER, Op.RECORD, 1200));
+        assertEquals(new SongPayloads.ArmState(DESK.pos(), true, true), lastArm(LEADER.id()));
+        assertEquals(new SongPayloads.ArmState(DESK.pos(), true, false), lastArm(MEMBER.id()));
+        // 取消预留位：回到"没有"
+        assertNull(svc.deskLink(LEADER, views.get(LEADER.id()), true, DESK, SongPayloads.LinkOp.CANCEL, 1300));
+        assertEquals(SongPayloads.ArmState.NONE, lastArm(LEADER.id()));
+    }
+
+    SongPayloads.ArmState lastArm(UUID to) {
+        SongPayloads.ArmState r = null;
+        for (Sent s : sent) if (s.to().equals(to) && s.msg() instanceof SongPayloads.ArmState a) r = a;
+        return r;
+    }
+
+    @Test
+    void heartbeatChecksDistanceGuitarAndRate() {
+        newSong();
+        var hb = SongPayloads.LinkOp.HEARTBEAT;
+        assertEquals("no guitar", svc.deskLink(MEMBER, views.get(MEMBER.id()), false, DESK, hb, 1000));
+        views.put(MEMBER.id(), view(new Vec3(40, 64, 0), true));
+        assertEquals("too far to link", svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, hb, 1000));
+        views.put(MEMBER.id(), view(NEAR, true));
+        assertNull(svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, hb, 1000));
+        assertEquals(DESK, svc.links().linked(MEMBER.id()).orElseThrow());
+        assertEquals(SongService.RATE_LIMITED, send5(MEMBER, hb));
+    }
+
+    private String send5(Actor a, SongPayloads.LinkOp op) {
+        String r = null;
+        for (int i = 0; i < 5; i++) r = svc.deskLink(a, views.get(a.id()), true, DESK, op, 2000);
+        return r;
+    }
+
+    @Test
+    void firstHeartbeatGrantsDeskConnectedOnce() {
+        newSong();
+        List<String> granted = new ArrayList<>();
+        svc.milestone((id, m) -> granted.add(id + ":" + m));
+        var hb = SongPayloads.LinkOp.HEARTBEAT;
+        svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, hb, 1000);
+        svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, hb, 3000);
+        assertEquals(List.of(MEMBER.id() + ":desk_connected"), granted);
+    }
+
+    @Test
+    void orphanedDeskDropsReservations() {
+        newSong();
+        arm(MEMBER, 1000);
+        svc.orphan(DESK);
+        assertTrue(svc.links().reservation(MEMBER.id()).isEmpty());
+        assertTrue(svc.links().linked(MEMBER.id()).isEmpty());
+    }
+
     @Test
     void recordRequiresNearAndPlaying() {
         newSong();
         views.put(MEMBER.id(), view(NEAR, false));
         assertNotNull(cmd(MEMBER, Op.RECORD, 1000));
-        views.put(MEMBER.id(), view(new Vec3(20, 64, 0), true));
+        views.put(MEMBER.id(), view(new Vec3(40, 64, 0), true));
         assertNotNull(cmd(MEMBER, Op.RECORD, 1000));
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
     }
@@ -332,14 +476,14 @@ class SongServiceTest {
     }
 
     @Test
-    void abandonsOnLeave16() {
+    void abandonsOnLeave32() {
         newSong();
         assertNull(cmd(MEMBER, Op.RECORD, 1000));
         tick(1000 + LEAD + BAR);
-        views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 16.4), true));
+        views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 32.4), true));
         tick(1000 + LEAD + BAR + 50);
-        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK), "16 blocks is still inside");
-        views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 16.6), true));
+        assertEquals(RecordingPhase.RECORDING, svc.phase(DESK), "32 blocks is still inside");
+        views.put(MEMBER.id(), view(new Vec3(0.5, 64.5, 32.6), true));
         tick(1000 + LEAD + BAR + 100);
         assertEquals(RecordingPhase.IDLE, svc.phase(DESK));
         assertNull(cmd(LEADER, Op.RECORD, 5000));
