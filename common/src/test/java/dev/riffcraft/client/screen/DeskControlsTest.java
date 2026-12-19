@@ -205,4 +205,17 @@ class DeskControlsTest {
         assertFalse(new DeskControls(idle(s), MEMBER).credits());
         assertFalse(new DeskControls(idle(s), OUTSIDER).credits());
     }
+
+    @Test void recActionReserveCancelStop() {
+        DeskControls idle = new DeskControls(idle(song(false)), MEMBER);
+        assertEquals(DeskControls.RecAction.NONE, idle.recAction(false, false));
+        assertEquals(DeskControls.RecAction.RESERVE, idle.recAction(true, false));
+        assertEquals(DeskControls.RecAction.CANCEL, idle.recAction(true, true));
+        DeskControls mine = new DeskControls(new SongState(POS, song(false), MEMBER, RecPhase.RECORDING, 0), MEMBER);
+        assertEquals(DeskControls.RecAction.STOP, mine.recAction(true, true));
+        DeskControls other = new DeskControls(new SongState(POS, song(false), MEMBER2, RecPhase.RECORDING, 0), MEMBER);
+        assertEquals(DeskControls.RecAction.NONE, other.recAction(true, false));
+        assertEquals(DeskControls.RecAction.CANCEL, other.recAction(true, true));
+        assertEquals(DeskControls.RecAction.NONE, new DeskControls(idle(song(false)), OUTSIDER).recAction(true, false));
+    }
 }

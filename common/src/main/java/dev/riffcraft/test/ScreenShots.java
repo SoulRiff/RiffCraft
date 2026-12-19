@@ -12,7 +12,9 @@ import dev.riffcraft.jam.client.DeskStates;
 import dev.riffcraft.jam.clock.ClockClient;
 import dev.riffcraft.jam.disc.DiscPayloads;
 import dev.riffcraft.jam.disc.MasterDisc;
+import dev.riffcraft.jam.net.SongPayloads;
 import dev.riffcraft.jam.net.SongPayloads.RecPhase;
+import dev.riffcraft.jam.record.ArmClient;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
 import dev.riffcraft.jam.song.Song;
 import net.minecraft.client.Minecraft;
@@ -63,11 +65,11 @@ public final class ScreenShots {
     private static long t0;
     private static Path songsDir;
 
-    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer"};
+    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "hud-armed"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
     static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
-    /** 15 个界面 × GUI 缩放 2、3 = 30 张。 */
+    /** 18 个界面 × GUI 缩放 2、3 = 36 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -113,7 +115,16 @@ public final class ScreenShots {
     private static Screen deskScreen(String name) {
         int tracks = trackCount(name);
         InputStatus in = name.equals("desk-no-input") ? InputStatus.DISCONNECTED : InputStatus.CONNECTED;
-        return new RecordingDeskScreen(deskPos, new RecordingDeskScreen.Fixture(in, name.equals("desk-drawer"), ShotFixtures.meters(tracks)));
+        if (name.equals("hud-armed")) return new HudBackdrop();
+        boolean linked = !name.equals("desk-connect-first");   // 其余截图都当作已接入
+        return new RecordingDeskScreen(deskPos, new RecordingDeskScreen.Fixture(in, name.equals("desk-drawer"), ShotFixtures.meters(tracks), linked));
+    }
+
+    /** hud-armed 的背景：什么都不画，让世界和左下角的 HUD 点露出来。 */
+    private static final class HudBackdrop extends Screen {
+        HudBackdrop() { super(net.minecraft.network.chat.Component.empty()); }
+
+        @Override public void renderBackground(net.minecraft.client.gui.GuiGraphics g, int mx, int my, float pt) { }
     }
 
     private static Screen burnerScreen(String name) {
@@ -159,7 +170,7 @@ public final class ScreenShots {
         }
         Shot shot = plan.get(index);
         mc.getToasts().clear();      // 只在截图冒烟里：不要原版的"无法验证聊天消息"、社交教程之类的提示挡住画面
-        if (shot.name().startsWith("desk")) DeskStates.CLIENT.put(deskState(shot.name()), DeskClient.nowMs());
+        if (shot.name().startsWith("desk") || shot.name().startsWith("hud")) putDeskState(shot.name());
         if (ticks - shotTick < SETTLE_TICKS) return false;
         if (mc.screen == null || mc.screen.getClass() != shot.screen().get().getClass()) {
             failed = true;
@@ -178,6 +189,13 @@ public final class ScreenShots {
         return finish(mc, failed ? "FAILED some screens closed early" : "ok " + taken);
     }
 
+    /** 录音台状态 + 自己的预留位状态（只有 desk-armed / hud-armed 有预留位，HUD 点才会出现）。 */
+    private static void putDeskState(String name) {
+        DeskStates.CLIENT.put(deskState(name), DeskClient.nowMs());
+        boolean armed = name.equals("desk-armed") || name.equals("hud-armed");
+        ArmClient.onArmState(armed ? new SongPayloads.ArmState(deskPos, true, false) : SongPayloads.ArmState.NONE);
+    }
+
     private static void next(Minecraft mc, List<Shot> plan, int i) {
         index = i;
         Shot shot = plan.get(i);
@@ -185,7 +203,7 @@ public final class ScreenShots {
         mc.resizeDisplay();
         t0 = ClockClient.SYNC.synced() ? ClockClient.SYNC.serverNowMs(System.nanoTime()) : 100_000L;
         mc.setScreen(shot.screen().get());
-        if (shot.name().startsWith("desk")) DeskStates.CLIENT.put(deskState(shot.name()), DeskClient.nowMs());
+        if (shot.name().startsWith("desk") || shot.name().startsWith("hud")) putDeskState(shot.name());
         shotTick = ticks;
     }
 

@@ -142,6 +142,7 @@ public final class ClientAudio {
 
     public static void stop() {
         playing = false;
+        connectedDesk = java.util.Optional.empty();
         smoothedLevel = 0f;
         lastConfig = ChainConfig.DRY;
         ENGINE.setConfig(ChainConfig.DRY);   // 之后"测试输入"用干净信号，不会沿用上次的延迟/混响

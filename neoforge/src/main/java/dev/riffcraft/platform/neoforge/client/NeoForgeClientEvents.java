@@ -97,6 +97,7 @@ public final class NeoForgeClientEvents {
         @SubscribeEvent
         public static void guiLayers(RegisterGuiLayersEvent e) {
             e.registerAboveAll(RiffCraft.id("tuner"), ClientHooks::renderTunerHud);
+            e.registerAboveAll(RiffCraft.id("record_hud"), ClientHooks::renderRecordHud);
         }
 
         @SubscribeEvent

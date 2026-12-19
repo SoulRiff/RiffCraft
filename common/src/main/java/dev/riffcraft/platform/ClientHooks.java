@@ -185,6 +185,10 @@ public final class ClientHooks {
         TunerHud.render(g, dt);
     }
 
+    public static void renderRecordHud(GuiGraphics g, DeltaTracker dt) {
+        dev.riffcraft.client.render.RecordHud.render(g, dt);
+    }
+
     // ---------------- 创造模式标签页分段
 
     public static void creativeBeforeRender(Screen screen) {
@@ -230,6 +234,7 @@ public final class ClientHooks {
         dev.riffcraft.jam.play.PlaybackClient.onTick();
         // 录音在 LiveJam 之前：同一 tick 里刚加进总线的节拍器，LiveJam 马上就会为它开输出设备
         dev.riffcraft.jam.record.RecordClient.onTick();
+        dev.riffcraft.jam.record.ArmClient.onTick();
         LiveJam.onTick();
         dev.riffcraft.jam.clock.ClockClient.onTick();
         // .riffsong 上传每 tick 1 块：放在这里而不是刻录机界面里，关掉界面也会继续
@@ -312,6 +317,7 @@ public final class ClientHooks {
         dev.riffcraft.jam.client.DeskClient.onLogin();
         dev.riffcraft.jam.play.PlaybackClient.onLogin();
         dev.riffcraft.jam.record.RecordClient.onLogin();
+        dev.riffcraft.jam.record.ArmClient.onLogin();
         dev.riffcraft.jam.disc.DiscDownloads.onLogin();
     }
 
@@ -325,6 +331,7 @@ public final class ClientHooks {
         dev.riffcraft.jam.client.DeskClient.onLogout();
         dev.riffcraft.jam.play.PlaybackClient.onLogout();
         dev.riffcraft.jam.record.RecordClient.onLogout();
+        dev.riffcraft.jam.record.ArmClient.onLogout();
         dev.riffcraft.jam.disc.DiscDownloads.onLogout();
     }
 }

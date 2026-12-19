@@ -56,6 +56,21 @@ public final class DeskControls {
         return phase == RecPhase.IDLE && may(Op.RECORD, null) && limits.recordProblem(song) == null;
     }
 
+    /** "新建音轨"键此刻的动作。 */
+    public enum RecAction { NONE, RESERVE, CANCEL, STOP }
+
+    /**
+     * 新建音轨键：自己在录 → 停止；自己有预留位 → 取消；否则要已接入这台、有录音权限、没录满、录音台空闲才能预留。
+     * @param linkedHere   本机的链终点是这台录音台
+     * @param reservedHere 自己在这台录音台有预留位
+     */
+    public RecAction recAction(boolean linkedHere, boolean reservedHere) {
+        if (phase != RecPhase.IDLE && viewer.equals(recorder)) return may(Op.STOP_RECORD, null) ? RecAction.STOP : RecAction.NONE;
+        if (reservedHere) return RecAction.CANCEL;
+        if (phase == RecPhase.IDLE && linkedHere && may(Op.RECORD, null) && limits.recordProblem(song) == null) return RecAction.RESERVE;
+        return RecAction.NONE;
+    }
+
     /** 走带键：PLAY / STOP / REWIND。 */
     public boolean transport(Op op) { return may(op, null); }
 

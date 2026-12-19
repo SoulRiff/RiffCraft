@@ -34,6 +34,8 @@ public final class DeskClient implements SongClientSink {
         DeskStates.CLIENT.put(msg, nowMs());
     }
 
+    @Override public void onArmState(SongPayloads.ArmState msg) { dev.riffcraft.jam.record.ArmClient.onArmState(msg); }
+
     @Override public void onRemoved(SongPayloads.SongRemoved msg) {
         DeskStates.CLIENT.remove(msg.pos());
         dev.riffcraft.jam.play.PlaybackClient.onRemoved(msg);

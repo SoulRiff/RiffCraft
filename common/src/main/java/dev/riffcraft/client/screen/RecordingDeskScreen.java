@@ -58,7 +58,7 @@ import java.util.function.Supplier;
  */
 public class RecordingDeskScreen extends Screen {
     /** 截图夹具（{@code test/ScreenShots}）：固定的输入状态、一打开就展开抽屉、固定的电平表读数。平时为 null。 */
-    public record Fixture(InputStatus input, boolean drawerOpen, float[] meters) {}
+    public record Fixture(InputStatus input, boolean drawerOpen, float[] meters, boolean linked) {}
 
     /** 旋钮 / 推子停手这么久才发命令（服务器每人每秒最多 10 条命令）。 */
     private static final long DEBOUNCE_MS = 150;
@@ -128,6 +128,17 @@ public class RecordingDeskScreen extends Screen {
     }
 
     private static Component tr(String key, Object... args) { return Component.translatable("gui.riffcraft.desk." + key, args); }
+
+    /** 本机的链终点是这台录音台。 */
+    private boolean linkedHere() {
+        return fixture != null ? fixture.linked() : dev.riffcraft.jam.record.ArmClient.linkedDesk().filter(pos::equals).isPresent();
+    }
+
+    /** 自己在这台录音台有预留位。 */
+    private boolean reservedHere() {
+        var a = dev.riffcraft.jam.record.ArmClient.arm();
+        return a.reserved() && a.pos().equals(pos);
+    }
 
     /** 打开面板以后收到的状态；之前留下的旧条目当作还没有（显示"正在连接"）。 */
     private SongState state() { return DeskStates.CLIENT.receivedSince(pos, openedMs) ? DeskStates.CLIENT.get(pos) : null; }
@@ -312,10 +323,14 @@ public class RecordingDeskScreen extends Screen {
         Song song = st.song();
         DeskControls c = new DeskControls(st, me());
         InputStatus in = input();
-        rec.active = c.recordKey(in.connected());
-        boolean stopRec = c.recordOp() == Op.STOP_RECORD;
-        rec.setLabel(stopRec ? tr("stop_record") : !in.connected() && c.couldRecordButForInput() ? Component.translatable(in.hintKey())
-                : tr("record"));
+        DeskControls.RecAction ra = c.recAction(linkedHere(), reservedHere());
+        rec.active = ra != DeskControls.RecAction.NONE;
+        rec.setLabel(switch (ra) {
+            case STOP -> tr("stop_record");
+            case CANCEL -> tr("cancel_arm");
+            case RESERVE -> tr("new_track");
+            case NONE -> !linkedHere() && c.couldRecordButForInput() ? tr("connect_first") : tr("new_track");
+        });
         boolean playing = song.startedAtServerMs() >= 0;
         play.active = c.transport(playing ? Op.STOP : Op.PLAY);
         play.setLabel(playing ? tr("stop") : tr("play"));
@@ -336,7 +351,7 @@ public class RecordingDeskScreen extends Screen {
         addTrack.active = c.role() != dev.riffcraft.jam.song.SongPermissions.Role.OUTSIDER;
         addTrack.setLit(addMenuOpen ? 0x50FFFFFF : 0);
         addRec.visible = addMenuOpen && !overlay;
-        addRec.active = c.recordKey(in.connected()) && c.recordOp() == Op.RECORD;
+        addRec.active = ra == DeskControls.RecAction.RESERVE;
         if (deleteArmed != null && now - deleteArmedAt > CONFIRM_MS) deleteArmed = null;
         for (int i = 0; i < RecordingDeskLayout.ROWS; i++) {
             TrackMeta t = trackAt(song, i);
@@ -451,10 +466,12 @@ public class RecordingDeskScreen extends Screen {
         SongState st = state();
         if (st == null) return;
         DeskControls c = new DeskControls(st, me());
-        if (!c.recordKey(input().connected())) return;
-        Op op = c.recordOp();
-        if (op == Op.RECORD) dev.riffcraft.jam.record.RecordClient.noteRecordRequested();
-        send(op);
+        switch (c.recAction(linkedHere(), reservedHere())) {
+            case STOP -> send(Op.STOP_RECORD);
+            case RESERVE -> dev.riffcraft.jam.record.ArmClient.sendLink(pos, dev.riffcraft.jam.net.SongPayloads.LinkOp.RESERVE);
+            case CANCEL -> dev.riffcraft.jam.record.ArmClient.sendLink(pos, dev.riffcraft.jam.net.SongPayloads.LinkOp.CANCEL);
+            case NONE -> { }
+        }
     }
 
     /** "新建音轨"菜单的"录一条吉他"：等同按录音键。 */
@@ -737,7 +754,9 @@ public class RecordingDeskScreen extends Screen {
             progress = d.progress();
             DeskControls c = new DeskControls(st, me());
             InputStatus in = input();
-            if (d.phase() == RecPhase.IDLE && !in.connected() && c.couldRecordButForInput()) {
+            if (d.phase() == RecPhase.IDLE && reservedHere() && !dev.riffcraft.jam.record.ArmClient.arm().busyByOther()) {
+                text = tr("armed");
+            } else if (d.phase() == RecPhase.IDLE && !in.connected() && c.couldRecordButForInput()) {
                 text = Component.translatable(in.hintKey());
                 ink = LCD_WARN;
             } else {
