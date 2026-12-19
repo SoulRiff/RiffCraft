@@ -99,6 +99,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | HUD（调音） | `RegisterGuiLayersEvent.registerAboveAll` | `HudRenderCallback`（新版 `HudLayerRegistrationCallback`） | |
 | 渲染层（背上的琴） | `EntityRenderersEvent.AddLayers` | `LivingEntityFeatureRendererRegistrationCallback` | |
 | 方块实体渲染器 | `EntityRenderersEvent.RegisterRenderers` | `BlockEntityRendererFactories.register` | |
+| 部件模型（`models/part/*.json`） | `ModelEvent.RegisterAdditional` → `e.register(ModelResourceLocation.standalone(id))`；查找 `ModelManager.getModel(standalone(id))`（`NeoForgeClientEvents.additionalModels`） | `PreparableModelLoadingPlugin.register` → `ctx.addModels(ids)`；查找 `FabricBakedModelManager.getModel(id)`（`RiffCraftFabricClient`） | 注册和查找都由 common 的 `ClientHooks.registerPartModels/setPartModelLookup` 收口；**26.3 移植必须替换这两个入口** |
 | 模型里的发光 | 元素上 `"neoforge_data": {"block_light": 15, "sky_light": 15}` | 无：改用单独的发光渲染（如 BER 里用全亮度画）或 Fabric Rendering API 材质 | 不开光影时 LED/宝石灯靠它发光 |
 | 渲染类型 | 模型 JSON `"render_type": "minecraft:cutout"` / `"translucent"` | Fabric：`BlockRenderLayerMap` | |
 | 玩家 tick（琴弦磨损） | `PlayerTickEvent.Post` | `ServerTickEvents` 遍历玩家 | |

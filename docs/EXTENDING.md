@@ -56,8 +56,8 @@ RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 | 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（`RiffEvents.STRING_WEAR.register(...)`，服务器） | 可取消、可改磨损量 |
 | 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（`RiffEvents.PLAY_STATE.register(...)`，服务器） | 开始/停止、电平 0–15，已限速 |
 | 录音台录好一条音轨 | 事件 `TrackRecordedEvent`（`RiffEvents.TRACK_RECORDED.register(...)`，服务器） | 音轨文件和 song.json 都写好后每条触发一次；被拒、写盘失败、作废不触发；带世界、录音台坐标、歌 UUID、`RecordedTrack`（id、录音者、名字、采样数）、录音者 UUID |
-| 录音台的歌开始/停止 | 事件 `SongPlaybackEvent`（`RiffEvents.SONG_PLAYBACK.register(...)`，服务器） | 只报走带变化（区块载入/卸载、服务器关闭不发；录音中卸载除外），定义见下；带世界、坐标、歌 UUID、`isPlaying()`、`getStartedAtServerMs()`（停止为 −1） |
-| 现在在放哪些歌 | `RiffCraftApi.currentSongs()`（服务器） | 不可变 `List<PlayingSong>`（维度 id、坐标、歌 UUID、歌名、BPM、小节数、开始时刻、loop 采样数、轨数）；任何线程可调；没有服务器时为空 |
+| 录音台的歌开始/停止 | 事件 `SongPlaybackEvent`（`RiffEvents.SONG_PLAYBACK.register(...)`，服务器） | 只报走带变化（区块载入/卸载、服务器关闭不发；录音中卸载除外），定义见下；带世界、坐标、歌 UUID、`getSource()`（`SongSource.DESK` 录音台 / `SongSource.PLAYER` 唱机）、`isPlaying()`、`getStartedAtServerMs()`（停止为 −1） |
+| 现在在放哪些歌 | `RiffCraftApi.currentSongs()`（服务器） | 不可变 `List<PlayingSong>`（维度 id、坐标、歌 UUID、歌名、BPM、小节数、开始时刻、loop 采样数、轨数、来源 `SongSource`：`DESK` 录音台 / `PLAYER` 唱机）；任何线程可调；没有服务器时为空 |
 | 读/写物品状态 | 数据组件（§8）：`ModRegistry.STRINGS`、`STRAP`、`PEDAL_SETTINGS`、`GUITAR_SPEC`… | 用 `StringsItem.restring(stack)` 上满弦 |
 
 示例（附属模组里的效果器）：
@@ -387,13 +387,94 @@ public interface JackHost {
 
 ## 11. 附属模组 API：已有与后续
 
-已有（API 版本 2）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块、`currentSongs()`）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`/`TrackRecordedEvent`/`SongPlaybackEvent`；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
+已有（API 版本 2）：`PedalDefinition`、`AmpModel`/`AmpProcessor`、`ChainStage`、`AudioTap`、`PedalHost`、`RiffCraftApi`（插入点、输出监听、额外箱头方块、`currentSongs()`）、事件 `GuitarStringWearEvent`/`GuitarPlayStateEvent`/`TrackRecordedEvent`/`SongPlaybackEvent`（`getSource()` 返回 `SongSource`）；客户端钩子对所有 `GuitarItem`/`PickItem`/`PedalItem` 自动生效；生成器支持写入其他命名空间。
+
+内建设备（J3）：**母带唱片 / 唱机 / 唱片刻录机**——在录音台（致敬名 TAPEWELL TW-4）用空白唱片刻出母带唱片，唱机（SPINWELL SW-12）放唱片快照（`SongSource.PLAYER`，只读、循环播放），刻录机（GROOVEWELL GL-70）导出 / 导入 `.riffsong`。它们就是用 `SongSource`、`currentSongs()`、`SongPlaybackEvent` 这套 API 做的，附属模组想知道"现在谁在放唱片"就用这些。文件格式见 §11.1，做新设备要用的多方块与部件模型见 §11.2。
+
+### 11.1 `.riffsong` v1 格式（26.3 移植作者与第三方读写）
+
+写给把 RiffCraft 移植到 26.3 的作者，以及想做 `.riffsong` 读写 / 校验 / 生成工具的第三方。实现：`jam/disc/RiffSongFile.java`（读写）、`RiffSong.java`（公开数据）、`OpusTrackFile.java` / `Timeline`（各段字节）；golden 文件 `common/src/test/resources/riffsong/golden-v1.riffsong`（795 字节，读写的逐字节比对基准）。
+
+**字节布局（全部大端）**
+
+```
+RSNG  u16=1  段1  段2  …  段N
+```
+
+- 文件头 6 字节：魔数 `R S N G`（4 字节）+ 版本 u16（`VERSION = 1`）。
+- 之后是一串段，每段 5 字节头：`u8 种类 + u32 长度`（大端）+ 数据。
+- 段种类：`1 = SONG_JSON`、`2 = TRACK_OPUS`、`3 = TRACK_TIMELINE`、`4 = TRACK_SKIN`。
+- 顺序固定：先 1 个 `SONG_JSON`，然后每轨依次 `TRACK_OPUS`、`TRACK_TIMELINE`、`TRACK_SKIN`（皮肤段允许 0 字节）。
+- 段种类或顺序不对、少段、多出尾巴字节，都拒绝。
+
+**JSON 字段**（严格模式，紧凑写、字段顺序固定——golden 文件靠它逐字节一致）
+
+- 顶层只含公开子集：`format`（= 1）、`name`、`bpm`、`bars`、`metronome`、`deskFacing`（水平朝向：`north`/`south`/`east`/`west`）、`tracks[]`。
+- 可选字段：`credits{artist, producer, notes}`（三个都要有，读出后截断、过滤格式码）、`labelColor`（染料名，如 `light_blue`，不认识的名字 `bad_label_color`）。写时只在不是默认值时写，没有这两个字段的旧文件照样能读。
+- 每轨 `tracks[]` 字段：`recorderName`、`samples`、`volume`、`muted`、`solo`、`offset[3]`、`yaw`、`guitarId`、`color`、`strapColor`、`strung`、`slimArms`。
+- 文件**不带**录音者 UUID，也不带 GameProfile 的 `textures` 属性（里面有 profileId，隐私）；皮肤只存 PNG（`TRACK_SKIN` 段）和 `slimArms` 标记。读出时录音者 UUID 由名字派生：`UUID.nameUUIDFromBytes("riffsong:" + name)`，同名的录音者在任何服务器上得到同一个 UUID。
+- 缺字段、重复字段、未知字段都拒绝；类型必须完全对上（`"120"` 不算数字、`7` 不算字符串）。
+
+**硬上限（常量值）**
+
+| 项目 | 常量 | 值 |
+|---|---|---|
+| 格式版本 | `RiffSongFile.VERSION` | 1 |
+| 整个文件 | `HARD_MAX_FILE` = `SongPayloads.MAX_TOTAL_HARD` | 67 108 864（64 MiB） |
+| JSON 段 | `MAX_JSON` | 131 072（128 KiB） |
+| 每轨 timeline 段 | `MAX_TIMELINE_BYTES` | 65 536（64 KiB） |
+| 每轨皮肤段 | `MAX_SKIN_PNG` | 16 384（16 KiB） |
+| 轨数 | `MAX_TRACKS` | 32 |
+| 每轨采样数 | `samples` | 1 … `MAX_SAMPLES` = 48 000 × 600 = 28 800 000 |
+| 歌名 | `MAX_NAME` | 48（`sanitize` 后） |
+| 录音者名 | `MAX_PLAYER_NAME` | 16 |
+| 吉他 id | `MAX_ID_STRING` | 64，正则 `[a-z0-9_.-]+:[a-z0-9_.-]+(/[a-z0-9_.-]+)*`，不能含 `..`、不能以 `/` 开头 |
+| 速度 | `MIN_BPM` … `MAX_BPM` | 40 … 240 |
+| 小节数 | `MIN_BARS` … `MAX_BARS` | 1 … 32 |
+| 每轨音量 | `volume` | 截到 0 … 1 |
+| 录音偏移 | `offset` | 恰好 3 个有限数，长度 ≤ `MAX_OFFSET` = 18 |
+| 吉他颜色 | `color` | 0 … 0xFFFFFF（16 777 215） |
+| 背带颜色 | `strapColor` | −1 … 15 |
+| Opus 头 | `OPUS_HEADER_BYTES` | 13：魔数 `R C T K` + 版本 u8（`OpusTrackFile.VERSION = 2`）+ 预跳过 i32 + 帧数 i32 |
+| Opus 预跳过 | `MAX_PRE_SKIP` | 4 800（100 ms） |
+| Opus 帧长 | `FRAME_SAMPLES` | 960 样本（20 ms @ 48 kHz） |
+
+`guitarId` 不合格就当 `""`（没拿琴），不拒绝整首歌。`deskFacing` 只接受水平方向。
+
+**升级与版本规则**
+
+- 魔数 + 版本号是硬契约：版本 ≠ 1 直接 `unsupported_version`，不猜。`format` 字段也必须等于版本（= 1），对不上算坏字段。
+- v1 里 `credits` / `labelColor` 是可选字段：加新字段必须可选（旧文件没它也能读），并且不能改已有字段的含义，这样旧文件逐字节不变。
+- 要不兼容的格式变化时，把版本号 +1 而不是悄悄改 v1；读者按版本分支。
+- 音轨里套的 Opus 文件是独立小格式（`OpusTrackFile`，版本 2）：版本 1 的"采样起点恒为 0、没补编码器延迟"，J2 没发布过，直接拒收。
+
+**读者必须拒绝、不能猜**
+
+社区文件不可信。`RiffSongFile.read()` 只做格式检查和硬上限（服务器上限另由 `check()` 检查）：
+
+- 所有长度先和剩余字节、该段上限比较，**再分配内存**（恶意大长度不能逼出大数组）。
+- JSON 严格模式：语法错、宽松语法、NaN / 无穷大、截断都算 `bad_json`；缺 / 重复 / 未知字段、类型或范围不对分别拒绝。
+- 每轨的 Opus（`OpusTrackFile.decode`）、时间线（`Timeline.decode`）、皮肤（`SongService.skinOk`）都校验，对不上就拒绝；音频不能比声明的采样数长。
+- 只抛 `RiffSongException`（`problem.key` 是短名，`langKey()` = `riffcraft.riffsong.error.<key>`），不抛别的异常。
+- `RiffSongFile.check(song, limits)` 按服务器设置再查：`track_limit`（轨数）、`loop_too_long` / `track_too_long`（每轨秒数）、`song_size`（音频总字节），返回全部问题。
+
+### 11.2 多方块与部件模型（给做新设备的附属作者）
+
+想加一台像录音台 / 唱机 / 刻录机那样的多格设备，用 `dev.riffcraft.block.multi` 三个类：`MultiblockShape`（格子表）、`MultiblockRules`（规则，纯逻辑）、`MultiblockBlock`（基类，只做调用和世界读写）。
+
+- **局部坐标约定**（`MultiblockShape`）：局部坐标 `(右, 上, 后)`。"右" = 站在正面看过去观众的右手边 = `facing.getCounterClockWise()`，"后" = `facing.getOpposite()`。格 0 必须 `(0,0,0)`，是**主格**（放置时点中的那一格）。整套整体放下 / 整体拆掉，只从主格战利品表掉 1 个物品。与生成器 `tools/models/gear.py` 的 `SHAPES` 一致。
+- **只有主格（cell 0）有方块实体**：因为实现了 `EntityBlock`，每一格的方块状态都报 `hasBlockEntity() == true`，但只有主格真的 `newBlockEntity` 返回非 null；子类用 `newMainEntity()` 建主格实体。**别假设每一格都有方块实体**——交互先用 `MultiblockBlock.main(state, pos)` 转发到主格。
+- 子类要提供：静态常量 `CELL = IntegerProperty.create("cell", 0, n-1)`（`cellProperty()`，父类构造时就会用到，必须是静态常量）、每格碰撞箱 `cellShape(facing, cell)`。旧存档补格（`legacy()`）默认关，只有录音台覆盖（J2 单格旧存档）。
+- **部件模型**（转盘、唱臂、磁带轴、刻纹头……）：生成器把每个部件写进 `assets/riffcraft/models/part/*.json`（标准 MC 模型 JSON，以部件自己的转轴为原点），BER 只做平移 + 旋转，所以离线预览和游戏里是同一份几何。它们作为独立模型额外加载（NeoForge `ModelEvent.RegisterAdditional`、Fabric `ModelLoadingPlugin`，见 ARCHITECTURE-AND-PORTING §4）。`PartModels.get(id)` 取烘焙好的模型（`models/part/x.json` → 模型 id `riffcraft:part/x`），找不到给紫黑缺失模型不抛异常。
+- **部件位置**：生成器写 `assets/riffcraft/riffcraft_parts/<方块>.json`（如 `recording_desk.json` / `record_player.json` / `disc_burner.json`），Java 只读不手抄数字。坐标是朝北、主格坐标系（1/16 格；主格 x 0…16，观众右手边那格 x −16…0）。字段：`reel_pivots[]`（转轴）、`meters[]`（电平表 `origin`/`step`/`count`/`yellow_from`/`red_from`）、`platterCenter` + `armPivot` + `armRestDeg`/`armPlayDeg`（唱机）、`platterCenter` + `headFrom`/`headTo`（刻录机，刻纹头沿 `headFrom → headTo` 直线走，位置 = progress / 4）。解析在 `client/render/PartLayout.java`，缓存到下次资源重载。
 
 后续可考虑（需要时再做，欢迎 PR）：
 1. 吉他目录做成数据包 + 按 `guitar_spec` 组件选模型（物品不用一型一注册，适合制琴系统）。
 2. 新的信号图节点类型（声源：鼓机、采样器）。（多声源混音的入口已有：`RemoteMix.addSource`，见 §0。）
 3. 把纯逻辑（`audio.dsp`、`signal`、`ui`、`api`）拆成独立的 `riffcraft-api` 构件发布到 Maven。
 4. 服务器端的"音频转发"接口：J1 已有内置转发（`riffcraft:live_audio_up/down`，见 ARCHITECTURE-AND-PORTING §8）；对接语音模组仍可考虑。
+5. 把母带唱片放回录音台继续编辑（现在唱片是只读快照，放不回录音台改）。
+6. 唱片快照的垃圾回收（每张唱片在 `data/riffcraft/discs/` 下存一份不可变副本，目前没有 GC）。
 
 ---
 

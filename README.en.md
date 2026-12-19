@@ -80,6 +80,15 @@ Gather around one desk and record a loop song together, one track each. Every tr
 - **Saved with the world**: songs live in the world folder (`data/riffcraft/songs/`), so songs, tracks, projections and members survive a rejoin or a server restart. Breaking the desk keeps the song for 7 days by default.
 - **Server owners**: set the limits in `config/riffcraft-server.json` under `songs` (`maxTracks` per song, default 8; `maxTrackSeconds` per track, default 60; `maxBytesPerSong`, default 4 MB; `orphanDays` to keep a broken desk's song, default 7).
 
+## Discs
+
+Turn a desk song into something you can share and replay.
+
+- **Burn**: press "Burn disc" on the recording desk (its tribute name is TAPEWELL TW-4) and use one **Blank Disc** from your inventory to copy the song onto a **Master Disc**. Later desk edits leave the disc unchanged — it stores a copy of that moment. The leader and band members can both burn.
+- **Record player (SPINWELL SW-12)**: put a Master Disc in and it plays the loop in the world (like a vanilla jukebox; anyone can use it, and redstone starts/stops it). A disc whose recording isn't in this world can't be inserted.
+- **Disc burner (GROOVEWELL GL-70)**: **export** the Master Disc in your main hand as a `.riffsong` file (saved to `riffcraft/songs`; click the file name in chat to open it), or **import** a shared `.riffsong` to burn a new Master Disc from a blank. **The label colour is chosen at the burner**, stored on the disc item and never in the snapshot. Imports are limited by the server: a cooldown (default 60 s), a daily cap (default 10) and a file size cap (derived from the server's `songs` limits).
+- **Snapshot disk use**: every burned disc stores an immutable copy under `<world folder>/data/riffcraft/discs/<disc id>/` (song.json plus the tracks). There is **no garbage collection yet**, so old discs you no longer need stay on disk.
+
 ## Low-latency audio on Windows (WASAPI)
 
 On Windows the native WASAPI backend is the default ("Backend: Auto"). With a USB interface in exclusive mode the round trip is about **22 ms**, against roughly 100 ms on the old OpenAL path.
