@@ -517,6 +517,6 @@ RiffCraft 的新手引导（按 L 的 RiffCraft 进度标签页、K 菜单里的
   }
 }
 ```
-- 内置 id：`first_note`、`amp_connected`、`pedal_in_chain`、`track_recorded`、`disc_burned`、`disc_played`、`band_member`。
+- 内置 id：`first_note`、`amp_connected`、`pedal_in_chain`、`track_recorded`、`disc_burned`、`disc_played`、`band_member`、`desk_connected`（服务器第一次接受某玩家的有效录音台接入声明时发放）。
 - `first_guitar` **不是** milestone——它是原版的 `minecraft:inventory_changed`（物品为 `#riffcraft:guitars`），不能用作上面的 `id`。
 - 服务器只发放内置的这几个 id，附属模组不能注册新的 milestone id。

@@ -105,6 +105,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | 渲染类型 | 模型 JSON `"render_type": "minecraft:cutout"` / `"translucent"` | Fabric：`BlockRenderLayerMap` | |
 | 玩家 tick（琴弦磨损） | `PlayerTickEvent.Post` | `ServerTickEvents` 遍历玩家 | |
 | 创造标签页分段 | `ScreenEvent.Render.Pre/Post`（改物品列表 + 画标题） | mixin `CreativeModeInventoryScreen` | |
+| 录音台接入与站位（自由站位录音） | 纯逻辑 `jam/song/DeskLinks`（接入、预留位、心跳）、`ProjectionMove`；包 `DeskLink`（C2S 声明接入）、`ArmState`（S2C 绿/黄状态）、`MoveProjection`（C2S 调站位）、`PlayerOffsets`（S2C 唱机覆盖）、`EjectDisc`（C2S 取出唱片），全是 optional 通道（`toServerOptional` / `toClientOptional`）；录音台是信号图的链终点 | 同（包走 `PayloadTypeRegistry` 的 optional 注册） | 5 个包二进制格式独立，旧包不动；唱机覆盖存方块实体 |
 | 资源路径 | `data/<ns>/recipe/`、`data/<ns>/loot_table/`（1.21 单数目录） | 同 | 1.20.x 是复数 `recipes/`、`loot_tables/` |
 | 配方 JSON | 1.21.1：`{"item": "minecraft:x"}`，结果 `{"id": …, "count": …}` | 同 | 1.21.2+ 原料可直接写字符串；生成器里改一处 |
 
