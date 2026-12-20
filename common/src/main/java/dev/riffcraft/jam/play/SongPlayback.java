@@ -124,7 +124,7 @@ public final class SongPlayback {
             tr.target = gainOf(m, anySolo);
             var ov = overrides.get(m.id());
             Vec3 at = base.add(ov != null ? ov.offset() : SourceRotation.rotate(m.offset(), yawDelta));
-            tr.yawExtra = ov == null ? 0 : Math.round(net.minecraft.util.Mth.wrapDegrees(ov.yaw() - (m.yaw() + yawDelta)));
+            tr.overrideYaw = ov == null ? Float.NaN : ov.yaw();
             if (!at.equals(tr.base)) {   // 录音者站的地方；声源先放这里，之后由 updateSoundPositions 跟着帧走
                 tr.base = at;
                 tr.position = at;
@@ -281,7 +281,19 @@ public final class SongPlayback {
     /** 同上，再按这条音轨的覆盖补转（唱机面板调过朝向的音轨）。 */
     private TimelineFrame rotated(TimelineFrame f, Track t) {
         TimelineFrame r = rotated(f);
-        return t.yawExtra == 0 ? r : SourceRotation.rotate(r, t.yawExtra);
+        int extra = yawExtra(t);
+        return extra == 0 ? r : SourceRotation.rotate(r, extra);
+    }
+
+    /**
+     * 这条音轨还要补转多少度：目标朝向（覆盖的朝向；没有覆盖时是 meta.yaw 转过 yawDelta）减去录出来的朝向
+     * （{@link Timeline#baseYaw}）再减去已经转了的 yawDelta。录音台的转向键改的是 meta.yaw，没改过时恒为 0。
+     */
+    private int yawExtra(Track t) {
+        TrackCache.Decoded d = t.data;
+        if (d == null || d.timeline().isEmpty()) return 0;
+        float target = Float.isNaN(t.overrideYaw) ? t.meta.yaw() + yawDelta : t.overrideYaw;
+        return Math.round(net.minecraft.util.Mth.wrapDegrees(target - Timeline.baseYaw(d.timeline()) - yawDelta));
     }
 
     /** 此刻正在听到的服务器时刻 = 此刻 − 总线的出声提前量（声音混完到听到的时间）。 */
@@ -352,8 +364,8 @@ public final class SongPlayback {
         volatile TrackCache.Decoded data;
         /** 录音台底面中心 + meta.offset（主线程）。 */
         Vec3 base;
-        /** 站位覆盖补转的角度（主线程；没有覆盖为 0）。 */
-        int yawExtra;
+        /** 唱机站位覆盖的朝向（主线程；NaN = 没有覆盖）。 */
+        float overrideYaw = Float.NaN;
         /** 声源位置：跟着当前帧走（主线程写、音频线程读）。 */
         volatile Vec3 position;
         volatile float target;

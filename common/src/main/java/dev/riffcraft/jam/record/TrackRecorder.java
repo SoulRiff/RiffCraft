@@ -274,7 +274,6 @@ public final class TrackRecorder {
         List<TimelineFrame> out = new ArrayList<>();
         Vec3 base = null;
         Vec3 offset = Vec3.ZERO;
-        float yaw = 0;
         long last = 0;
         for (RawFrame r : s.raw) {
             long p = r.raw() - latency;
@@ -285,11 +284,10 @@ public final class TrackRecorder {
             if (base == null) {
                 base = r.pos();
                 offset = base.subtract(Vec3.atBottomCenterOf(s.desk));
-                yaw = r.yaw();
             }
             out.add(new TimelineFrame((int) p, r.playing(), r.level(), r.strum(), r.yaw(), r.pitch(), r.bodyYaw(), r.pos().subtract(base)));
         }
-        return new Built(out, offset, yaw);
+        return new Built(out, offset, Timeline.baseYaw(out));
     }
 
     /** 测试用：冻结的 L（样本）；还没冻结为 −1。 */

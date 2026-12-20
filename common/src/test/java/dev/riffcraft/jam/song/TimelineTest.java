@@ -16,6 +16,14 @@ class TimelineTest {
     }
 
     @Test
+    void baseYawIsTheFirstFrameYawAndSurvivesEncoding() throws IOException {
+        assertEquals(0f, Timeline.baseYaw(List.of()));
+        List<TimelineFrame> in = List.of(f(0, true, 1, 0f, 33.37f, 0, 0, 0, 0, 0), f(2400, true, 1, 0f, -120f, 0, 0, 1, 0, 0));
+        assertEquals(33.37f, Timeline.baseYaw(in));
+        assertEquals(33.37f, Timeline.baseYaw(Timeline.decode(Timeline.encode(in))), 0.01f, "quantization stays well under 1 degree");
+    }
+
+    @Test
     void roundTripWithinQuantization() throws IOException {
         List<TimelineFrame> in = List.of(
                 f(0, true, 5, 0.25f, 12.34f, -45.67f, 170.01f, 0.5, -1.25, 3.999),

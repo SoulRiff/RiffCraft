@@ -471,7 +471,7 @@ class SongPlaybackTest {
         Rig r = new Rig();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         Vec3 offA = new Vec3(1.5, 0, -2.25), offB = new Vec3(-3, 0.5, 1);
-        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, offA),
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, offA).withOffset(offA, 30f),
                 meta(b, sha(2), 1f, false, false, offB)));
         r.pb.update(s, 0);
         Vec3 frameMove = new Vec3(0.25, 0, -0.125);
@@ -485,7 +485,7 @@ class SongPlaybackTest {
         assertEquals(desk.add(offB), ps.get(1).worldPos());
         assertEquals(desk.add(offA), r.pb.source(a).position(), "audio at the recorder's spot");
         assertEquals(desk.add(offB), r.pb.source(b).position());
-        assertEquals(25f, ps.get(0).meta().yaw(), 0f, "yaw from the track meta");
+        assertEquals(30f, ps.get(0).meta().yaw(), 0f, "yaw from the track meta");
         assertEquals(30f, ps.get(0).frame().yaw(), 0f, "and per-frame yaw from the timeline");
         // 停着：空闲姿势，站在录音台 + offset（不含帧移动）
         r.pb.update(s.withStartedAt(-1), 0);
@@ -572,7 +572,7 @@ class SongPlaybackTest {
         UUID a = UUID.randomUUID();
         Vec3 off = new Vec3(1.5, 0, -2.25), move = new Vec3(0.25, 0, -0.125);
         r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 100, List.of(meta(a, sha(1), 1f, false, false, off))), 0);
-        TimelineFrame f = new TimelineFrame(0, true, (byte) 0, 0f, 30f, 5f, 28f, move);
+        TimelineFrame f = new TimelineFrame(0, true, (byte) 0, 0f, 0f, 5f, 28f, move);
         r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(f), new byte[0], ""));
         Vec3 desk = new Vec3(DESK.getX() + 0.5, DESK.getY(), DESK.getZ() + 0.5);
         SongPlayback.ProjectionState p = r.pb.projections(r.clk.serverMs()).get(0);
@@ -580,6 +580,23 @@ class SongPlaybackTest {
         assertEquals(f, p.frame(), "frame untouched");
         assertEquals(desk.add(off), r.pb.source(a).position());
         assertEquals(0, r.pb.yawDelta());
+    }
+
+    /** 录音台转向键改了 meta.yaw：投影的朝向和偏移绕站位转过去；没改过（meta.yaw = 录出来的朝向）原样不动。 */
+    @Test void deskTurnKeyRotatesProjectionAroundItsSpot() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Vec3 off = new Vec3(1, 0, -2), move = new Vec3(1, 0, 0);
+        TimelineFrame f = new TimelineFrame(0, true, (byte) 0, 0f, 10f, 5f, 8f, move);
+        TrackMeta recorded = meta(a, sha(1), 1f, false, false, off).withOffset(off, 10f);
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 100, List.of(recorded)), 0);
+        r.pb.attach(a, new TrackCache.Decoded(sha(1), 0, new float[96_000], List.of(f), new byte[0], ""));
+        assertEquals(f, r.pb.projections(r.clk.serverMs()).get(0).frame(), "untouched song looks the same");
+        r.pb.update(song(r.pb.songId(), r.clk.serverMs() - 100, List.of(recorded.withOffset(off, 40f))), 0);   // 转了 2 下 15°
+        TimelineFrame turned = r.pb.projections(r.clk.serverMs()).get(0).frame();
+        assertEquals(40f, turned.yaw(), 1e-4);
+        assertEquals(38f, turned.bodyYaw(), 1e-4);
+        assertEquals(Math.cos(Math.toRadians(30)), turned.offset().x, 1e-6, "frame movement turns with it");
     }
 
     // ---------------- 下载与生命周期（SongPlaybacks）

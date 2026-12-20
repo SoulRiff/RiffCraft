@@ -25,6 +25,14 @@ public final class Timeline {
     private Timeline() {
     }
 
+    /**
+     * 音轨的"录音时朝向"：第一帧的 yaw，没有帧为 0。录音（{@code TrackRecorder} 写进 TrackMeta.yaw）和回放（算站位调整转了多少）
+     * 共用这一条规则；TrackMeta.yaw 被改过（录音台的转向键）时，它和这个值的差就是要补转的角度。
+     */
+    public static float baseYaw(List<TimelineFrame> frames) {
+        return frames.isEmpty() ? 0f : frames.get(0).yaw();
+    }
+
     public static byte[] encode(List<TimelineFrame> frames) {
         ByteBuffer buf = ByteBuffer.allocate(HEADER_BYTES + frames.size() * FRAME_BYTES);
         buf.put((byte) VERSION);

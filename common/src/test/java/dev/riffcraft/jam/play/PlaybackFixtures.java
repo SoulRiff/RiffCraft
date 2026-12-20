@@ -61,7 +61,7 @@ final class PlaybackFixtures {
     }
 
     static TrackMeta meta(UUID id, String sha, float volume, boolean muted, boolean solo, Vec3 offset) {
-        return new TrackMeta(id, UUID.randomUUID(), "p", sha, 100, 96_000, volume, muted, solo, offset, 25f,
+        return new TrackMeta(id, UUID.randomUUID(), "p", sha, 100, 96_000, volume, muted, solo, offset, 0f,
                 "", 0, -1, true, new byte[0], "", false);
     }
 
