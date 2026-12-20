@@ -3,6 +3,7 @@ package dev.riffcraft.block;
 import dev.riffcraft.ModRegistry;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.jam.disc.MasterDisc;
+import dev.riffcraft.jam.disc.PlayerOverrides;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import dev.riffcraft.jam.song.SongService.Registration;
@@ -37,9 +38,12 @@ import org.jetbrains.annotations.Nullable;
 public class RecordPlayerBlockEntity extends BlockEntity {
     private static final String TAG_DISC = "disc";
     private static final String TAG_PLAYING = "playing";
+    private static final String TAG_OVERRIDES = "overrides";
 
     private ItemStack disc = ItemStack.EMPTY;
     private boolean playing;
+    /** 面板调过的投影站位覆盖（谁都能调）；换 / 取唱片时清空，随存档保存，同一张唱片留着就一直在。 */
+    private PlayerOverrides overrides = new PlayerOverrides();
     /** 当前已在服务里登记（区块卸载后再载入要重新登记）。 */
     private boolean registered;
 
@@ -58,8 +62,18 @@ public class RecordPlayerBlockEntity extends BlockEntity {
     /** 存下来的"在放"（区块重载后按它决定放不放）。 */
     public boolean playing() { return playing; }
 
-    /** 放入唱片（服务器端，登记成功之后）。 */
+    /** 站位覆盖（只读视图用；改它走 {@link #overrides(PlayerOverrides)} 或换 / 取唱片）。 */
+    public PlayerOverrides overrides() { return overrides; }
+
+    /** 服务器的覆盖表有变化：整表换成新的并存档（{@link SongService#overridesSink}）。 */
+    public void overrides(PlayerOverrides now) {
+        overrides = now.copy();
+        setChanged();
+    }
+
+    /** 放入唱片（服务器端，登记成功之后）。换了唱片，旧的站位覆盖作废。 */
     void setDisc(ItemStack stack) {
+        overrides.clear();
         disc = stack;
         registered = !stack.isEmpty();
         changed();
@@ -70,6 +84,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         ItemStack out = disc;
         if (out.isEmpty()) return ItemStack.EMPTY;
         disc = ItemStack.EMPTY;
+        overrides.clear();
         registered = false;
         playing = false;
         changed();
@@ -93,7 +108,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
      * 不会再自动重试：清掉存下来的"在放"，否则灯亮着却没声音、重载后还照样亮。唱片留在槽里，取出再放入即可重试。
      */
     Registration reload(@Nullable SongService songs, DeskKey key, @Nullable MasterDisc data, Direction facing, long now) {
-        Registration r = RecordPlayerBlock.loaded(songs, key, data, facing, playing, now);
+        Registration r = RecordPlayerBlock.loaded(songs, key, data, facing, playing, now, overrides);
         registered = r.ok();
         if (!registered && playing) {
             playing = false;
@@ -196,6 +211,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         if (!disc.isEmpty()) tag.put(TAG_DISC, disc.save(registries));
         if (playing) tag.putBoolean(TAG_PLAYING, true);
+        if (!overrides.isEmpty() && !disc.isEmpty()) tag.put(TAG_OVERRIDES, overrides.save());
     }
 
     @Override
@@ -203,6 +219,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         disc = tag.contains(TAG_DISC) ? ItemStack.parseOptional(registries, tag.getCompound(TAG_DISC)) : ItemStack.EMPTY;
         playing = tag.getBoolean(TAG_PLAYING);
+        overrides = disc.isEmpty() || !tag.contains(TAG_OVERRIDES) ? new PlayerOverrides() : PlayerOverrides.load(tag.getCompound(TAG_OVERRIDES));
     }
 
     @Override

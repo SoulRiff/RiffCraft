@@ -102,7 +102,13 @@ public final class SongPlayback {
      * yawDelta = {@link dev.riffcraft.jam.net.SongPayloads.SongState#yawDelta}：音轨基点（meta.offset）、逐帧偏移和朝向都绕竖轴转这么多
      * （{@link SourceRotation}），原点仍是方块底面中心，{@link #projections} 和声源位置都是转过之后的世界坐标。
      */
-    public void update(Song song, int yawDelta) {
+    public void update(Song song, int yawDelta) { update(song, yawDelta, Map.of()); }
+
+    /**
+     * 唱机的站位覆盖（{@link dev.riffcraft.jam.disc.PlayerOverrides}）：有覆盖的音轨，基点直接用覆盖的偏移（已经是唱机朝向下的值，
+     * 替换掉"原偏移转 yawDelta"），朝向差（覆盖朝向 − 原朝向转过之后）再绕基点补转，投影的位置和声源一起动。
+     */
+    public void update(Song song, int yawDelta, Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset> overrides) {
         if (destroyed) return;
         this.yawDelta = yawDelta;
         Play next = song.startedAtServerMs() < 0 ? null : new Play(song.startedAtServerMs(), song.loopSamples());
@@ -116,7 +122,9 @@ public final class SongPlayback {
             if (tr == null) tr = new Track(m.id());
             tr.setMeta(m);
             tr.target = gainOf(m, anySolo);
-            Vec3 at = base.add(SourceRotation.rotate(m.offset(), yawDelta));
+            var ov = overrides.get(m.id());
+            Vec3 at = base.add(ov != null ? ov.offset() : SourceRotation.rotate(m.offset(), yawDelta));
+            tr.yawExtra = ov == null ? 0 : Math.round(net.minecraft.util.Mth.wrapDegrees(ov.yaw() - (m.yaw() + yawDelta)));
             if (!at.equals(tr.base)) {   // 录音者站的地方；声源先放这里，之后由 updateSoundPositions 跟着帧走
                 tr.base = at;
                 tr.position = at;
@@ -244,7 +252,7 @@ public final class SongPlayback {
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
-            TimelineFrame f = rotated(frameAt(d, p, heard));
+            TimelineFrame f = rotated(frameAt(d, p, heard), t);
             out.add(new ProjectionState(t.metaWithSkin, f, t.base.add(f.offset())));
         }
         return out;
@@ -260,7 +268,7 @@ public final class SongPlayback {
         for (Track t : tracks.values()) {
             TrackCache.Decoded d = t.data;
             if (d == null) continue;
-            Vec3 at = t.base.add(rotated(frameAt(d, p, heard)).offset());
+            Vec3 at = t.base.add(rotated(frameAt(d, p, heard), t).offset());
             if (!at.equals(t.position)) t.position = at;
         }
     }
@@ -268,6 +276,12 @@ public final class SongPlayback {
     /** 帧绕来源转 yawDelta（偏移、头部 / 身体 yaw）；录音台（0）原样返回，不新建对象。 */
     private TimelineFrame rotated(TimelineFrame f) {
         return yawDelta == 0 ? f : SourceRotation.rotate(f, yawDelta);
+    }
+
+    /** 同上，再按这条音轨的覆盖补转（唱机面板调过朝向的音轨）。 */
+    private TimelineFrame rotated(TimelineFrame f, Track t) {
+        TimelineFrame r = rotated(f);
+        return t.yawExtra == 0 ? r : SourceRotation.rotate(r, t.yawExtra);
     }
 
     /** 此刻正在听到的服务器时刻 = 此刻 − 总线的出声提前量（声音混完到听到的时间）。 */
@@ -338,6 +352,8 @@ public final class SongPlayback {
         volatile TrackCache.Decoded data;
         /** 录音台底面中心 + meta.offset（主线程）。 */
         Vec3 base;
+        /** 站位覆盖补转的角度（主线程；没有覆盖为 0）。 */
+        int yawExtra;
         /** 声源位置：跟着当前帧走（主线程写、音频线程读）。 */
         volatile Vec3 position;
         volatile float target;

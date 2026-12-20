@@ -66,14 +66,16 @@ public final class ScreenShots {
     private static Path songsDir;
 
     static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "desk-move", "hud-armed"};
+    static final String[] PLAYER = {"player-panel"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
     static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
-    /** 19 个界面 × GUI 缩放 2、3 = 38 张。 */
+    /** 20 个界面 × GUI 缩放 2、3 = 40 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
             for (String n : DESK) out.add(new Shot(n, k, () -> deskScreen(n)));
+            for (String n : PLAYER) out.add(new Shot(n, k, () -> playerScreen()));
             for (String n : BURNER) out.add(new Shot(n, k, () -> burnerScreen(n)));
             for (String n : WIZARD) out.add(new Shot(n, k, () -> wizardScreen(n)));
         }
@@ -126,6 +128,14 @@ public final class ScreenShots {
         HudBackdrop() { super(net.minecraft.network.chat.Component.empty()); }
 
         @Override public void renderBackground(net.minecraft.client.gui.GuiGraphics g, int mx, int my, float pt) { }
+    }
+
+    /** 唱机面板：放着一张 3 轨的唱片，选中第二条（站位键和"恢复原样"出现）。 */
+    private static Screen playerScreen() {
+        var song = ShotFixtures.deskSong(me, "Midnight Loop", 3, false);
+        var st = new SongPayloads.SongState(deskPos, song, null, RecPhase.IDLE, -1, dev.riffcraft.jam.song.SongLimits.DEFAULTS,
+                dev.riffcraft.api.SongSource.PLAYER, 0);
+        return new dev.riffcraft.client.screen.RecordPlayerScreen(deskPos, new dev.riffcraft.client.screen.RecordPlayerScreen.Fixture(st, 1));
     }
 
     private static Screen burnerScreen(String name) {

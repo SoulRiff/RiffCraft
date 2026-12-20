@@ -19,10 +19,14 @@ public final class DeskClient implements SongClientSink {
 
     public static void onLogin() {
         DeskStates.CLIENT.clear();
+        PlayerOffsetsClient.clear();
         SongClientSink.install(INSTANCE);
     }
 
-    public static void onLogout() { DeskStates.CLIENT.clear(); }
+    public static void onLogout() {
+        DeskStates.CLIENT.clear();
+        PlayerOffsetsClient.clear();
+    }
 
     /** 客户端每 tick：换世界时清空、定期清理过期状态。 */
     public static void onTick() {
@@ -36,8 +40,11 @@ public final class DeskClient implements SongClientSink {
 
     @Override public void onArmState(SongPayloads.ArmState msg) { dev.riffcraft.jam.record.ArmClient.onArmState(msg); }
 
+    @Override public void onPlayerOffsets(SongPayloads.PlayerOffsets msg) { PlayerOffsetsClient.put(msg); }
+
     @Override public void onRemoved(SongPayloads.SongRemoved msg) {
         DeskStates.CLIENT.remove(msg.pos());
+        PlayerOffsetsClient.remove(msg.pos());
         dev.riffcraft.jam.play.PlaybackClient.onRemoved(msg);
     }
 

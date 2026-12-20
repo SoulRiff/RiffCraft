@@ -157,19 +157,19 @@ class PayloadRoundTripTest {
         assertEquals(Set.of(m + "amp_param", m + "pedal_param", m + "play_state", m + "stomp",
                 m + "pedal_block_param", m + "board_pedal_param", m + "live_audio_up", m + "clock_ping",
                 m + "song_command", m + "track_upload_begin", m + "track_upload_chunk", m + "track_request",
-                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk", m + "milestone", m + "desk_link", m + "move_projection"),
+                m + "disc_export_request", m + "disc_label_color", m + "disc_import_begin", m + "disc_import_chunk", m + "milestone", m + "desk_link", m + "move_projection", m + "eject_disc"),
                 Set.copyOf(n.toServer));
-        assertEquals(19, n.toServer.size(), "ids must be unique");
+        assertEquals(20, n.toServer.size(), "ids must be unique");
         assertEquals(List.of(m + "play_state_update", m + "live_audio_down", m + "live_audio_config", m + "clock_pong",
                 m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
-                m + "arm_state", m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
+                m + "player_offsets", m + "arm_state", m + "disc_export_begin", m + "disc_export_chunk", m + "burner_state", m + "disc_import_result"), n.toClient);
         // 0.1.0 和 0.1.1 能互相连接：实时音频和 J2 时钟同步的包是可选的，原来的 7 个保持必需
         assertEquals(Set.of(m + "live_audio_up", m + "live_audio_down", m + "live_audio_config",
                 m + "clock_ping", m + "clock_pong", m + "song_command", m + "track_upload_begin", m + "track_upload_chunk",
                 m + "track_request", m + "song_state", m + "song_removed", m + "track_data_begin", m + "track_data_chunk",
                 m + "disc_export_request", m + "disc_label_color", m + "disc_export_begin", m + "disc_export_chunk",
                 m + "disc_import_begin", m + "disc_import_chunk", m + "burner_state", m + "disc_import_result",
-                m + "milestone", m + "desk_link", m + "move_projection", m + "arm_state"), n.optional);
+                m + "milestone", m + "desk_link", m + "move_projection", m + "arm_state", m + "eject_disc", m + "player_offsets"), n.optional);
     }
 
     @Test
@@ -188,6 +188,14 @@ class PayloadRoundTripTest {
     void moveProjectionRoundTrips() {
         roundTrip(SongPayloads.MoveProjection.CODEC, new SongPayloads.MoveProjection(DESK, new UUID(1, 2), 1, -1, 0, false));
         roundTrip(SongPayloads.MoveProjection.CODEC, new SongPayloads.MoveProjection(DESK, new UUID(1, 2), 0, 0, -1, true));
+    }
+
+    @Test
+    void playerOffsetsAndEjectRoundTrip() {
+        roundTrip(SongPayloads.PlayerOffsets.CODEC, new SongPayloads.PlayerOffsets(DESK, java.util.Map.of()));
+        roundTrip(SongPayloads.PlayerOffsets.CODEC, new SongPayloads.PlayerOffsets(DESK, java.util.Map.of(
+                new UUID(1, 2), new dev.riffcraft.jam.disc.PlayerOverrides.Offset(new net.minecraft.world.phys.Vec3(1.5, 0, -2), 30f))));
+        roundTrip(SongPayloads.EjectDisc.CODEC, new SongPayloads.EjectDisc(DESK));
     }
 
     @Test

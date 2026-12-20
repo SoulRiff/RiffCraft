@@ -9,6 +9,7 @@ public interface SongClientSink {
     default void onDataBegin(SongPayloads.TrackDataBegin msg) {}
     default void onDataChunk(SongPayloads.TrackDataChunk msg) {}
     default void onArmState(SongPayloads.ArmState msg) {}
+    default void onPlayerOffsets(SongPayloads.PlayerOffsets msg) {}
 
     static SongClientSink current() { return Holder.sink; }
 

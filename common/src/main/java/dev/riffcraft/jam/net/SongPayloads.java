@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -372,6 +373,59 @@ public final class SongPayloads {
         public MoveProjection {
             Objects.requireNonNull(pos);
             Objects.requireNonNull(track);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /**
+     * 服务端 → 客户端：这台唱机上各条音轨的投影站位覆盖（面板调过的才有；空表 = 没有覆盖）。
+     * 和这台唱机的 SongState 发给同一批玩家；每次有变化和每次发 SongState 时都带上，客户端按 pos 整表替换。
+     */
+    public record PlayerOffsets(BlockPos pos, Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset> offsets) implements CustomPacketPayload {
+        public static final Type<PlayerOffsets> TYPE = new Type<>(RiffCraft.id("player_offsets"));
+        public static final StreamCodec<ByteBuf, PlayerOffsets> CODEC = StreamCodec.of(
+                (b, m) -> {
+                    BlockPos.STREAM_CODEC.encode(b, m.pos);
+                    VarInt.write(b, m.offsets.size());
+                    for (var e : m.offsets.entrySet()) {
+                        writeUuid(b, e.getKey());
+                        b.writeDouble(e.getValue().offset().x);
+                        b.writeDouble(e.getValue().offset().y);
+                        b.writeDouble(e.getValue().offset().z);
+                        b.writeFloat(e.getValue().yaw());
+                    }
+                },
+                b -> guard(() -> {
+                    BlockPos pos = BlockPos.STREAM_CODEC.decode(b);
+                    int n = VarInt.read(b);
+                    if (n < 0 || n > dev.riffcraft.jam.disc.PlayerOverrides.MAX) throw new IllegalArgumentException("too many offsets: " + n);
+                    Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset> out = new java.util.LinkedHashMap<>();
+                    for (int i = 0; i < n; i++) {
+                        UUID id = readUuid(b);
+                        net.minecraft.world.phys.Vec3 v = new net.minecraft.world.phys.Vec3(b.readDouble(), b.readDouble(), b.readDouble());
+                        out.put(id, new dev.riffcraft.jam.disc.PlayerOverrides.Offset(v, b.readFloat()));
+                    }
+                    return new PlayerOffsets(pos, out);
+                }));
+
+        public PlayerOffsets {
+            Objects.requireNonNull(pos);
+            offsets = Map.copyOf(offsets);
+        }
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** 客户端 → 服务端：唱机面板的"取出唱片"。服务端限速、校验距离 / 区块 / 方块。 */
+    public record EjectDisc(BlockPos pos) implements CustomPacketPayload {
+        public static final Type<EjectDisc> TYPE = new Type<>(RiffCraft.id("eject_disc"));
+        public static final StreamCodec<ByteBuf, EjectDisc> CODEC = StreamCodec.of(
+                (b, m) -> BlockPos.STREAM_CODEC.encode(b, m.pos),
+                b -> guard(() -> new EjectDisc(BlockPos.STREAM_CODEC.decode(b))));
+
+        public EjectDisc {
+            Objects.requireNonNull(pos);
         }
 
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

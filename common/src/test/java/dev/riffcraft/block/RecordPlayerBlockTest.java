@@ -184,6 +184,32 @@ class RecordPlayerBlockTest {
     }
 
     @Test
+    void overrideClearedOnDiscChange() {
+        RecordPlayerBlockEntity be = entity();
+        UUID track = new UUID(0, 5);
+        be.setDisc(new ItemStack(Items.MUSIC_DISC_13));
+        be.overrides().put(track, new net.minecraft.world.phys.Vec3(1, 0, 1), 15f);
+        assertTrue(be.overrides().get(track).isPresent());
+        be.setDisc(new ItemStack(Items.MUSIC_DISC_CAT));
+        assertTrue(be.overrides().get(track).isEmpty(), "new disc: overrides gone");
+        be.overrides().put(track, net.minecraft.world.phys.Vec3.ZERO, 0f);
+        be.takeDisc();
+        assertTrue(be.overrides().isEmpty(), "eject / break: overrides gone");
+    }
+
+    @Test
+    void overridesSurviveReloadWithSameDisc() {
+        HolderLookup.Provider regs = VanillaRegistries.createLookup();
+        RecordPlayerBlockEntity be = entity();
+        UUID track = new UUID(0, 5);
+        be.setDisc(new ItemStack(Items.MUSIC_DISC_13));
+        be.overrides().put(track, new net.minecraft.world.phys.Vec3(1.5, 0, -1), 30f);
+        RecordPlayerBlockEntity again = entity();
+        again.loadWithComponents(be.saveWithoutMetadata(regs), regs);
+        assertEquals(30f, again.overrides().get(track).orElseThrow().yaw());
+    }
+
+    @Test
     void reloadRestoresPlayingFlag() {
         HolderLookup.Provider regs = VanillaRegistries.createLookup();
         RecordPlayerBlockEntity be = entity();

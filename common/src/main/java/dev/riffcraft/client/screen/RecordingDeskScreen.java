@@ -208,7 +208,7 @@ public class RecordingDeskScreen extends Screen {
         addRec = addRenderableWidget(new PanelKey(layout.addMenu().get("add_rec"), tr("add_rec"), this::pressAddRec));
         moveKeys.clear();
         for (String k : RecordingDeskLayout.MOVE_KEYS) {
-            int[] d = MOVES.get(k);
+            int[] d = MoveKeys.MOVES.get(k);
             moveKeys.put(k, addRenderableWidget(new PanelKey(layout.get(k), tr(k), () -> sendMove(d[0], d[1], d[2]))));
         }
         drawerKeys.clear();
@@ -218,20 +218,6 @@ public class RecordingDeskScreen extends Screen {
         buildSheet();
         refresh(DeskClient.nowMs());
     }
-
-    /** 站位键 → {dx, dz, dyaw}：玩家视角（站在台面正面看向录音台）的半格步数（→ = 玩家的右，↑ = 远离玩家）和 15° 步数（顺时针为正）。 */
-    private static final Map<String, int[]> MOVES = Map.of(
-            "move_left", new int[]{-1, 0, 0}, "move_right", new int[]{1, 0, 0},
-            "move_up", new int[]{0, -1, 0}, "move_down", new int[]{0, 1, 0},
-            "rot_ccw", new int[]{0, 0, -1}, "rot_cw", new int[]{0, 0, 1});
-
-    private static final Map<String, String[]> MOVE_GLYPHS = Map.of(
-            "move_left", new String[]{"00100", "01000", "11111", "01000", "00100"},
-            "move_right", new String[]{"00100", "00010", "11111", "00010", "00100"},
-            "move_up", new String[]{"00100", "01110", "10101", "00100", "00100"},
-            "move_down", new String[]{"00100", "00100", "10101", "01110", "00100"},
-            // 旋转键没有手画的点阵：直接印 ↺ ↻（原版字体里有），见 drawKeyText
-            "rot_ccw", new String[]{}, "rot_cw", new String[]{});
 
     /** 发一步站位调整；越界、没权限由服务器静默拒绝。 */
     private void sendMove(int dx, int dz, int dyaw) {
@@ -748,19 +734,8 @@ public class RecordingDeskScreen extends Screen {
         }
     }
 
-    /** 盖一个亮的键帽（和 tools/models/guipanel.py 的 key 同样的形状：1 像素暗缝内是键帽，上亮下暗，中间印符号）。 */
     private static void drawCap(GuiGraphics g, Rect r, int face, int hi, int lo, String[] glyph, int gx, int ink) {
-        int x0 = r.x() + 1, y0 = r.y() + 1, x1 = r.right() - 1, y1 = r.bottom() - 1;
-        g.fill(x0, y0, x1, y1, face);
-        g.fill(x0, y0, x1, y0 + 1, hi);
-        g.fill(x0, y0, x0 + 1, y1, hi);
-        g.fill(x0, y1 - 1, x1, y1, lo);
-        g.fill(x1 - 1, y0, x1, y1, lo);
-        for (int j = 0; j < glyph.length; j++) {
-            for (int i = 0; i < glyph[j].length(); i++) {
-                if (glyph[j].charAt(i) == '1') g.fill(r.x() + gx + i, r.y() + 3 + j, r.x() + gx + i + 1, r.y() + 4 + j, ink);
-            }
-        }
+        MoveKeys.drawCap(g, r, face, hi, lo, glyph, gx, ink);
     }
 
     private void drawLampTips(GuiGraphics g, int mouseX, int mouseY) {
@@ -835,12 +810,7 @@ public class RecordingDeskScreen extends Screen {
         for (var e : moveKeys.entrySet()) {
             if (!e.getValue().visible) continue;
             Rect r = layout.get(e.getKey());
-            String[] glyph = MOVE_GLYPHS.get(e.getKey());
-            drawCap(g, r, 0xFF5A5C64, 0xFF7C7E86, 0xFF34363C, glyph, (r.w() - 5) / 2, 0xFFE2E2DC);
-            if (glyph.length == 0) {
-                String ch = e.getKey().equals("rot_cw") ? "\u21BB" : "\u21BA";
-                g.drawString(font, ch, r.x() + (r.w() - font.width(ch)) / 2, r.y() + 1, 0xFFE2E2DC, false);
-            }
+            MoveKeys.drawKey(g, font, e.getKey(), r);
         }
         SongState st = state();
         if (st != null) {

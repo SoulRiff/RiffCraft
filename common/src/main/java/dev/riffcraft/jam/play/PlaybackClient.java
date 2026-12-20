@@ -32,6 +32,8 @@ public final class PlaybackClient {
     public static final SongPlaybacks PLAYBACKS = new SongPlaybacks(p -> Platform.get().network().sendToServer(p),
             DECODER, CACHE, ClockClient.SYNC, RemoteMix.global());
 
+    static { PLAYBACKS.offsets(dev.riffcraft.jam.client.PlayerOffsetsClient::get); }
+
     public static void onLogin() { PLAYBACKS.clear(); }
 
     /** 退出：拿掉全部声源；换了服务器，缓存也没用了。 */

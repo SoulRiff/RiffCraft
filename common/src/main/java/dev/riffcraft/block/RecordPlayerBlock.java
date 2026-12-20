@@ -113,16 +113,25 @@ public class RecordPlayerBlock extends MultiblockBlock {
         return ItemInteractionResult.CONSUME;
     }
 
+    /** 空手右键：打开唱机面板（没有唱片也开，面板里写"没有唱片"）；取出唱片在面板里（{@link #ejectTo}）。 */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         BlockPos main = main(state, pos);
-        if (!(level.getBlockEntity(main) instanceof RecordPlayerBlockEntity be) || be.disc().isEmpty()) return InteractionResult.PASS;
-        if (level.isClientSide) return InteractionResult.SUCCESS;
+        if (level.isClientSide) {
+            dev.riffcraft.client.ClientAccess.openRecordPlayer(main);
+        } else {
+            SongService songs = SongService.get();
+            if (songs != null) songs.sendState(DeskKey.of(level, main), player.getUUID());   // 不等补发，面板马上有内容
+        }
+        return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    /** 面板的"取出唱片"（服务器端，前置检查已过）：来源移除、唱片交给玩家（手满了就掉在地上）。槽是空的什么也不做。 */
+    public static void ejectTo(Level level, BlockPos main, ServerPlayer player) {
+        if (!(level.getBlockEntity(main) instanceof RecordPlayerBlockEntity be) || be.disc().isEmpty()) return;
         ejected(SongService.get(), DeskKey.of(level, main));
         ItemStack disc = be.takeDisc();
-        if (player instanceof ServerPlayer sp) PlayerDiscHands.give(sp, disc);
-        else Containers.dropItemStack(level, main.getX() + 0.5, main.getY() + 1.5, main.getZ() + 0.5, disc);
-        return InteractionResult.CONSUME;
+        PlayerDiscHands.give(player, disc);
     }
 
     @Override
@@ -185,9 +194,15 @@ public class RecordPlayerBlock extends MultiblockBlock {
 
     /** 区块载入（读完 NBT 之后）时唱机里有唱片：安静地重新登记（{@link SongService#loadPlayer}），playing = 存下来的"在放"。 */
     public static Registration loaded(SongService songs, DeskKey key, @Nullable MasterDisc disc, Direction facing, boolean playing, long now) {
+        return loaded(songs, key, disc, facing, playing, now, null);
+    }
+
+    /** 同上，带上方块实体存下来的站位覆盖。 */
+    public static Registration loaded(SongService songs, DeskKey key, @Nullable MasterDisc disc, Direction facing, boolean playing, long now,
+                                      @Nullable dev.riffcraft.jam.disc.PlayerOverrides overrides) {
         if (disc == null) return Registration.ABSENT;
         if (songs == null) return Registration.RETRY;
-        return songs.loadPlayer(key, disc.discId(), facing, playing, now);
+        return songs.loadPlayer(key, disc.discId(), facing, playing, now, overrides);
     }
 
     /** 取出唱片：来源移除（在放的话停止），灯熄灭。 */

@@ -68,6 +68,10 @@ public final class ModNetwork {
                 (m, p) -> SongServerSink.current().onDeskLink(m, p));
         n.toServerOptional(SongPayloads.MoveProjection.TYPE, SongPayloads.MoveProjection.CODEC,
                 (m, p) -> SongServerSink.current().onMoveProjection(m, p));
+        n.toServerOptional(SongPayloads.EjectDisc.TYPE, SongPayloads.EjectDisc.CODEC,
+                (m, p) -> SongServerSink.current().onEjectDisc(m, p));
+        n.toClientOptional(SongPayloads.PlayerOffsets.TYPE, SongPayloads.PlayerOffsets.CODEC,
+                m -> SongClientSink.current().onPlayerOffsets(m));
         n.toClientOptional(SongPayloads.ArmState.TYPE, SongPayloads.ArmState.CODEC,
                 m -> SongClientSink.current().onArmState(m));
         // J3 刻录机：导出（服务器分块下发 .riffsong）和 §19 标签颜色；可选频道

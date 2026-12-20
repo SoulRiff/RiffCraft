@@ -15,6 +15,7 @@ import dev.riffcraft.jam.disc.DiscService;
 import dev.riffcraft.jam.disc.DiscSnapshot;
 import dev.riffcraft.jam.disc.DiscStore;
 import dev.riffcraft.jam.disc.PlayerDiscHands;
+import dev.riffcraft.jam.disc.PlayerOverrides;
 import dev.riffcraft.jam.net.ChunkAssembler;
 import dev.riffcraft.jam.net.LiveAudioRelay;
 import dev.riffcraft.jam.net.SongPayloads;
@@ -172,6 +173,8 @@ public final class SongService implements SongServerSink {
         /** 开录时为对齐而改了歌的开始时刻：作废时若开始时刻还是 takeStartedAt，就恢复成 restoreStartedAt。 */
         boolean restore;
         long restoreStartedAt, takeStartedAt;
+        /** 唱机的站位覆盖（只有 PLAYER 用；换 / 取唱片时随来源一起没了，存档在方块实体里）。 */
+        final PlayerOverrides overrides = new PlayerOverrides();
         Set<UUID> seen = Set.of();   // 上次发过状态的附近玩家
         /** 上次写成的灯（null = 还没写成过：新建 / 区块重新载入后第一次一定报）。 */
         Boolean lampPlaying;
@@ -284,7 +287,7 @@ public final class SongService implements SongServerSink {
      */
     public Registration registerPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now) {
         parked.remove(key);
-        return addPlayer(key, discId, playerFacing, playing ? now + COUNT_IN_LEAD_MS : -1, true);
+        return addPlayer(key, discId, playerFacing, playing ? now + COUNT_IN_LEAD_MS : -1, true, null);
     }
 
     /**
@@ -297,15 +300,20 @@ public final class SongService implements SongServerSink {
      * playing = 方块实体存下来的"在放"（红石停掉的唱机重载后仍停着）。
      */
     public Registration loadPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now) {
+        return loadPlayer(key, discId, playerFacing, playing, now, null);
+    }
+
+    /** 同上，带上方块实体存下来的站位覆盖（只留这张唱片里有的音轨）。 */
+    public Registration loadPlayer(DeskKey key, UUID discId, Direction playerFacing, boolean playing, long now, PlayerOverrides saved) {
         Desk cur = desks.get(key);
         if (cur != null && cur.kind == SongSource.PLAYER && cur.songId.equals(discId)) return Registration.OK;
         Parked p = parked.remove(key);
         long start = !playing ? -1 : p != null && p.discId.equals(discId) && p.startedAt >= 0 ? p.startedAt : now + COUNT_IN_LEAD_MS;
-        return addPlayer(key, discId, playerFacing, start, false);
+        return addPlayer(key, discId, playerFacing, start, false, saved);
     }
 
     /** 登记一个唱机来源（开始时刻 start，-1 = 停着）。event = 算走带变化（放入唱片），发 SONG_PLAYBACK；区块载入不发。 */
-    private Registration addPlayer(DeskKey key, UUID discId, Direction playerFacing, long start, boolean event) {
+    private Registration addPlayer(DeskKey key, UUID discId, Direction playerFacing, long start, boolean event, PlayerOverrides saved) {
         if (discs == null) return Registration.RETRY;
         Optional<DiscSnapshot> snap;
         try {
@@ -324,6 +332,11 @@ public final class SongService implements SongServerSink {
         Song song = ds.song().withStartedAt(start);
         Desk d = new Desk(key, song, SongSource.PLAYER, SourceRotation.yawDelta(ds.deskFacing(), playerFacing),
                 discs.tracks());
+        if (saved != null) {
+            for (var e : saved.asMap().entrySet()) {
+                if (find(song, e.getKey()) != null) d.overrides.put(e.getKey(), e.getValue().offset(), e.getValue().yaw());
+            }
+        }
         desks.put(key, d);
         broadcast(d);
         if (event) playbackChanged(d, -1);
@@ -513,7 +526,14 @@ public final class SongService implements SongServerSink {
     /** 右键打开面板时：立刻把当前状态单独发给这个玩家（不等补发 / 心跳）。该位置没有录音台时什么也不做。 */
     public void sendState(DeskKey key, UUID player) {
         Desk d = desks.get(key);
-        if (d != null) out.send(player, state(d));
+        if (d == null) return;
+        out.send(player, state(d));
+        if (d.kind == SongSource.PLAYER) out.send(player, offsetsOf(d));
+    }
+
+    /** 唱机的站位覆盖包（空表也发：客户端据此清掉旧的）。 */
+    private SongPayloads.PlayerOffsets offsetsOf(Desk d) {
+        return new SongPayloads.PlayerOffsets(d.key.pos(), d.overrides.asMap());
     }
 
     public Optional<Song> songAt(DeskKey key) {
@@ -613,6 +633,81 @@ public final class SongService implements SongServerSink {
     public String moveTrack(Actor a, PlayerView v, SongPayloads.MoveProjection m, Direction deskFacing, long now) {
         clock = now;
         if (!rates(a.id()).commands.allow(now)) return RATE_LIMITED;
+        return moveDeskTrack(a, v, m, deskFacing);
+    }
+
+    /** 方块的种类：录音台 / 唱机（resolve 返回给 {@link #moveAt}）。facing = 主格朝向。 */
+    public record Target(DeskKey key, Direction facing, boolean player) {}
+
+    /**
+     * 真服务器的入口（站位键和取出键共用的前置检查）：先限速（commands），再看客户端给的位置离玩家够不够近（RECORD_RANGE + 1）、
+     * 区块是否已载入——都过了才读方块状态（可能触发区块加载）。和 {@link #deskLinkAt} 同一个顺序。
+     * @return null = 通过；否则拒绝原因。
+     */
+    private String guardAt(Actor a, PlayerView v, BlockPos pos, java.util.function.BooleanSupplier loaded, long now) {
+        clock = now;
+        if (!rates(a.id()).commands.allow(now)) return RATE_LIMITED;
+        if (v == null || !v.online()) return "offline";
+        double r = RECORD_RANGE + 1;
+        if (v.pos().distanceToSqr(Vec3.atCenterOf(pos)) > r * r) return "too far";
+        if (!loaded.getAsBoolean()) return "not loaded";
+        return null;
+    }
+
+    /**
+     * 站位键：按 pos 处的方块分流。录音台改歌里的音轨（{@link #moveDeskTrack}）；唱机改这台的覆盖表（谁都能调，没有权限检查）。
+     * resolve 返回 null = 这里不是录音台 / 唱机。
+     */
+    public String moveAt(Actor a, PlayerView v, SongPayloads.MoveProjection m, java.util.function.BooleanSupplier loaded,
+                         Function<BlockPos, Target> resolve, long now) {
+        String g = guardAt(a, v, m.pos(), loaded, now);
+        if (g != null) return g;
+        Target t = resolve.apply(m.pos());
+        if (t == null) return "not a desk";
+        return t.player() ? movePlayerTrack(t, m) : moveDeskTrack(a, v, m, t.facing());
+    }
+
+    /**
+     * 唱机的站位：offset / yaw 存在这台的覆盖表里（见 {@link PlayerOverrides}，唱机朝向下的最终值）。
+     * reset = 删掉这条覆盖；越过 MAX_OFFSET 拒绝。有变化就存档并发给附近玩家。
+     */
+    private String movePlayerTrack(Target t, SongPayloads.MoveProjection m) {
+        Desk d = desks.get(t.key());
+        if (d == null || d.kind != SongSource.PLAYER) return "no disc";
+        TrackMeta tm = m.track() == null ? null : find(d.song, m.track());
+        if (tm == null) return "no such track";
+        if (m.reset()) {
+            d.overrides.remove(tm.id());
+        } else {
+            Optional<PlayerOverrides.Offset> next = d.overrides.step(tm, d.yawDelta, m.dx(), m.dz(), m.dyaw(), t.facing());
+            if (next.isEmpty()) return "offset too far";
+            d.overrides.put(tm.id(), next.get().offset(), next.get().yaw());
+        }
+        overridesSink.accept(d.key, d.overrides.copy());
+        SongPayloads.PlayerOffsets po = offsetsOf(d);
+        for (UUID p : out.nearby(d.key)) out.send(p, po);
+        return null;
+    }
+
+    /** 唱机取出键：前置检查通过、确实是唱机后交给 eject（取出唱片、发给玩家）。 */
+    public String ejectAt(Actor a, PlayerView v, BlockPos pos, java.util.function.BooleanSupplier loaded,
+                          Function<BlockPos, Target> resolve, java.util.function.Consumer<Target> eject, long now) {
+        String g = guardAt(a, v, pos, loaded, now);
+        if (g != null) return g;
+        Target t = resolve.apply(pos);
+        if (t == null || !t.player()) return "not a record player";
+        eject.accept(t);
+        return null;
+    }
+
+    /** 唱机站位覆盖的存档出口（方块实体）；默认什么都不做。 */
+    public interface OverridesSink { void accept(DeskKey key, PlayerOverrides overrides); }
+
+    private OverridesSink overridesSink = (key, o) -> {};
+
+    public void overridesSink(OverridesSink sink) { overridesSink = sink; }
+
+    private String moveDeskTrack(Actor a, PlayerView v, SongPayloads.MoveProjection m, Direction deskFacing) {
         if (v == null || !v.online()) return "offline";
         Desk d = desks.get(new DeskKey(v.dim(), m.pos()));
         if (d == null) return "no desk";
@@ -1106,6 +1201,10 @@ public final class SongService implements SongServerSink {
         if (!near.isEmpty()) {
             SongState st = state(d);
             for (UUID p : near) out.send(p, st);
+            if (d.kind == SongSource.PLAYER) {
+                SongPayloads.PlayerOffsets po = offsetsOf(d);
+                for (UUID p : near) out.send(p, po);
+            }
         }
         d.seen = new HashSet<>(near);
         for (UUID p : links.reservedPlayers(d.key)) sendArm(p);   // 录音阶段变了：有预留位的人的点跟着变
@@ -1204,6 +1303,7 @@ public final class SongService implements SongServerSink {
             if (d.seen.contains(p)) continue;
             if (st == null) st = state(d);
             out.send(p, st);
+            if (d.kind == SongSource.PLAYER) out.send(p, offsetsOf(d));
         }
         d.seen = new HashSet<>(near);
     }
@@ -1251,6 +1351,10 @@ public final class SongService implements SongServerSink {
             if (sp != null) dev.riffcraft.guide.Milestones.grant(sp, mid);
         };
         s.lamps((key, playing, rec) -> setLamps(levelOf(server, key.dim()), key.pos(), playing, rec));
+        s.overridesSink((key, o) -> {   // 站位覆盖存进唱机方块实体
+            ServerLevel l = levelOf(server, key.dim());
+            if (l != null && l.isLoaded(key.pos()) && l.getBlockEntity(key.pos()) instanceof RecordPlayerBlockEntity be) be.overrides(o);
+        });
         try {
             s.discs = new DiscStore(server.getWorldPath(LevelResource.ROOT).resolve("data/riffcraft/discs"));
             DiscService discService = new DiscService(s, s.discs, id -> PlayerDiscHands.of(server.getPlayerList().getPlayer(id)),
@@ -1383,8 +1487,30 @@ public final class SongService implements SongServerSink {
     }
 
     @Override public void onMoveProjection(SongPayloads.MoveProjection msg, ServerPlayer p) {
-        Direction facing = deskFacing(p.serverLevel(), msg.pos());   // 面板发的是主格坐标，和命令一样
-        logRejected("move projection", p, moveTrack(actorOf(p), viewOf(p), msg, facing, nowMs()));
+        var level = p.serverLevel();
+        logRejected("move projection", p, moveAt(actorOf(p), viewOf(p), msg, () -> level.isLoaded(msg.pos()),
+                pos -> targetAt(level, pos), nowMs()));
+    }
+
+    @Override public void onEjectDisc(SongPayloads.EjectDisc msg, ServerPlayer p) {
+        var level = p.serverLevel();
+        logRejected("eject disc", p, ejectAt(actorOf(p), viewOf(p), msg.pos(), () -> level.isLoaded(msg.pos()),
+                pos -> targetAt(level, pos), t -> RecordPlayerBlock.ejectTo(level, t.key().pos(), p), nowMs()));
+    }
+
+    /** pos 处的录音台 / 唱机（解析到主格）；别的方块返回 null。 */
+    private static Target targetAt(ServerLevel level, BlockPos pos) {
+        BlockState st = level.getBlockState(pos);
+        if (st.getBlock() instanceof RecordPlayerBlock) {
+            BlockPos main = RecordPlayerBlock.main(st, pos);
+            BlockState ms = level.getBlockState(main);
+            return new Target(DeskKey.of(level, main), ms.getBlock() instanceof RecordPlayerBlock ? ms.getValue(RecordPlayerBlock.FACING) : Direction.NORTH, true);
+        }
+        if (st.getBlock() instanceof RecordingDeskBlock) {
+            BlockPos main = RecordingDeskBlock.main(st, pos);
+            return new Target(DeskKey.of(level, main), deskFacing(level, main), false);
+        }
+        return null;
     }
 
     @Override public void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {

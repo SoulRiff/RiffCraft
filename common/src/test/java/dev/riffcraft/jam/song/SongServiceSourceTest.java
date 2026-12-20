@@ -28,6 +28,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import dev.riffcraft.jam.disc.PlayerOverrides;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -246,5 +247,89 @@ class SongServiceSourceTest {
     void deskSourceKindIsDesk() {
         svc.create(new DeskKey(OW, new BlockPos(40, 64, 0)), VIEWER.id());
         assertEquals(SongSource.DESK, svc.sourceAt(new DeskKey(OW, new BlockPos(40, 64, 0))).orElseThrow());
+    }
+
+    // ───────────── 站位覆盖 / 取出键 ─────────────
+
+    static final Actor ANYONE = new Actor(new UUID(0, 21), "Anyone", false);
+    static final PlayerView NEAR = view(new Vec3(0.5, 64, 3));
+
+    SongService.Target playerTarget() { return new SongService.Target(P1, Direction.EAST, true); }
+
+    String move(UUID track, int dx, int dz, int dyaw, boolean reset, long now) {
+        return svc.moveAt(ANYONE, NEAR, new SongPayloads.MoveProjection(P1.pos(), track, dx, dz, dyaw, reset), () -> true,
+                p -> playerTarget(), now);
+    }
+
+    @Test
+    void moveOnPlayerStoresOverrideAndSyncs() {
+        insert(P1, false, 0);
+        UUID track = svc.songAt(P1).orElseThrow().tracks().get(0).id();
+        sent.clear();
+        assertNull(move(track, 1, 0, 1, false, 1000), "anyone may adjust");
+        var po = sent.stream().filter(SongPayloads.PlayerOffsets.class::isInstance).map(SongPayloads.PlayerOffsets.class::cast).findFirst().orElseThrow();
+        assertTrue(po.offsets().containsKey(track));
+        assertEquals(net.minecraft.util.Mth.wrapDegrees(svc.songAt(P1).orElseThrow().tracks().get(0).yaw() + 90 + 15), po.offsets().get(track).yaw(), 1e-3);
+        assertNull(move(track, 0, 0, 0, true, 2000), "reset removes the override");
+        var last = (SongPayloads.PlayerOffsets) sent.get(sent.size() - 1);
+        assertTrue(last.offsets().isEmpty());
+    }
+
+    @Test
+    void moveOnPlayerRejectsUnknownTrackAndTooFar() {
+        insert(P1, false, 0);
+        assertEquals("no such track", move(new UUID(9, 9), 1, 0, 0, false, 1000));
+        UUID track = svc.songAt(P1).orElseThrow().tracks().get(0).id();
+        for (int i = 0; i < 80; i++) move(track, 1, 0, 0, false, 2000 + i * 200L);
+        // 每步半格，最多走到 MAX_OFFSET，再往外就拒绝
+        assertEquals("offset too far", move(track, 1, 0, 0, false, 100_000));
+    }
+
+    @Test
+    void moveAtChecksRateRangeAndLoadedBeforeReadingTheBlock() {
+        insert(P1, false, 0);
+        UUID track = svc.songAt(P1).orElseThrow().tracks().get(0).id();
+        var m = new SongPayloads.MoveProjection(P1.pos(), track, 1, 0, 0, false);
+        boolean[] read = {false};
+        assertEquals("too far", svc.moveAt(ANYONE, view(new Vec3(100, 64, 0)), m, () -> true, p -> { read[0] = true; return playerTarget(); }, 1000));
+        assertEquals("not loaded", svc.moveAt(ANYONE, NEAR, m, () -> false, p -> { read[0] = true; return playerTarget(); }, 1000));
+        assertFalse(read[0], "block state untouched when a precheck fails");
+        Actor spam = new Actor(new UUID(0, 22), "Spam", false);
+        String r = null;
+        for (int i = 0; i < 30 && r == null; i++) r = svc.moveAt(spam, NEAR, m, () -> true, p -> playerTarget(), 5000);
+        assertNotNull(r, "rate limited eventually");
+    }
+
+    @Test
+    void ejectAtOnlyForPlayersAfterPrechecks() {
+        insert(P1, false, 0);
+        int[] ejected = {0};
+        assertEquals("too far", svc.ejectAt(ANYONE, view(new Vec3(100, 64, 0)), P1.pos(), () -> true, p -> playerTarget(), t -> ejected[0]++, 1000));
+        assertEquals("not a record player", svc.ejectAt(ANYONE, NEAR, P1.pos(), () -> true,
+                p -> new SongService.Target(P1, Direction.NORTH, false), t -> ejected[0]++, 2000));
+        assertEquals(0, ejected[0]);
+        assertNull(svc.ejectAt(ANYONE, NEAR, P1.pos(), () -> true, p -> playerTarget(), t -> ejected[0]++, 3000));
+        assertEquals(1, ejected[0]);
+    }
+
+    @Test
+    void reinsertAndReloadOverrides() {
+        insert(P1, false, 0);
+        UUID track = svc.songAt(P1).orElseThrow().tracks().get(0).id();
+        move(track, 1, 0, 0, false, 1000);
+        svc.unregister(P1, snap.discId());
+        PlayerOverrides saved = new PlayerOverrides();
+        saved.put(track, new Vec3(2, 0, 0), 15f);
+        saved.put(new UUID(7, 7), Vec3.ZERO, 0f);   // 这张唱片里没有的音轨：丢掉
+        assertEquals(Registration.OK, svc.loadPlayer(P1, snap.discId(), Direction.EAST, false, 5000, saved));
+        sent.clear();
+        svc.sendState(P1, VIEWER.id());
+        var po = sent.stream().filter(SongPayloads.PlayerOffsets.class::isInstance).map(SongPayloads.PlayerOffsets.class::cast).findFirst().orElseThrow();
+        assertEquals(java.util.Set.of(track), po.offsets().keySet());
+        insert(P1, false, 6000);   // 重新放入：覆盖清空
+        sent.clear();
+        svc.sendState(P1, VIEWER.id());
+        assertTrue(sent.stream().filter(SongPayloads.PlayerOffsets.class::isInstance).map(SongPayloads.PlayerOffsets.class::cast)
+                .findFirst().orElseThrow().offsets().isEmpty());
     }
 }

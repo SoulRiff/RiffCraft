@@ -15,6 +15,7 @@ public interface SongServerSink {
     default void onTrackRequest(SongPayloads.TrackRequest msg, ServerPlayer p) {}
     default void onDeskLink(SongPayloads.DeskLink msg, ServerPlayer p) {}
     default void onMoveProjection(SongPayloads.MoveProjection msg, ServerPlayer p) {}
+    default void onEjectDisc(SongPayloads.EjectDisc msg, ServerPlayer p) {}
 
     static SongServerSink current() { return Holder.sink; }
 

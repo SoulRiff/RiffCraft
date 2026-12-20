@@ -126,6 +126,11 @@ public final class SongPlaybacks {
     private long epoch;
     private Object level;
 
+    /** 某台唱机的站位覆盖（客户端缓存，{@link dev.riffcraft.jam.client.PlayerOffsetsClient}）；默认没有。 */
+    private java.util.function.Function<BlockPos, Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset>> offsets = p -> Map.of();
+
+    public void offsets(java.util.function.Function<BlockPos, Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset>> f) { offsets = f; }
+
     public SongPlaybacks(Consumer<CustomPacketPayload> send, Executor decoder, TrackCache cache, ClockSync sync,
                          RemoteMix.Bus bus) {
         this.send = send;
@@ -170,7 +175,7 @@ public final class SongPlaybacks {
                 pb = new SongPlayback(p, s.song().id(), s.source(), sync, bus);
                 playbacks.put(p, pb);
             }
-            pb.update(s.song(), s.yawDelta());
+            pb.update(s.song(), s.yawDelta(), offsets.apply(p));
         }
         chooseHot(player);
         // 声源跟着投影走：按此刻的服务器时刻更新各热台的声源位置（没对上时钟时按"还没开始"取）

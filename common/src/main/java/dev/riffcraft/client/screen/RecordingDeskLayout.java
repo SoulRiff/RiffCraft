@@ -28,9 +28,8 @@ public record RecordingDeskLayout(int scale, int guiW, int guiH, int panelX, int
     /** "+ 新建音轨"的小菜单（J4 在这里加 add_drums）。 */
     public static final List<String> ADD_MENU = List.of("add_rec");
     /** 选中音轨后出现在底栏的站位键：← → ↑ ↓ 挪半格，⟲ ⟳ 转 15°（不在贴图里，由界面画键帽）。 */
-    public static final List<String> MOVE_KEYS = List.of("move_left", "move_right", "move_up", "move_down", "rot_ccw", "rot_cw");
+    public static final List<String> MOVE_KEYS = MoveKeys.KEYS;
     /** 站位键的宽、间距（GUI 像素）。6 个键夹在"新建音轨"和翻页数字之间。 */
-    static final int MOVE_KEY_W = 10, MOVE_KEY_GAP = 1;
     /** 每页音轨行数、行高（GUI 像素）。 */
     public static final int ROWS = 6, ROW_H = 14;
     /** 每行电平条的段数。 */
@@ -79,9 +78,7 @@ public record RecordingDeskLayout(int scale, int guiW, int guiH, int panelX, int
         Rect rows = c.get("rows");
         Rect add = c.get("add_track");
         if (add != null) {   // 底栏里"新建音轨"右边：从它右边留 1 像素开始排，右端停在翻页数字（"1/2"）之前
-            for (int i = 0; i < MOVE_KEYS.size(); i++) {
-                c.put(MOVE_KEYS.get(i), new Rect(add.right() + 1 + i * (MOVE_KEY_W + MOVE_KEY_GAP), add.y(), MOVE_KEY_W, add.h()));
-            }
+            c.putAll(MoveKeys.row(add.right() + 1, add.y(), add.h()));
         }
         Map<String, Rect> menu = new LinkedHashMap<>();
         if (add != null) menu.put("add_rec", new Rect(add.x(), add.y() - ROW_H, add.w(), ROW_H));   // 向上弹出，盖住最后一行
