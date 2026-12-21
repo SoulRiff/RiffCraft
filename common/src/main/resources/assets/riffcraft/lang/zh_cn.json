@@ -782,5 +782,6 @@
  "gui.riffcraft.wizard.done.body": "这样就能弹出声音：",
  "gui.riffcraft.wizard.done.row0": "副手拿吉他，主手拿拨片，右键开始弹。",
  "gui.riffcraft.wizard.done.row1": "用乐器线把吉他接到箱头，箱头再接箱体。",
- "gui.riffcraft.wizard.done.row2": "按 L 看 RiffCraft 进度，它会告诉你下一步试什么。"
+ "gui.riffcraft.wizard.done.row2": "按 L 看 RiffCraft 进度，它会告诉你下一步试什么。",
+ "block.riffcraft.monitor_speaker": "监听音箱"
 }

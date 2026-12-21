@@ -26,7 +26,7 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 
 # ------------------------------------------------------------------ 掉落表
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
-               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
+               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger", "monitor_speaker"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
 MULTI_DROP = ["recording_desk", "record_player", "disc_burner"]        # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
@@ -172,6 +172,9 @@ def gear_recipes():
     # 录音台：铁锭机身 + 红石电路 + 音符盒（录放头）+ 黑色混凝土台面
     r["recording_desk"] = shaped("recording_desk", ["CCC", "RNR", "III"],
                                  {"C": "black_concrete", "R": "redstone", "N": "note_block", "I": "iron_ingot"})
+    # 监听音箱（J3）：铁锭箱壳 + 音符盒（喇叭）+ 红石（功放）+ 黑色羊毛（网罩），一次一只
+    r["monitor_speaker"] = shaped("monitor_speaker", ["IWI", "INI", "IRI"],
+                                  {"I": "iron_ingot", "W": "black_wool", "N": "note_block", "R": "redstone"})
     # 空白唱片（J3）：两份黑色染料 + 蜜脾（蜡）+ 铁粒（轴孔），一次出 2 张；母带唱片只能刻录或导入得到
     r["blank_disc"] = shapeless("blank_disc", ["black_dye", "black_dye", "honeycomb", "iron_nugget"], count=2)
     # 唱机（J3）：平滑石半砖 + 铁锭（唱盘与唱臂）放在橡木板 + 唱片机（Hi-Fi 柜）上

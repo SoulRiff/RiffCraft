@@ -751,6 +751,8 @@ def main():
     gen_desk.desk()
     gen_turntable.turntable()
     gen_lathe.lathe()
+    import gen_compact                  # J3 第二部分试做：去掉家具的单体设备（旧整套暂时保留）
+    gen_compact.compact()
     print(f"gear: pedals {len(PEDALS)}, amp head, cabinet, combo, pedalboard, 4 cables, receiver, recording desk, record player, "
           "disc burner")
 

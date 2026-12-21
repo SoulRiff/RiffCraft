@@ -52,6 +52,12 @@ class GenDataTest(unittest.TestCase):
         made = {r["result"]["id"].split(":")[1] for r in self.recipes.values()}
         self.assertEqual(sorted(ids - made), [])
 
+    def test_monitor_speaker_recipe(self):
+        with open(os.path.join(D.RECIPE_DIR, "monitor_speaker.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        self.assertEqual(r["result"]["id"], "riffcraft:monitor_speaker")
+        self.assertIn("monitor_speaker", self.recipes)
+
     def test_blank_disc_recipe(self):
         with open(os.path.join(D.RECIPE_DIR, "blank_disc.json"), encoding="utf-8") as f:
             r = json.load(f)

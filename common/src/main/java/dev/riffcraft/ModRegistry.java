@@ -158,6 +158,12 @@ public final class ModRegistry {
     public static final Reg<BlockEntityType<RecordingDeskBlockEntity>> RECORDING_DESK_BE =
             R.blockEntity("recording_desk", () -> BlockEntityType.Builder.of(RecordingDeskBlockEntity::new, RECORDING_DESK.get()).build(null));
 
+    // 监听音箱（J3）：录音台主机的配套音箱，普通单格方块（配对逻辑由主机负责）
+    public static final Reg<dev.riffcraft.block.MonitorSpeakerBlock> MONITOR_SPEAKER =
+            R.block("monitor_speaker", () -> new dev.riffcraft.block.MonitorSpeakerBlock(BlockBehaviour.Properties.of()
+                    .strength(1.5f).sound(SoundType.METAL).noOcclusion()));
+    public static final Reg<BlockItem> MONITOR_SPEAKER_ITEM = R.blockItem("monitor_speaker", MONITOR_SPEAKER);
+
     // 唱机（J3）：Hi-Fi 柜 + 黑胶唱机，1 × 2 多方块（活塞推不动由多方块基类保证）
     public static final Reg<RecordPlayerBlock> RECORD_PLAYER =
             R.block("record_player", () -> new RecordPlayerBlock(BlockBehaviour.Properties.of().strength(1.5f).sound(SoundType.WOOD)
@@ -281,6 +287,7 @@ public final class ModRegistry {
                 out.accept(PEDALBOARD_LARGE_ITEM.get());
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
                 out.accept(RECORDING_DESK_ITEM.get());
+                out.accept(MONITOR_SPEAKER_ITEM.get());
                 out.accept(RECORD_PLAYER_ITEM.get());
                 out.accept(DISC_BURNER_ITEM.get());
                 out.accept(BLANK_DISC.get());

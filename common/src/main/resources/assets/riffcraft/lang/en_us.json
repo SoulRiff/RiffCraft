@@ -782,5 +782,6 @@
  "gui.riffcraft.wizard.done.body": "Here's how to make some noise:",
  "gui.riffcraft.wizard.done.row0": "Guitar in your off-hand, pick in your main hand, then right-click to play.",
  "gui.riffcraft.wizard.done.row1": "Run an instrument cable from the guitar to an amp head, then the head to a cabinet.",
- "gui.riffcraft.wizard.done.row2": "Press L to see your RiffCraft advancements. They show you what to try next."
+ "gui.riffcraft.wizard.done.row2": "Press L to see your RiffCraft advancements. They show you what to try next.",
+ "block.riffcraft.monitor_speaker": "Monitor Speaker"
 }
