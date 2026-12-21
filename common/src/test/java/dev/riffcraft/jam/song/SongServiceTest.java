@@ -271,6 +271,48 @@ class SongServiceTest {
         assertEquals(SongPayloads.ArmState.NONE, lastArm(LEADER.id()));
     }
 
+    @Test
+    void outsiderCannotReserve() {
+        newSong();
+        sent.clear();
+        svc.clock(1000);
+        svc.links().link(OUTSIDER.id(), DESK);
+        assertEquals("denied", svc.deskLink(OUTSIDER, views.get(OUTSIDER.id()), true, DESK, SongPayloads.LinkOp.RESERVE, 1000));
+        assertTrue(svc.links().reservation(OUTSIDER.id()).isEmpty());
+        assertEquals(0, svc.links().reservedCount(DESK));
+        SongPayloads.ArmState a = lastArm(OUTSIDER.id());
+        assertTrue(a == null || a.equals(SongPayloads.ArmState.NONE));
+    }
+
+    @Test
+    void removedMemberLosesReservation() {
+        newSong();
+        arm(MEMBER, 1000);
+        assertNull(svc.deskLink(MEMBER, views.get(MEMBER.id()), true, DESK, SongPayloads.LinkOp.RESERVE, 1000));
+        assertTrue(svc.links().reservation(MEMBER.id()).isPresent());
+        sent.clear();
+        assertNull(cmd(LEADER, new SongCommand(DESK.pos(), Op.REMOVE_MEMBER, MEMBER.id(), 0, 0, 0f, false, ""), 1100));
+        assertTrue(svc.links().reservation(MEMBER.id()).isEmpty());
+        assertEquals(SongPayloads.ArmState.NONE, lastArm(MEMBER.id()));
+    }
+
+    @Test
+    void disconnectAndCancelSkipDistanceAndLoadedChecks() {
+        newSong();
+        arm(MEMBER, 1000);
+        BlockPos far = new BlockPos(500, 64, 0);
+        // 离得很远、区块没载入：DISCONNECT / CANCEL 也照样释放自己的状态
+        assertNull(svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, far, () -> false, p -> null, SongPayloads.LinkOp.CANCEL, 1100));
+        assertTrue(svc.links().reservation(MEMBER.id()).isEmpty());
+        assertNull(svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, far, () -> false, p -> null, SongPayloads.LinkOp.DISCONNECT, 1200));
+        assertTrue(svc.links().linked(MEMBER.id()).isEmpty());
+        // 限速仍然生效
+        String r = null;
+        for (int i = 0; i < 30 && r == null; i++)
+            r = svc.deskLinkAt(MEMBER, views.get(MEMBER.id()), true, far, () -> false, p -> null, SongPayloads.LinkOp.DISCONNECT, 1300);
+        assertEquals(SongService.RATE_LIMITED, r);
+    }
+
     SongPayloads.ArmState lastArm(UUID to) {
         SongPayloads.ArmState r = null;
         for (Sent s : sent) if (s.to().equals(to) && s.msg() instanceof SongPayloads.ArmState a) r = a;

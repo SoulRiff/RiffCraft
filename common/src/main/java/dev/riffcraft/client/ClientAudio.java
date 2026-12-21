@@ -142,7 +142,6 @@ public final class ClientAudio {
 
     public static void stop() {
         playing = false;
-        connectedDesk = java.util.Optional.empty();
         smoothedLevel = 0f;
         lastConfig = ChainConfig.DRY;
         ENGINE.setConfig(ChainConfig.DRY);   // 之后"测试输入"用干净信号，不会沿用上次的延迟/混响
@@ -256,7 +255,6 @@ public final class ClientAudio {
         float master = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
         SignalGraph.Result r = SignalScan.scan(player, guitar);
         if (r instanceof SignalGraph.Broken b) {
-            connectedDesk = java.util.Optional.empty();
             if (signalHintTicks++ % 40 == 0) {
                 player.displayClientMessage(SignalScan.describe(player.level(), b).copy().withStyle(ChatFormatting.YELLOW), true);
             }
@@ -294,13 +292,12 @@ public final class ClientAudio {
         AmpHeadBlockEntity amp = null;
         if (ampPos != null) {
             if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity a)) {
-                connectedDesk = java.util.Optional.empty();   // 箱头所在区块没加载：沿用原来的兜底
+                // 箱头所在区块没加载：沿用原来的兜底
                 return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
             }
             amp = a;
         }
         ChainEnd end = ChainEnd.of(ok, amp == null ? 0 : amp.effectiveCabinets());
-        connectedDesk = end.desk();
         // 声音从终点位置发出：按距离衰减，按左右方向声像（箱头单独出声时声源在箱体中部）
         Vec3 src = Vec3.atCenterOf(end.soundAt());
         if (end.desk().isEmpty()) src = src.subtract(0, end.cabinets() * 0.5, 0);
@@ -315,11 +312,6 @@ public final class ClientAudio {
         if (!end.ampSim()) return new ChainConfig(types, on, params, false, new float[6], 0, master, master);   // 干声：没有箱头，增益为 master
         return new ChainConfig(types, on, params, true, amp.params(), end.cabinets(), gl, gr, amp.model());
     }
-
-    /** 最近一次 build 里链终点的录音台；链断了或没有录音台时为空。 */
-    private static volatile java.util.Optional<BlockPos> connectedDesk = java.util.Optional.empty();
-
-    public static java.util.Optional<BlockPos> connectedDesk() { return connectedDesk; }
 
     private static boolean inRange(Player p, BlockPos pos, double r) {
         return p.distanceToSqr(Vec3.atCenterOf(pos)) <= r * r;

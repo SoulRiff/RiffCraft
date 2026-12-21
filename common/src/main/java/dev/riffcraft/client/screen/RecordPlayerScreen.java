@@ -62,6 +62,13 @@ public class RecordPlayerScreen extends Screen {
         return st != null && st.source() == SongSource.PLAYER ? st : null;
     }
 
+    /** 唱机里是不是有唱片：看方块实体（唱片随更新包同步），不依赖歌的状态——歌没读出来时也要能取出再放入。 */
+    private boolean holdsDisc() {
+        if (fixture != null) return fixture.state() != null;
+        return minecraft != null && minecraft.level != null
+                && minecraft.level.getBlockEntity(pos) instanceof dev.riffcraft.block.RecordPlayerBlockEntity be && !be.disc().isEmpty();
+    }
+
     @Override
     protected void init() {
         int x0 = (width - W) / 2, y0 = (height - H + RecordingDeskLayout.TITLE_H) / 2;
@@ -94,7 +101,7 @@ public class RecordPlayerScreen extends Screen {
         }
         reset.visible = sel != null;
         reset.active = sel != null && (fixture != null || PlayerOffsetsClient.get(pos).containsKey(selected));
-        eject.active = st != null;
+        eject.active = holdsDisc();
     }
 
     private TrackMeta selectedTrack(SongState st) {
@@ -112,7 +119,7 @@ public class RecordPlayerScreen extends Screen {
 
     private void pressEject() {
         var net = Platform.get().network();
-        if (state() != null && net.serverAccepts(SongPayloads.EjectDisc.TYPE)) net.sendToServer(new SongPayloads.EjectDisc(pos));
+        if (holdsDisc() && net.serverAccepts(SongPayloads.EjectDisc.TYPE)) net.sendToServer(new SongPayloads.EjectDisc(pos));
         onClose();
     }
 
@@ -141,7 +148,7 @@ public class RecordPlayerScreen extends Screen {
         drawHead(g, st);
         PanelView.well(g, list, GLASS, FACE);
         if (st == null) {
-            g.drawCenteredString(font, tr("no_disc"), list.x() + list.w() / 2, list.y() + list.h() / 2 - 4, INK_DIM);
+            g.drawCenteredString(font, tr(holdsDisc() ? "disc_unreadable" : "no_disc"), list.x() + list.w() / 2, list.y() + list.h() / 2 - 4, INK_DIM);
         } else {
             drawRows(g, st, mouseX, mouseY);
         }

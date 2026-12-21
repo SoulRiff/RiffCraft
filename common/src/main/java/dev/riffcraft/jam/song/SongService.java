@@ -618,12 +618,26 @@ public final class SongService implements SongServerSink {
                 if (c.target().equals(s.leader())) yield "cannot remove leader";
                 Set<UUID> m = new HashSet<>(s.members());
                 m.remove(c.target());
-                yield commit(d, s.withMembers(m));
+                String res = commit(d, s.withMembers(m));
+                if (res == null) dropReservation(d, c.target());
+                yield res;
             }
             case BURN -> throw new IllegalStateException("BURN is handled above");
         };
         if (r == null) broadcast(d);
         return r;
+    }
+
+    /** 被移出乐队的人：进行中的录音作废，预留位释放（不然他占着名额谁也清不掉），并把灯的状态发给他。 */
+    private void dropReservation(Desk d, UUID player) {
+        if (player.equals(d.recorder)
+                && (d.phase == RecordingPhase.COUNT_IN || d.phase == RecordingPhase.RECORDING)) {
+            fail(d, "recorder removed from the band");
+        }
+        if (links.reservation(player).filter(d.key::equals).isPresent()) {
+            links.cancel(player);
+            sendArm(player);
+        }
     }
 
     /**
@@ -689,11 +703,22 @@ public final class SongService implements SongServerSink {
         return null;
     }
 
-    /** 唱机取出键：前置检查通过、确实是唱机后交给 eject（取出唱片、发给玩家）。 */
-    public String ejectAt(Actor a, PlayerView v, BlockPos pos, java.util.function.BooleanSupplier loaded,
-                          Function<BlockPos, Target> resolve, java.util.function.Consumer<Target> eject, long now) {
+    /** 取出唱片的交互距离（格）：和原版方块交互距离一致（6），再留 1 格余量。 */
+    public static final double EJECT_REACH = 6 + 1;
+
+    /**
+     * 唱机取出键：把唱片直接给到发包的人，所以按"方块交互"的规矩来——先过 {@link #guardAt}（限速 / 在线 / 33 格 / 已载入），
+     * 再要求在交互距离内、不是旁观者、且 mayInteract 允许（出生点保护、领地类模组都在这里挡；由调用方读世界）。
+     * 都过了、确实是唱机，才交给 eject（取出唱片、发给玩家）。
+     */
+    public String ejectAt(Actor a, PlayerView v, BlockPos pos, boolean spectator, java.util.function.BooleanSupplier loaded,
+                          java.util.function.BooleanSupplier mayInteract, Function<BlockPos, Target> resolve,
+                          java.util.function.Consumer<Target> eject, long now) {
         String g = guardAt(a, v, pos, loaded, now);
         if (g != null) return g;
+        if (spectator) return "spectator";
+        if (v.pos().distanceToSqr(Vec3.atCenterOf(pos)) > EJECT_REACH * EJECT_REACH) return "out of reach";
+        if (!mayInteract.getAsBoolean()) return "not allowed";
         Target t = resolve.apply(pos);
         if (t == null || !t.player()) return "not a record player";
         eject.accept(t);
@@ -1252,6 +1277,9 @@ public final class SongService implements SongServerSink {
                              Function<BlockPos, DeskKey> resolve, SongPayloads.LinkOp op, long now) {
         clock = now;
         if (!rates(a.id()).links.allow(now)) return RATE_LIMITED;
+        // 断开 / 取消只释放发包人自己的状态：不看客户端给的位置，也不读方块（传送、换维度后照样能释放）
+        if (op == SongPayloads.LinkOp.DISCONNECT) return applyLink(a, v, holdingGuitar, null, op, now);
+        if (op == SongPayloads.LinkOp.CANCEL) return applyLink(a, v, holdingGuitar, links.reservation(a.id()).orElse(null), op, now);
         if (v == null || !v.online()) return "offline";
         double r = RECORD_RANGE + 1;
         if (v.pos().distanceToSqr(Vec3.atCenterOf(pos)) > r * r) return "too far to link";
@@ -1278,6 +1306,11 @@ public final class SongService implements SongServerSink {
                 Desk d = desks.get(key);
                 if (d == null) return "no desk";
                 if (d.kind == SongSource.PLAYER) return READ_ONLY;
+                // 服务器自己查录制权限：客户端的灯只是提示，不能靠它挡人
+                if (!SongPermissions.allowed(d.song, a.id(), a.op(), Op.RECORD, null)) {
+                    sendArm(a.id());
+                    return "denied";
+                }
                 String r = links.reserve(a.id(), key, d.song.tracks().size(), limits.get().maxTracks());
                 sendArm(a.id());
                 return r;
@@ -1494,8 +1527,8 @@ public final class SongService implements SongServerSink {
 
     @Override public void onEjectDisc(SongPayloads.EjectDisc msg, ServerPlayer p) {
         var level = p.serverLevel();
-        logRejected("eject disc", p, ejectAt(actorOf(p), viewOf(p), msg.pos(), () -> level.isLoaded(msg.pos()),
-                pos -> targetAt(level, pos), t -> RecordPlayerBlock.ejectTo(level, t.key().pos(), p), nowMs()));
+        logRejected("eject disc", p, ejectAt(actorOf(p), viewOf(p), msg.pos(), p.isSpectator(), () -> level.isLoaded(msg.pos()),
+                () -> level.mayInteract(p, msg.pos()), pos -> targetAt(level, pos), t -> RecordPlayerBlock.ejectTo(level, t.key().pos(), p), nowMs()));
     }
 
     /** pos 处的录音台 / 唱机（解析到主格）；别的方块返回 null。 */

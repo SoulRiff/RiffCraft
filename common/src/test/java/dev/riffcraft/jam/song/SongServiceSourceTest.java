@@ -304,11 +304,32 @@ class SongServiceSourceTest {
     void ejectAtOnlyForPlayersAfterPrechecks() {
         insert(P1, false, 0);
         int[] ejected = {0};
-        assertEquals("too far", svc.ejectAt(ANYONE, view(new Vec3(100, 64, 0)), P1.pos(), () -> true, p -> playerTarget(), t -> ejected[0]++, 1000));
-        assertEquals("not a record player", svc.ejectAt(ANYONE, NEAR, P1.pos(), () -> true,
+        assertEquals("too far", svc.ejectAt(ANYONE, view(new Vec3(100, 64, 0)), P1.pos(), false, () -> true, () -> true, p -> playerTarget(), t -> ejected[0]++, 1000));
+        assertEquals("not a record player", svc.ejectAt(ANYONE, NEAR, P1.pos(), false, () -> true, () -> true,
                 p -> new SongService.Target(P1, Direction.NORTH, false), t -> ejected[0]++, 2000));
         assertEquals(0, ejected[0]);
-        assertNull(svc.ejectAt(ANYONE, NEAR, P1.pos(), () -> true, p -> playerTarget(), t -> ejected[0]++, 3000));
+        assertNull(svc.ejectAt(ANYONE, NEAR, P1.pos(), false, () -> true, () -> true, p -> playerTarget(), t -> ejected[0]++, 3000));
+        assertEquals(1, ejected[0]);
+    }
+
+    @Test
+    void ejectAtRequiresReachSpectatorAndPermissionBeforeReadingTheBlock() {
+        insert(P1, false, 0);
+        int[] reads = {0}, ejected = {0};
+        // 离方块 10 格：在 33 格的录音范围内，但超出方块交互距离
+        assertEquals("out of reach", svc.ejectAt(ANYONE, view(new Vec3(0.5, 64, 10)), P1.pos(), false, () -> true, () -> true,
+                p -> { reads[0]++; return playerTarget(); }, t -> ejected[0]++, 1000));
+        // 旁观者不能取
+        assertEquals("spectator", svc.ejectAt(ANYONE, NEAR, P1.pos(), true, () -> true, () -> true,
+                p -> { reads[0]++; return playerTarget(); }, t -> ejected[0]++, 2000));
+        // 领地 / 出生点保护等不允许交互
+        assertEquals("not allowed", svc.ejectAt(ANYONE, NEAR, P1.pos(), false, () -> true, () -> false,
+                p -> { reads[0]++; return playerTarget(); }, t -> ejected[0]++, 3000));
+        assertEquals(0, reads[0]);
+        assertEquals(0, ejected[0]);
+        // 刚好在交互距离内（6 格 + 1 格余量）
+        assertNull(svc.ejectAt(ANYONE, view(new Vec3(0.5, 64.5, 6.5)), P1.pos(), false, () -> true, () -> true,
+                p -> playerTarget(), t -> ejected[0]++, 4000));
         assertEquals(1, ejected[0]);
     }
 

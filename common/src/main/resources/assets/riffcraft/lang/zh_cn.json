@@ -704,6 +704,7 @@
  "gui.riffcraft.player.reset": "恢复原样",
  "gui.riffcraft.player.eject": "取出唱片",
  "gui.riffcraft.player.no_disc": "没有唱片",
+ "gui.riffcraft.player.disc_unreadable": "读不出这张唱片，取出再放入即可重试",
  "gui.riffcraft.player.tracks": "%s 轨",
  "gui.riffcraft.player.row_hint": "点一下选中，再用下面的键调整这条投影的站位",
  "gui.riffcraft.desk.led_play": "播放灯",

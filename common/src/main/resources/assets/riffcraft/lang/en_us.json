@@ -704,6 +704,7 @@
  "gui.riffcraft.player.reset": "Reset",
  "gui.riffcraft.player.eject": "Eject disc",
  "gui.riffcraft.player.no_disc": "No disc",
+ "gui.riffcraft.player.disc_unreadable": "Can't read this disc. Eject it and put it back in to retry.",
  "gui.riffcraft.player.tracks": "%s tracks",
  "gui.riffcraft.player.row_hint": "Click to select, then use the keys to move this projection",
  "gui.riffcraft.desk.led_play": "Play lamp",
