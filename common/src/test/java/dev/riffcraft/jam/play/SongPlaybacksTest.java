@@ -96,4 +96,39 @@ class SongPlaybacksTest {
         assertEquals(270, g.m.get(DESK).yawDelta());
         assertEquals(1, g.bus.sources().length, "the old playback left the bus");
     }
+
+    /** 音箱查询：区块没加载（返回 null）保留上一次的路由；加载了但配对不全退回投影；唱机永远不走路由。 */
+    @Test void speakerRouteKeepsLastWhenUnloadedAndDropsWhenIncomplete() {
+        Mgr g = new Mgr();
+        UUID song = UUID.randomUUID();
+        g.cache.put(song, constant(sha(1), 0.5f, 96_000));
+        SongState st = desk(DESK, song, g.clk.serverMs(), 1);
+        UUID track = st.song().tracks().get(0).id();
+        SongPlayback.DeskSpeakers full = new SongPlayback.DeskSpeakers(
+                new dev.riffcraft.block.SpeakerPairing.Pair(DESK.offset(2, 0, 0), DESK.offset(-2, 0, 0)),
+                net.minecraft.core.Direction.NORTH, false);
+        SongPlayback.DeskSpeakers half = new SongPlayback.DeskSpeakers(
+                new dev.riffcraft.block.SpeakerPairing.Pair(DESK.offset(2, 0, 0), null), net.minecraft.core.Direction.NORTH, false);
+        SongPlayback.DeskSpeakers[] now = {null};
+        g.m.speakers(p -> now[0]);
+        g.tick(NEAR, st);
+        assertNull(g.m.get(DESK).source(track).route(), "nothing known yet: projections");
+        now[0] = full;
+        g.tick(NEAR, st);
+        assertNotNull(g.m.get(DESK).source(track).route());
+        now[0] = null;   // 区块没加载
+        g.tick(NEAR, st);
+        assertNotNull(g.m.get(DESK).source(track).route(), "unloaded chunk keeps the last route");
+        now[0] = half;
+        g.tick(NEAR, st);
+        assertNull(g.m.get(DESK).source(track).route(), "loaded and incomplete: projections");
+
+        // 唱机：查询函数根本不会被问到
+        Mgr h = new Mgr();
+        h.cache.put(song, constant(sha(2), 0.5f, 96_000));
+        h.m.speakers(p -> { throw new AssertionError("record players never ask for speakers"); });
+        SongState pl = player(DESK, song, h.clk.serverMs(), 0, 2);
+        h.tick(NEAR, pl);
+        assertNull(h.m.get(DESK).source(pl.song().tracks().get(0).id()).route());
+    }
 }

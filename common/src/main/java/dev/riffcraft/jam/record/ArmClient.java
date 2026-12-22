@@ -54,6 +54,21 @@ public final class ArmClient {
     /** 本机最近一次扫描里链终点的录音台；面板据此判断"是否已接入这台"。 */
     public static Optional<BlockPos> linkedDesk() { return linked; }
 
+    /**
+     * host 这台主机的音箱要不要不按距离衰减（纯函数）：本机玩家的信号链终点就是这台（{@link #linkedDesk}）、
+     * 预留位也在这台（{@code ArmState.pos}），并且 HUD 点处于绿点 / 预备拍 / 录音中（可录音或录音中）。
+     * 别的台、没接线、等别人录（WAITING）、上传中都不算。
+     */
+    public static boolean unattenuatedAt(BlockPos host, Optional<BlockPos> linked, ArmState arm, ArmDot.State dot) {
+        return linked.isPresent() && linked.get().equals(host) && arm.reserved() && arm.pos().equals(host)
+                && (dot == ArmDot.State.READY || dot == ArmDot.State.COUNT_IN || dot == ArmDot.State.RECORDING);
+    }
+
+    /** 本机此刻对 host 这台是否不衰减（主线程）。 */
+    public static boolean unattenuatedAt(BlockPos host) {
+        return unattenuatedAt(host, linked, arm, dot());
+    }
+
     /** HUD 点当前状态。 */
     public static ArmDot.State dot() {
         Player me = Minecraft.getInstance().player;

@@ -2,6 +2,7 @@ package dev.riffcraft.jam.play;
 
 import com.sun.management.ThreadMXBean;
 import dev.riffcraft.jam.client.RemoteMix;
+import dev.riffcraft.jam.client.SpeakerRoute;
 import dev.riffcraft.jam.clock.ClockSync;
 import dev.riffcraft.jam.codec.OpusCodec;
 import dev.riffcraft.jam.net.ChunkAssembler;
@@ -966,5 +967,91 @@ class SongPlaybackTest {
         g.tick(NEAR, b);
         assertNotSame(first, g.m.get(DESK));
         assertEquals(b.song().id(), g.m.get(DESK).songId());
+    }
+
+    // ---------------- 音箱路由
+
+    private static dev.riffcraft.block.SpeakerPairing.Pair pairAround(BlockPos host) {
+        // 朝北：右手边是 -X，所以 +X 一侧是左
+        return new dev.riffcraft.block.SpeakerPairing.Pair(host.offset(2, 0, 0), host.offset(-2, 0, 0));
+    }
+
+    private static SongPlayback.DeskSpeakers speakersOf(boolean unattenuated) {
+        return new SongPlayback.DeskSpeakers(pairAround(DESK), net.minecraft.core.Direction.NORTH, unattenuated);
+    }
+
+    @Test void routeSwitchRamps() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        // 站在主机左边 9 格（+X）：路由后全左
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false, new Vec3(9, 0, -3))));
+        r.pb.update(s, 0);
+        r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
+        for (int i = 0; i < 3; i++) r.block();
+        assertNull(r.pb.source(a).route());
+        float steadyRight = r.out[2 * (BLOCK - 1) + 1];
+        assertTrue(steadyRight > 0.01f, "projection feeds the right channel too");
+        float prev = r.out[2 * (BLOCK - 1)];
+
+        r.pb.setSpeakers(speakersOf(false));
+        r.pb.updateSoundPositions(r.clk.serverMs());
+        assertNotNull(r.pb.source(a).route());
+        r.block();
+        // 没有阶跃：首样本接着上一块、整块样本间隔很小
+        assertEquals(prev, r.out[0], 0.01f, "first sample continues the old level");
+        assertEquals(steadyRight, r.out[1], 0.01f, "right channel starts at its old level");
+        for (int i = 1; i < BLOCK; i++) {
+            assertTrue(Math.abs(r.out[2 * i] - r.out[2 * i - 2]) < 0.01f, "left step at " + i);
+            assertTrue(Math.abs(r.out[2 * i + 1] - r.out[2 * i - 1]) < 0.01f, "right step at " + i);
+            assertTrue(r.out[2 * i] + r.out[2 * i + 1] > 0.05f, "never silent at " + i);
+        }
+        assertTrue(r.out[2 * (BLOCK - 1) + 1] < steadyRight * 0.3f, "right channel has faded toward the left speaker");
+        r.block();
+        assertTrue(r.out[1] < steadyRight * 0.3f, "settled on the route");
+
+        // 拆掉一只音箱：退回投影，同样不咔哒
+        float before = r.out[2 * (BLOCK - 1)];
+        r.pb.setSpeakers(new SongPlayback.DeskSpeakers(
+                new dev.riffcraft.block.SpeakerPairing.Pair(DESK.offset(2, 0, 0), null), net.minecraft.core.Direction.NORTH, false));
+        r.pb.updateSoundPositions(r.clk.serverMs());
+        assertNull(r.pb.source(a).route());
+        r.block();
+        assertEquals(before, r.out[0], 0.01f);
+        for (int i = 1; i < BLOCK; i++) assertTrue(Math.abs(r.out[2 * i + 1] - r.out[2 * i - 1]) < 0.01f, "step at " + i);
+        r.block();
+        assertEquals(steadyRight, r.out[1], 0.01f, "back on the projection");
+    }
+
+    @Test void routeFollowsTheWalkingRecorderWithoutRestartingFades() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false)));
+        r.pb.update(s, 0);
+        r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
+        r.pb.setSpeakers(speakersOf(false));
+        r.pb.updateSoundPositions(r.clk.serverMs());
+        SpeakerRoute first = r.pb.source(a).route();
+        assertNotNull(first);
+        assertEquals(0.7071f, first.gainL(), 1e-3f, "recorded straight in front: centered");
+        assertEquals(DESK.offset(2, 0, 0).getCenter(), first.left());
+        assertEquals(DESK.offset(-2, 0, 0).getCenter(), first.right());
+        r.block();
+        r.pb.setSpeakers(speakersOf(true));
+        r.pb.updateSoundPositions(r.clk.serverMs());
+        assertTrue(r.pb.source(a).route().unattenuated(), "flag change is a plain route replacement");
+        for (int i = 0; i < 3; i++) r.block();
+        assertTrue(r.out[0] > 0.05f);
+    }
+
+    @Test void recordPlayerIgnoresSpeakers() {
+        PlaybackFixtures.Rig base = new PlaybackFixtures.Rig();
+        SongPlayback pb = new SongPlayback(DESK, UUID.randomUUID(), dev.riffcraft.api.SongSource.PLAYER, base.sync, base.bus);
+        UUID a = UUID.randomUUID();
+        pb.update(song(pb.songId(), base.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false))), 0);
+        pb.attach(a, constant(sha(1), 0.5f, 96_000));
+        pb.setSpeakers(speakersOf(false));
+        pb.updateSoundPositions(base.clk.serverMs());
+        assertNull(pb.source(a).route());
+        assertNull(pb.source(a).fade(), "record player keeps the original mixing path");
     }
 }

@@ -40,6 +40,28 @@ public final class RemoteMix {
          * （主音量 × 唱片机/音符盒），不乘"其他玩家音量"，也不受"听见其他玩家"开关影响。
          */
         default boolean projection() { return false; }
+
+        /**
+         * 音箱路由（录音台回放）：非 null 时这一路改从路由里的两只音箱各混一次，忽略 {@link #position()}；
+         * null = 照常按位置混（投影）。主线程整体替换（volatile 引用），音频线程每块读一次；{@link #read} 仍每块只调一次。
+         */
+        default SpeakerRoute route() { return null; }
+
+        /**
+         * 路由切换的过渡状态（只有音频线程碰）。非 null 的声源，混音时把"左右声道总增益"在每块里线性过渡到新值：
+         * null ↔ 音箱、音箱位置、增益（录音者走动、衰减开关）任何变化都是同一种平滑，不咔哒、不掉到静音。
+         * null = 不参与过渡，完全按原来的路径混（唱机、实时玩家、节拍器）。
+         */
+        default RouteFade fade() { return null; }
+    }
+
+    /** 一路声源的路由过渡状态：上一块结束时左右声道的总增益。只在音频线程读写，不加锁。 */
+    public static final class RouteFade {
+        private float lastL, lastR;
+        /** 上一块是否走了音箱路由（回到投影后还要再过渡一块）。 */
+        private boolean engaged;
+        /** 没有"上一块"可以接（刚开始 / 上一块没声音）：从目标直接起，不过渡。 */
+        private boolean fresh = true;
     }
 
     /** 总线的采样率（输出设备都按 48 kHz 开）。 */
@@ -341,7 +363,11 @@ public final class RemoteMix {
                     if (tp != null) {
                         try { tp.onSource(s, scratch, n, has); } catch (Throwable ignored) { /* 监听出错不影响混音 */ }
                     }
-                    if (!has) continue;
+                    if (!has) {
+                        RouteFade rf = s.fade();
+                        if (rf != null) rf.fresh = true;   // 这一块没声音：下次出声不接上一块的增益
+                        continue;
+                    }
                     if (s.local()) {   // 本机声源：居中、不衰减，左右各 × localGain
                         float g = l.localGain();
                         if (g <= 0f) continue;
@@ -353,8 +379,14 @@ public final class RemoteMix {
                         }
                         continue;
                     }
-                    Vec3 p = s.position();
                     float lg = s.projection() ? l.projectionGain() : l.gain();
+                    RouteFade fade = s.fade();
+                    SpeakerRoute route = s.route();
+                    if (fade != null || route != null) {
+                        mixRouted(out, 2 * off, n, s, route, fade, l, lg);
+                        continue;
+                    }
+                    Vec3 p = s.position();
                     if (p == null || lg <= 0f) continue;
                     double dx = p.x - l.x(), dy = p.y - l.y(), dz = p.z - l.z();
                     double att = attenuation(Math.sqrt(dx * dx + dy * dy + dz * dz));
@@ -374,6 +406,64 @@ public final class RemoteMix {
             }
             blockLeadMicros = baseLead;
             clip(out, frames);
+        }
+
+        // 当前这一路的目标总增益（mixRouted 里算，音频线程）
+        private float tgtL, tgtR;
+
+        /** 把一条声源的一个叶子（位置 q、增益 legGain）按听者方向声像、距离衰减加进 tgtL / tgtR。 */
+        private void addLeg(Vec3 q, float legGain, boolean unattenuated, Listener l, float lg) {
+            if (q == null || legGain <= 0f || lg <= 0f) return;
+            double dx = q.x - l.x(), dy = q.y - l.y(), dz = q.z - l.z();
+            double att = unattenuated ? 1.0 : attenuation(Math.sqrt(dx * dx + dy * dy + dz * dz));
+            if (att <= 0) return;
+            double pan = pan(dx, dz, l.yawDeg());
+            float g = (float) (att * lg) * legGain;
+            tgtL += g * (float) Math.sqrt(1.0 - pan);
+            tgtR += g * (float) Math.sqrt(1.0 + pan);
+        }
+
+        /**
+         * 走音箱路由 / 带过渡状态的声源：目标左右总增益 = 各叶子（路由的两只音箱，或投影位置）的和；
+         * 和上一块的总增益之间在这一块里线性过渡（只在路由参与的块里：上一块或这一块走了路由）。
+         * 混音是线性的，总增益线性过渡就等于对每个叶子做交叉淡化。零分配。
+         */
+        private void mixRouted(float[] out, int o0, int n, MixSource s, SpeakerRoute route, RouteFade f, Listener l, float lg) {
+            tgtL = 0f;
+            tgtR = 0f;
+            if (route != null) {
+                addLeg(route.left(), route.gainL(), route.unattenuated(), l, lg);
+                addLeg(route.right(), route.gainR(), route.unattenuated(), l, lg);
+            } else {
+                addLeg(s.position(), 1f, false, l, lg);
+            }
+            float fromL = tgtL, fromR = tgtR;
+            if (f != null) {
+                if (!f.fresh && (f.engaged || route != null)) { fromL = f.lastL; fromR = f.lastR; }
+                f.lastL = tgtL;
+                f.lastR = tgtR;
+                f.engaged = route != null;
+                f.fresh = false;
+            }
+            if (fromL == 0f && fromR == 0f && tgtL == 0f && tgtR == 0f) return;
+            int o = o0;
+            if (fromL == tgtL && fromR == tgtR) {
+                for (int i = 0; i < n; i++) {
+                    float v = scratch[i];
+                    out[o++] += v * tgtL;
+                    out[o++] += v * tgtR;
+                }
+                return;
+            }
+            float stepL = (tgtL - fromL) / n, stepR = (tgtR - fromR) / n;
+            float gl = fromL, gr = fromR;
+            for (int i = 0; i < n; i++) {
+                gl += stepL;
+                gr += stepR;
+                float v = scratch[i];
+                out[o++] += v * gl;
+                out[o++] += v * gr;
+            }
         }
 
         private static void clip(float[] out, int frames) {

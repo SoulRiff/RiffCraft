@@ -1,7 +1,9 @@
 package dev.riffcraft.jam.play;
 
 import dev.riffcraft.api.SongSource;
+import dev.riffcraft.block.SpeakerPairing;
 import dev.riffcraft.jam.client.RemoteMix;
+import dev.riffcraft.jam.client.SpeakerRoute;
 import dev.riffcraft.jam.clock.ClockSync;
 import dev.riffcraft.jam.clock.TransportClock;
 import dev.riffcraft.jam.song.Song;
@@ -10,6 +12,7 @@ import dev.riffcraft.jam.song.Timeline;
 import dev.riffcraft.jam.song.TimelineFrame;
 import dev.riffcraft.jam.song.TrackMeta;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -52,6 +55,12 @@ public final class SongPlayback {
      */
     public record ProjectionState(TrackMeta meta, TimelineFrame frame, Vec3 worldPos) {}
 
+    /**
+     * 录音台主机的监听音箱快照（主线程）：配对（客户端那份只有音箱有效）、主机朝向、
+     * unattenuated = 本机玩家接在这台主机上且处于可录音 / 录音中（伴奏不按距离衰减）。
+     */
+    public record DeskSpeakers(SpeakerPairing.Pair pair, Direction facing, boolean unattenuated) {}
+
     /** 在放的歌（不可变快照）：开始时刻（服务器毫秒）、一个 loop 的采样数。 */
     private record Play(long startedAtServerMs, long loopSamples) {}
 
@@ -67,6 +76,8 @@ public final class SongPlayback {
     /** 同一份音轨按顺序的数组（主线程；电平表每帧读它，不建迭代器）。tracks 改了就重建。 */
     private Track[] ordered = new Track[0];
     private volatile Play play;
+    /** 录音台主机的音箱快照（主线程；null = 还不知道 / 唱机）。配对完整时各音轨的声源改走音箱路由。 */
+    private DeskSpeakers speakers;
     /** 刚 STOP：这一次 update 先不把声源从总线拿掉（输出线程要渲染淡出）。 */
     private boolean fadingOut;
     private boolean destroyed;
@@ -189,6 +200,7 @@ public final class SongPlayback {
             fresh.target = old.target;
             fresh.base = old.base;
             fresh.position = old.position;
+            fresh.route = old.route;
             Play p = play;
             if (p != null) fresh.clock.setSong(p.startedAtServerMs(), p.loopSamples());
             e.setValue(fresh);
@@ -197,6 +209,23 @@ public final class SongPlayback {
     }
 
     public boolean hot() { return hot; }
+
+    /**
+     * 主线程：更新主机的音箱快照，下一次 {@link #updateSoundPositions} 起生效。唱机不走音箱，直接忽略。
+     * null 不会被调用（"区块没加载"由调用方保留上一次的值）。
+     */
+    public void setSpeakers(DeskSpeakers s) {
+        if (kind != SongSource.DESK || destroyed) return;
+        speakers = s;
+    }
+
+    /** 这条音轨此刻的路由：配对完整才有；lateral = 投影脚下相对主机中心在"右"轴上的分量（左负右正）。 */
+    private SpeakerRoute routeFor(Vec3 at) {
+        DeskSpeakers d = speakers;
+        if (d == null || !d.pair().complete()) return null;
+        return SpeakerRoute.of(d.pair().left().getCenter(), d.pair().right().getCenter(),
+                SpeakerPairing.lateral(pos, d.facing(), at), d.unattenuated());
+    }
 
     /** 主线程：有没有哪条音轨拿着解码好的数据。 */
     public boolean hasDecoded() {
@@ -270,6 +299,9 @@ public final class SongPlayback {
             if (d == null) continue;
             Vec3 at = t.base.add(rotated(frameAt(d, p, heard), t).offset());
             if (!at.equals(t.position)) t.position = at;
+            // 路由随投影位置（声像）走；没变就不重新发布，音频线程那边的过渡状态也不受打扰
+            SpeakerRoute r = routeFor(at);
+            if (!java.util.Objects.equals(r, t.route)) t.route = r;
         }
     }
 
@@ -369,6 +401,10 @@ public final class SongPlayback {
         /** 声源位置：跟着当前帧走（主线程写、音频线程读）。 */
         volatile Vec3 position;
         volatile float target;
+        /** 音箱路由（主线程整体替换、音频线程每块读一次）；null = 按投影位置混。 */
+        volatile SpeakerRoute route;
+        /** 路由过渡状态（只有音频线程碰）；只有录音台参与，唱机走原来的混音路径。 */
+        private final RemoteMix.RouteFade fade = new RemoteMix.RouteFade();
         /** 电平表：这一路最近输出块的峰值，带回落（音频线程写、渲染线程读）。 */
         volatile float peak;
         // 只在音频线程
@@ -402,6 +438,10 @@ public final class SongPlayback {
         @Override public boolean projection() { return true; }
 
         @Override public Vec3 position() { return position; }
+
+        @Override public SpeakerRoute route() { return route; }
+
+        @Override public RemoteMix.RouteFade fade() { return kind == SongSource.DESK ? fade : null; }
 
         /** 位置不接着上一块（REWIND、换了数据、时间线大跳）的门限：1 ms。追漂移时每块最多差 2～3 个样本，不算。 */
         private static final long JUMP_SAMPLES = Song.SAMPLE_RATE / 1000;

@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RemoteMixTest {
 
     /** 输出恒定值的测试源。 */
-    private static final class Const implements RemoteMix.MixSource {
+    private static class Const implements RemoteMix.MixSource {
         final float v;
         volatile Vec3 pos;
         Const(float v, Vec3 pos) { this.v = v; this.pos = pos; }
@@ -400,6 +400,133 @@ class RemoteMixTest {
         for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
         long before = mx.getThreadAllocatedBytes(tid);
         for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
+        long used = mx.getThreadAllocatedBytes(tid) - before;
+        assertTrue(used <= 1024, "allocated " + used + " bytes");
+    }
+
+    // ---------------- 音箱路由（录音台回放）
+
+    /** 带路由的投影声源：输出恒定值，route 可换。 */
+    private static final class Routed implements RemoteMix.MixSource {
+        final float v;
+        final RemoteMix.RouteFade fade = new RemoteMix.RouteFade();
+        volatile Vec3 pos;
+        volatile SpeakerRoute route;
+        int reads;
+        Routed(float v, Vec3 pos) { this.v = v; this.pos = pos; }
+        @Override public boolean read(float[] block, int frames) {
+            reads++;
+            for (int i = 0; i < frames; i++) block[i] = v;
+            return true;
+        }
+        @Override public Vec3 position() { return pos; }
+        @Override public boolean projection() { return true; }
+        @Override public SpeakerRoute route() { return route; }
+        @Override public RemoteMix.RouteFade fade() { return fade; }
+    }
+
+    private static RemoteMix.Listener proj(double x, double y, double z) {
+        return new RemoteMix.Listener(x, y, z, 0f, 0f, 0f, 1f);
+    }
+
+    @Test void routeMixesFromBothSpeakers() {
+        // yaw 0：右手方向是 -X。左音箱在 +X，右音箱在 -X；听者站在右音箱旁，只有左音箱有增益
+        RemoteMix.Bus bus = new RemoteMix.Bus(256);
+        Routed s = new Routed(0.5f, new Vec3(-4, 0, 1));   // 投影位置在听者右手边：路由时必须被忽略
+        s.route = new SpeakerRoute(new Vec3(3, 0, 0), new Vec3(-3, 0, 0), 1f, 0f, false);
+        bus.add(s);
+        bus.setListener(proj(-3, 0, 1));
+        float[] out = new float[2 * 128];
+        bus.mix(out, 128);
+        assertTrue(out[0] > 0.1f, "left speaker is audible");
+        assertTrue(out[1] < out[0] * 0.2f, "and it comes from the left: right channel " + out[1] + " vs left " + out[0]);
+        assertEquals(1, s.reads, "read once per block even with two positions");
+        // 对照：不走路由时按投影位置（听者右手边）出声，右声道更响
+        s.route = null;
+        bus.mix(out, 128);   // 这一块在过渡
+        bus.mix(out, 128);
+        assertTrue(out[1] > out[0], "projection position is on the right");
+    }
+
+    @Test void routeMixesBothSpeakersWithTheirOwnPan() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(256);
+        Routed s = new Routed(0.5f, new Vec3(0, 0, 50));
+        s.route = new SpeakerRoute(new Vec3(3, 0, 0), new Vec3(-3, 0, 0), 0.7071f, 0.7071f, false);
+        bus.add(s);
+        bus.setListener(proj(0, 0, 1));
+        float[] out = new float[2 * 128];
+        bus.mix(out, 128);
+        assertEquals(out[0], out[1], 1e-5f, "symmetric speakers, centered listener");
+        assertTrue(out[0] > 0.1f);
+    }
+
+    @Test void recorderHearsSpeakersUnattenuated() {
+        float[] near = new float[2 * 128], far = new float[2 * 128], faraway = new float[2 * 128];
+        for (int run = 0; run < 3; run++) {
+            RemoteMix.Bus bus = new RemoteMix.Bus(256);
+            Routed s = new Routed(0.5f, Vec3.ZERO);
+            boolean un = run != 2;
+            s.route = new SpeakerRoute(new Vec3(0, 0, 0), new Vec3(0, 0, 0), 0.7071f, 0.7071f, un);
+            bus.add(s);
+            bus.setListener(proj(0, 0, run == 0 ? 1 : 20));
+            bus.mix(run == 0 ? near : run == 1 ? far : faraway, 128);
+        }
+        assertEquals(near[0], far[0], 1e-6f, "20 blocks away is as loud as 1 block");
+        assertTrue(near[0] > 0.1f);
+        assertTrue(faraway[0] < near[0] * 0.5f, "without the flag distance still attenuates");
+    }
+
+    @Test void routeChangeRampsWithoutClicks() {
+        RemoteMix.Bus bus = new RemoteMix.Bus(480);
+        Routed s = new Routed(0.5f, new Vec3(0, 0, 3));
+        bus.add(s);
+        bus.setListener(proj(0, 0, 0));
+        float[] out = new float[2 * 480];
+        float[] all = new float[2 * 480 * 4];
+        int n = 0;
+        for (int b = 0; b < 4; b++) {
+            if (b == 1) s.route = new SpeakerRoute(new Vec3(4, 0, 0), new Vec3(-4, 0, 0), 1f, 0f, false);   // 路由接入
+            if (b == 2) s.route = new SpeakerRoute(new Vec3(4, 0, 0), new Vec3(-2, 0, 0), 0.9f, 0.3f, false);   // 增益和位置都动
+            if (b == 3) s.route = null;   // 退回投影
+            bus.mix(out, 480);
+            System.arraycopy(out, 0, all, n, out.length);
+            n += out.length;
+        }
+        float maxStep = 0f;
+        for (int i = 2; i < all.length; i++) {
+            maxStep = Math.max(maxStep, Math.abs(all[i] - all[i - 2]));
+            assertTrue(Math.abs(all[i - 1]) >= 0f);
+        }
+        assertTrue(maxStep < 0.01f, "no click across route changes: " + maxStep);
+        // 切换中途一直有声音（不掉到全静音）
+        for (int i = 0; i < 480 * 4; i++) assertTrue(all[2 * i] + all[2 * i + 1] > 0.05f, "silent at frame " + i);
+    }
+
+    @Test void routedSourceWithoutRouteMixesLikeABareProjection() {
+        float[] a = new float[2 * 128], b = new float[2 * 128];
+        RemoteMix.Bus b1 = new RemoteMix.Bus(256), b2 = new RemoteMix.Bus(256);
+        b1.add(new Routed(0.5f, new Vec3(5, 0, 7)));
+        b2.add(new Const(0.5f, new Vec3(5, 0, 7)) { @Override public boolean projection() { return true; } });
+        b1.setListener(proj(1, 0, 2));
+        b2.setListener(proj(1, 0, 2));
+        b1.mix(a, 128);
+        b2.mix(b, 128);
+        assertArrayEquals(b, a, 0f);
+    }
+
+    @Test void routedMixAllocatesNothing() {
+        ThreadMXBean mx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        LiveCaptureRingTest.assumeAllocCounting(mx);
+        long tid = Thread.currentThread().getId();
+        RemoteMix.Bus bus = new RemoteMix.Bus(512);
+        Routed s = new Routed(0.05f, new Vec3(2, 1, 3));
+        s.route = new SpeakerRoute(new Vec3(3, 0, 0), new Vec3(-3, 0, 0), 0.8f, 0.6f, false);
+        bus.add(s);
+        bus.setListener(proj(0, 0, 0));
+        float[] out = new float[2 * 480];
+        for (int i = 0; i < 20_000; i++) bus.mix(out, 480);
+        long before = mx.getThreadAllocatedBytes(tid);
+        for (int i = 0; i < 20_000; i++) { if (i == 10_000) s.route = null; bus.mix(out, 480); }
         long used = mx.getThreadAllocatedBytes(tid) - before;
         assertTrue(used <= 1024, "allocated " + used + " bytes");
     }

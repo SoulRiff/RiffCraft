@@ -131,6 +131,14 @@ public final class SongPlaybacks {
 
     public void offsets(java.util.function.Function<BlockPos, Map<UUID, dev.riffcraft.jam.disc.PlayerOverrides.Offset>> f) { offsets = f; }
 
+    /**
+     * 录音台主机的音箱快照查询（客户端读方块实体）：区块没加载 / 方块实体还没到时返回 null = 保留上一次的路由，
+     * 不要因为区块暂时不可见就退回投影；加载了就返回当前配对（不完整的配对 = 退回投影）。唱机不问。
+     */
+    private java.util.function.Function<BlockPos, SongPlayback.DeskSpeakers> speakers = p -> null;
+
+    public void speakers(java.util.function.Function<BlockPos, SongPlayback.DeskSpeakers> f) { speakers = f; }
+
     public SongPlaybacks(Consumer<CustomPacketPayload> send, Executor decoder, TrackCache cache, ClockSync sync,
                          RemoteMix.Bus bus) {
         this.send = send;
@@ -180,7 +188,14 @@ public final class SongPlaybacks {
         chooseHot(player);
         // 声源跟着投影走：按此刻的服务器时刻更新各热台的声源位置（没对上时钟时按"还没开始"取）
         long serverNow = sync.synced() ? sync.serverNowMs(System.nanoTime()) : Long.MIN_VALUE / 4;
-        for (SongPlayback pb : playbacks.values()) if (pb.hot()) pb.updateSoundPositions(serverNow);
+        for (SongPlayback pb : playbacks.values()) {
+            if (!pb.hot()) continue;
+            if (pb.sourceKind() == dev.riffcraft.api.SongSource.DESK) {
+                SongPlayback.DeskSpeakers d = speakers.apply(pb.pos());
+                if (d != null) pb.setSpeakers(d);
+            }
+            pb.updateSoundPositions(serverNow);
+        }
         for (SongState s : byPos.values()) {
             BlockPos p = s.pos().immutable();
             SongPlayback pb = playbacks.get(p);

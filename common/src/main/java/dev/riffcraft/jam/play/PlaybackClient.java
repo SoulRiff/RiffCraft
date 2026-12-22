@@ -1,14 +1,19 @@
 package dev.riffcraft.jam.play;
 
+import dev.riffcraft.block.RecordingDeskBlock;
+import dev.riffcraft.block.RecordingDeskBlockEntity;
 import dev.riffcraft.jam.client.DeskClient;
 import dev.riffcraft.jam.client.DeskStates;
 import dev.riffcraft.jam.client.RemoteMix;
 import dev.riffcraft.jam.clock.ClockClient;
 import dev.riffcraft.jam.net.SongPayloads;
 import dev.riffcraft.jam.net.SongPayloads.SongState;
+import dev.riffcraft.jam.record.ArmClient;
 import dev.riffcraft.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,7 +37,24 @@ public final class PlaybackClient {
     public static final SongPlaybacks PLAYBACKS = new SongPlaybacks(p -> Platform.get().network().sendToServer(p),
             DECODER, CACHE, ClockClient.SYNC, RemoteMix.global());
 
-    static { PLAYBACKS.offsets(dev.riffcraft.jam.client.PlayerOffsetsClient::get); }
+    static {
+        PLAYBACKS.offsets(dev.riffcraft.jam.client.PlayerOffsetsClient::get);
+        PLAYBACKS.speakers(PlaybackClient::speakersAt);
+    }
+
+    /**
+     * 录音台主机的音箱：读客户端的方块实体（更新标签同步来的配对，只有音箱有效）。区块没加载 / 方块实体没到 / 不是录音台时返回 null，
+     * 由回放保留上一次的路由；加载了就照实返回（配对不完整 = 退回投影）。
+     */
+    private static SongPlayback.DeskSpeakers speakersAt(BlockPos pos) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || !level.hasChunkAt(pos)) return null;
+        if (!(level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be)) return null;
+        BlockState st = level.getBlockState(pos);
+        if (!st.hasProperty(RecordingDeskBlock.FACING)) return null;
+        return new SongPlayback.DeskSpeakers(be.speakers(), st.getValue(RecordingDeskBlock.FACING),
+                ArmClient.unattenuatedAt(pos));
+    }
 
     public static void onLogin() { PLAYBACKS.clear(); }
 
