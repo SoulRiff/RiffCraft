@@ -97,6 +97,7 @@ public class RecordPlayerBlock extends MultiblockBlock {
     @Override
     protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
                                               InteractionHand hand, BlockHitResult hit) {
+        if (cell(state) >= shape().size()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;   // 改版前遗留的老格子
         BlockPos main = main(state, pos);
         if (!(level.getBlockEntity(main) instanceof RecordPlayerBlockEntity be)) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         boolean master = stack.is(ModRegistry.MASTER_DISC.get());
@@ -117,6 +118,7 @@ public class RecordPlayerBlock extends MultiblockBlock {
     /** 空手右键：打开唱机面板（没有唱片也开，面板里写"没有唱片"）；取出唱片在面板里（{@link #ejectTo}）。 */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (cell(state) >= shape().size()) return InteractionResult.PASS;     // 改版前遗留的老格子：不开面板、不发状态
         BlockPos main = main(state, pos);
         if (level.isClientSide) {
             dev.riffcraft.client.ClientAccess.openRecordPlayer(main);

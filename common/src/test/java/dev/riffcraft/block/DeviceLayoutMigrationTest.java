@@ -103,14 +103,14 @@ class DeviceLayoutMigrationTest {
             int n = be.migrateLayout(w, f, w::clear);
             assertEquals(3, n, f.toString());
             assertEquals(Set.of(MAIN), w.present.keySet(), "only the main cell is left: " + f);
-            assertEquals(DeviceLayout.DESK_SPEAKERS, DeviceLayout.speakersToDrop(n), "two speakers as compensation");
+            assertEquals(DeviceLayout.DESK_SPEAKERS, be.payOwed(), "two speakers as compensation");
             assertEquals(DeviceLayout.CURRENT, be.layout());
             assertEquals(song, be.songId(), "the song stays linked");
             assertEquals(song, be.saveWithoutMetadata(REGS).getUUID("song"), "and survives a save");
             assertEquals(DeviceLayout.CURRENT, be.saveWithoutMetadata(REGS).getInt(DeviceLayout.TAG));
             // 再跑一次（例如下次载入）：不再清、不再掉
             assertEquals(0, be.migrateLayout(w, f, w::clear));
-            assertEquals(0, DeviceLayout.speakersToDrop(0));
+            assertEquals(0, be.payOwed(), "paid once");
         }
     }
 
@@ -147,7 +147,7 @@ class DeviceLayoutMigrationTest {
         World w = new World().fill(MultiblockShape.DESK, Direction.WEST);
         int n = be.migrateLayout(w, Direction.WEST, w::clear);
         assertEquals(0, n);
-        assertEquals(0, DeviceLayout.speakersToDrop(n));
+        assertEquals(0, be.payOwed());
         assertEquals(DeviceLayout.CURRENT, be.layout());
     }
 
@@ -165,25 +165,63 @@ class DeviceLayoutMigrationTest {
         assertEquals(DeviceLayout.CURRENT, be.layout());
     }
 
+    static CompoundTag oldDeskTag(boolean multi) {
+        CompoundTag old = new CompoundTag();
+        old.putUUID("song", new UUID(5, 6));
+        if (multi) old.putByte("multi", (byte) 1);
+        return old;
+    }
+
     @Test
-    void compensationIsGivenOnceEvenWhenMigrationNeedsTwoPasses() {
+    void compensationOwedEvenWhenNoStaleCellIsLeft() {
+        // 老 2×2 的老格子在迁移前已经自己没了（n == 0）：照样欠 2 个，付一次
         RecordingDeskBlockEntity be = deskEntity();
-        be.loadWithComponents(new CompoundTag(), REGS);
+        be.loadWithComponents(oldDeskTag(true), REGS);
+        assertEquals(2, be.owed());
+        World w = new World().fill(MultiblockShape.DESK, Direction.NORTH);
+        assertEquals(0, be.migrateLayout(w, Direction.NORTH, w::clear));
+        assertEquals(2, be.payOwed());
+        assertEquals(0, be.payOwed());
+    }
+
+    @Test
+    void j2DeskWithoutMultiOwesNothing() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(oldDeskTag(false), REGS);
+        assertEquals(0, be.owed());
+        assertEquals(0, be.payOwed());
+    }
+
+    @Test
+    void compensationTwoPassesPaysTwoInTotal() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(oldDeskTag(true), REGS);
         Direction f = Direction.EAST;
         World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
         w.unloaded.add(MultiblockShape.LEGACY_DESK.cellPos(MAIN, f, 3));
-        int total = be.claimSpeakers(be.migrateLayout(w, f, w::clear));          // 第一遍：清到 2 格，老格 3 的区块没加载
-        assertEquals(DeviceLayout.DESK_SPEAKERS, total);
-        // 存档重载（区块卸载再载入）：补偿标记要留着
+        be.migrateLayout(w, f, w::clear);                     // 第一遍：老格 3 的区块没加载，layout 仍是老的
+        int total = be.payOwed();                             // 迁移任务付清
         RecordingDeskBlockEntity reloaded = deskEntity();
         reloaded.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
         assertEquals(0, reloaded.layout());
         w.unloaded.clear();
-        int second = reloaded.migrateLayout(w, f, w::clear);                    // 第二遍：清掉最后 1 格
-        assertEquals(1, second);
-        total += reloaded.claimSpeakers(second);
+        reloaded.migrateLayout(w, f, w::clear);               // 第二遍清最后 1 格
+        total += reloaded.payOwed();
         assertEquals(2, total, "two speakers in total, not four");
-        assertEquals(DeviceLayout.CURRENT, reloaded.layout());
+    }
+
+    @Test
+    void owedSurvivesSaveBeforePaymentAndIsNotPaidTwiceAfter() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(oldDeskTag(true), REGS);
+        RecordingDeskBlockEntity beforePay = deskEntity();      // 付之前存档重载（例如迁移任务排好前区块就卸载了）
+        beforePay.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
+        assertEquals(2, beforePay.owed());
+        assertEquals(2, beforePay.payOwed());
+        RecordingDeskBlockEntity afterPay = deskEntity();       // 付之后存档重载
+        afterPay.loadWithComponents(beforePay.saveWithoutMetadata(REGS), REGS);
+        assertEquals(0, afterPay.owed());
+        assertEquals(0, afterPay.payOwed());
     }
 
     @Test

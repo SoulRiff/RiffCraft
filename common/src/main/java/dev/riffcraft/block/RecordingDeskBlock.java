@@ -115,6 +115,7 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (cell(state) >= shape().size()) return InteractionResult.PASS;     // 改版前遗留的老格子：不开面板、不发状态
         BlockPos main = main(state, pos);
         if (level.isClientSide) {
             dev.riffcraft.client.ClientAccess.openRecordingDesk(main);

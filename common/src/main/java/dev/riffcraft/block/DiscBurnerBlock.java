@@ -78,6 +78,7 @@ public class DiscBurnerBlock extends MultiblockBlock {
     /** 右键任一格（空手或拿着东西都一样，原版在 useItemOn 返回 PASS_TO_DEFAULT 时走到这里）：客户端打开刻录机界面。 */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        if (cell(state) >= shape().size()) return InteractionResult.PASS;     // 改版前遗留的老格子：不开面板、不发状态
         if (level.isClientSide) {
             dev.riffcraft.client.ClientAccess.openDiscBurner(main(state, pos));
         } else if (player instanceof net.minecraft.server.level.ServerPlayer sp) {

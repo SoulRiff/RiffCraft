@@ -19,9 +19,6 @@ public final class DeviceLayout {
     /** 录音台迁移时补偿的监听音箱数（老录音台带着两只音箱，清掉老格子时一并补给玩家）。 */
     public static final int DESK_SPEAKERS = 2;
 
-    /** 录音台这次迁移清掉了 cleared 个老格子时，要在主机位置掉几个监听音箱（没清到格子就不掉，保证不重复补偿）。 */
-    public static int speakersToDrop(int cleared) { return cleared > 0 ? DESK_SPEAKERS : 0; }
-
     /**
      * 区块载入时（方块实体 setLevel）还不能改方块：排到服务器任务队列里，下一次处理任务时再跑 run；
      * 那时方块实体已移除、换了世界、区块不在了就不跑。

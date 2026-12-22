@@ -32,13 +32,14 @@ import java.util.function.Consumer;
  */
 public class RecordingDeskBlockEntity extends BlockEntity {
     private static final String TAG_SONG = "song";
-    private static final String TAG_SPEAKERS = "speakers";
+    private static final String TAG_OWED = "owed";
+    private static final String TAG_MULTI = "multi";                // 改版前 J3 老存档的标记：1 = 2×2 整套（带两只音箱）
 
     private UUID songId;
     /** 当前是否已在服务里登记（区块卸载后再载入要重新登记）。 */
     private boolean registered;
-    /** 监听音箱的补偿已经给过（NBT speakers）：跨区块边界的录音台迁移要分几次，补偿只能给一次。 */
-    private boolean compensated;
+    /** 还欠的监听音箱数（NBT owed）：老存档读出来就定了，不看清到几格；付清（服务端迁移任务）才归零。 */
+    private int owed;
     /** 格局版本；新建的是当前版本，读到老存档（没有 layout）时由 loadAdditional 改成 0。 */
     private int layout = DeviceLayout.CURRENT;
 
@@ -93,12 +94,16 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         return n;
     }
 
-    /** 这次迁移清掉了 cleared 个老格子：要补偿几个监听音箱。整台录音台一生只补一次（之后再清到老格子也不再补）。 */
-    int claimSpeakers(int cleared) {
-        int n = DeviceLayout.speakersToDrop(cleared);
-        if (n == 0 || compensated) return 0;
-        compensated = true;
-        setChanged();
+    /** 还欠玩家几个监听音箱（读老存档时定：J3 的 2×2 录音台带两只音箱 = 欠 2，J2 单格的欠 0）；付清前随存档保存。 */
+    int owed() { return owed; }
+
+    /** 付清欠的音箱：返回要掉几个，并清零（之后再调返回 0）。和清掉了几格、老格子的区块加载没加载都无关。 */
+    int payOwed() {
+        int n = owed;
+        if (n > 0) {
+            owed = 0;
+            setChanged();
+        }
         return n;
     }
 
@@ -106,9 +111,9 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     private void runLayoutMigration(ServerLevel sl) {
         BlockState s = getBlockState();
         if (!(s.getBlock() instanceof RecordingDeskBlock b)) return;
-        int n = migrateLayout(b.cells(sl), s.getValue(RecordingDeskBlock.FACING),
+        migrateLayout(b.cells(sl), s.getValue(RecordingDeskBlock.FACING),
                 p -> sl.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
-        int speakers = claimSpeakers(n);
+        int speakers = payOwed();
         if (speakers > 0) Block.popResource(sl, worldPosition, new ItemStack(ModRegistry.MONITOR_SPEAKER_ITEM.get(), speakers));
     }
 
@@ -150,7 +155,7 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         if (songId != null) tag.putUUID(TAG_SONG, songId);
         tag.putInt(DeviceLayout.TAG, layout);
-        if (compensated) tag.putBoolean(TAG_SPEAKERS, true);
+        if (owed > 0) tag.putInt(TAG_OWED, owed);
     }
 
     @Override
@@ -158,6 +163,7 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         songId = tag.hasUUID(TAG_SONG) ? tag.getUUID(TAG_SONG) : null;
         layout = tag.contains(DeviceLayout.TAG) ? tag.getInt(DeviceLayout.TAG) : 0;
-        compensated = tag.getBoolean(TAG_SPEAKERS);
+        // 有 layout = 改版后存过，欠的数以存的为准；没有 = 改版前的老存档，按 multi 标记定
+        owed = tag.contains(DeviceLayout.TAG) ? tag.getInt(TAG_OWED) : tag.getByte(TAG_MULTI) == 1 ? DeviceLayout.DESK_SPEAKERS : 0;
     }
 }
