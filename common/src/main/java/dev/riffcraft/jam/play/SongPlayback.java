@@ -247,6 +247,8 @@ public final class SongPlayback {
         if (destroyed || !hot || t == null || !t.meta.sha256().equalsIgnoreCase(d.sha256())) return false;
         t.data = d;
         t.setMeta(t.meta);   // 数据变了：并入皮肤
+        // 路由在挂上总线之前就定好：fill→attach 在本 tick 的 updateSoundPositions 之后，不先定的话新挂上的音轨要按投影出一个 tick
+        if (kind == SongSource.DESK && t.position != null) t.route = routeFor(t.position);
         syncBus();
         return true;
     }
@@ -264,8 +266,14 @@ public final class SongPlayback {
     private void syncBus() {
         boolean playing = play != null;
         for (Track t : tracks.values()) {
-            if (playing && t.data != null) bus.add(t);
-            else if (!fadingOut || t.data == null) bus.remove(t);
+            if (playing && t.data != null) {
+                // 重新挂上总线：换一份新的路由过渡状态，免得从上次挂着时留下的旧增益起渐变（音频线程每块只读一次引用，整份替换安全）
+                if (!t.onBus) { t.fade = new RemoteMix.RouteFade(); t.onBus = true; }
+                bus.add(t);
+            } else if (!fadingOut || t.data == null) {
+                bus.remove(t);
+                t.onBus = false;
+            }
         }
     }
 
@@ -404,7 +412,9 @@ public final class SongPlayback {
         /** 音箱路由（主线程整体替换、音频线程每块读一次）；null = 按投影位置混。 */
         volatile SpeakerRoute route;
         /** 路由过渡状态（只有音频线程碰）；只有录音台参与，唱机走原来的混音路径。 */
-        private final RemoteMix.RouteFade fade = new RemoteMix.RouteFade();
+        private volatile RemoteMix.RouteFade fade = new RemoteMix.RouteFade();
+        /** 当前是否挂在总线上（只有主线程碰；决定重新挂上时要不要换新的过渡状态）。 */
+        private boolean onBus;
         /** 电平表：这一路最近输出块的峰值，带回落（音频线程写、渲染线程读）。 */
         volatile float peak;
         // 只在音频线程

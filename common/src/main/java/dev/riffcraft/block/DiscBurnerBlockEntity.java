@@ -29,7 +29,7 @@ import java.util.function.Consumer;
  * 另记两样客户端的纯视觉状态（不存档、不同步）：唱盘停下时的角度、刻纹头平滑后的位置。
  * 区块载入时（服务器）：存档里残留的灯（例如导出途中服务器重启）在没有传输进行时熄掉。
  */
-public class DiscBurnerBlockEntity extends BlockEntity {
+public class DiscBurnerBlockEntity extends BlockEntity implements DeviceLayout.Migrating {
     public DiscBurnerBlockEntity(BlockPos pos, BlockState state) {
         this(ModRegistry.DISC_BURNER_BE.get(), pos, state);
     }
@@ -79,11 +79,17 @@ public class DiscBurnerBlockEntity extends BlockEntity {
         return n;
     }
 
-    /** 服务端：真的清格子（setBlock 成空气，不掉落）。 */
-    private void runLayoutMigration(ServerLevel sl) {
+    /** 格局是不是还没迁完（老格子没清完）；清完才算迁完，没清完要重排。 */
+    boolean pending() { return layout < DeviceLayout.CURRENT; }
+
+    /** 服务端：真的清格子（setBlock 成空气，不掉落）；老格子还有没加载的，排 1 tick 后从方块的 tick 再来一遍（每次最多排一次）。 */
+    @Override
+    public void runLayoutMigration(ServerLevel sl) {
+        if (!pending()) return;
         BlockState s = getBlockState();
         if (!(s.getBlock() instanceof DiscBurnerBlock b)) return;
         migrateLayout(b.cells(sl), s.getValue(DiscBurnerBlock.FACING), p -> sl.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
+        if (pending()) sl.scheduleTick(worldPosition, b, 1);
     }
 
     @Override

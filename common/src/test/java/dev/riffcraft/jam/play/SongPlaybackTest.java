@@ -1043,6 +1043,25 @@ class SongPlaybackTest {
         assertTrue(r.out[0] > 0.05f);
     }
 
+    @Test void newlyAttachedDeskTrackStartsRoutedAndWithFreshFade() {
+        Rig r = new Rig();
+        UUID a = UUID.randomUUID();
+        Song s = song(r.pb.songId(), r.clk.serverMs() - 1000, List.of(meta(a, sha(1), 1f, false, false, new Vec3(9, 0, -3))));
+        r.pb.update(s, 0);
+        r.pb.setSpeakers(speakersOf(false));
+        // 本 tick 的 updateSoundPositions 已经过了，之后才 attach（fill→attach 的顺序）：第一块就该走路由
+        r.pb.attach(a, constant(sha(1), 0.5f, 96_000));
+        assertNotNull(r.pb.source(a).route(), "route is set by attach itself");
+        r.block();
+        assertTrue(r.out[1] < r.out[0] * 0.05f, "first sample already on the left speaker only: " + r.out[0] + " / " + r.out[1]);
+        // 停了再放：重新挂上总线时换新的过渡状态，不从旧增益渐变
+        var oldFade = r.pb.source(a).fade();
+        r.pb.update(song(r.pb.songId(), -1, List.of(meta(a, sha(1), 1f, false, false, new Vec3(9, 0, -3)))), 0);   // STOP（留一次淡出）
+        r.pb.update(song(r.pb.songId(), -1, List.of(meta(a, sha(1), 1f, false, false, new Vec3(9, 0, -3)))), 0);   // 拿掉
+        r.pb.update(s, 0);
+        assertNotSame(oldFade, r.pb.source(a).fade(), "re-added track gets a fresh route fade");
+    }
+
     @Test void recordPlayerIgnoresSpeakers() {
         PlaybackFixtures.Rig base = new PlaybackFixtures.Rig();
         SongPlayback pb = new SongPlayback(DESK, UUID.randomUUID(), dev.riffcraft.api.SongSource.PLAYER, base.sync, base.bus);

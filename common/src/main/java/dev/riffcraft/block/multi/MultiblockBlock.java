@@ -150,6 +150,8 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
         if (cell(state) != 0) return;
         // 缺格：主格按战利品表掉 1 个；其余格子看到主格没了自己变空气
         MultiblockRules.runMainCheck(cells(level), shape, pos, state.getValue(FACING), () -> level.destroyBlock(pos, true));
+        // 老存档迁移：载入时邻区块没加载完就没迁完，由方块实体排 1 tick 到这里再来一遍（迁完 / 没有要做的就什么都不做）
+        if (level.getBlockEntity(pos) instanceof dev.riffcraft.block.DeviceLayout.Migrating m) m.runLayoutMigration(level);
     }
 
     @Override

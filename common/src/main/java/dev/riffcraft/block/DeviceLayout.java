@@ -31,6 +31,12 @@ public final class DeviceLayout {
         }));
     }
 
+    /** 有老存档迁移要做的主格方块实体：方块的 tick（{@link dev.riffcraft.block.multi.MultiblockBlock#tick}）在邻区块没加载完时重试用。 */
+    public interface Migrating {
+        /** 服务端：再跑一遍迁移（没有要做的就什么都不做）；老格子还没清完就自己排下一次 tick。 */
+        void runLayoutMigration(ServerLevel sl);
+    }
+
     /** 同 {@link #schedule}，但没有方块实体可依：位置所在区块到时还加载着才跑（放下 / 拆掉音箱、主机后的配对重算用）。 */
     public static void scheduleAt(ServerLevel sl, BlockPos pos, Runnable run) {
         sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {

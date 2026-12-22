@@ -106,14 +106,6 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
         return deg;
     }
 
-    private static boolean renderOffScreen;
-
-    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：改为不按区块段剔除。 */
-    public static void setRenderOffScreen(boolean value) { renderOffScreen = value; }
-
-    @Override
-    public boolean shouldRenderOffScreen(RecordPlayerBlockEntity be) { return renderOffScreen; }
-
     // 不加 @Override（见 GuitarDisplayRenderer）：NeoForge 的 IBlockEntityRendererExtension.getRenderBoundingBox 擦除后的签名。
     // 包围盒存在方块实体上（每帧不新建）。
     public AABB getRenderBoundingBox(net.minecraft.world.level.block.entity.BlockEntity be) {

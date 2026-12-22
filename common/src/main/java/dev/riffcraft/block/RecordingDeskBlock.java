@@ -207,6 +207,12 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
 
     // ───────────── 监听音箱配对（服务端；纯规则在 SpeakerPairing） ─────────────
 
+    /**
+     * 这个位置的区块此刻已经在内存里（getChunkNow 不会等区块、也不会载入）：isLoaded 只看票据等级，
+     * 区块还在加载中时 getBlockState 会让服务器主线程阻塞等它，所以配对的扫描一律用这个。
+     */
+    static boolean chunkNow(ServerLevel sl, BlockPos p) { return sl.getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null; }
+
     /** 这个状态是主机（cell 0）：改版前遗留的老格子（格号 ≥ 形状大小）不算。 */
     static boolean isHost(BlockState s) { return s.getBlock() instanceof RecordingDeskBlock b && b.cell(s) == 0; }
 
@@ -221,7 +227,7 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
         List<BlockPos> speakers = new ArrayList<>(), others = new ArrayList<>();
         int r = SpeakerPairing.RANGE * 2;
         for (BlockPos p : BlockPos.betweenClosed(host.offset(-r, -r, -r), host.offset(r, r, r))) {
-            if (p.equals(host) || !sl.isLoaded(p)) continue;
+            if (p.equals(host) || !chunkNow(sl, p)) continue;
             BlockState s = sl.getBlockState(p);
             if (s.getBlock() instanceof MonitorSpeakerBlock) {
                 if (SpeakerPairing.inRange(host, p)) speakers.add(p.immutable());
@@ -231,7 +237,7 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
         }
         Direction f = hs.getValue(FACING);
         SpeakerPairing.Pair old = be.speakers();
-        SpeakerPairing.Pair next = SpeakerPairing.merge(host, f, old, SpeakerPairing.choose(host, f, speakers, others), sl::isLoaded);
+        SpeakerPairing.Pair next = SpeakerPairing.merge(host, f, old, SpeakerPairing.choose(host, f, speakers, others), p -> chunkNow(sl, p));
         be.setSpeakers(next);
         touched.addAll(old.positions());
         touched.addAll(next.positions());
@@ -251,7 +257,7 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
     public static void repairAround(ServerLevel sl, BlockPos center, int reach, Collection<BlockPos> extra) {
         Set<BlockPos> touched = new HashSet<>(extra);
         for (BlockPos p : BlockPos.betweenClosed(center.offset(-reach, -reach, -reach), center.offset(reach, reach, reach))) {
-            if (sl.isLoaded(p) && isHost(sl.getBlockState(p))) touched.addAll(repairOne(sl, p.immutable()));
+            if (chunkNow(sl, p) && isHost(sl.getBlockState(p))) touched.addAll(repairOne(sl, p.immutable()));
         }
         syncPaired(sl, touched);
     }
@@ -259,12 +265,12 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
     /** 音箱的 PAIRED 灯 = 范围内有主机把它配上了。只改已加载的音箱；同一方块换状态不会再触发配对（见 MonitorSpeakerBlock）。 */
     private static void syncPaired(ServerLevel sl, Collection<BlockPos> speakers) {
         for (BlockPos sp : speakers) {
-            if (!sl.isLoaded(sp)) continue;
+            if (!chunkNow(sl, sp)) continue;
             BlockState s = sl.getBlockState(sp);
             if (!(s.getBlock() instanceof MonitorSpeakerBlock)) continue;
             boolean paired = false;
             for (BlockPos p : BlockPos.betweenClosed(sp.offset(-2, -2, -2), sp.offset(2, 2, 2))) {
-                if (sl.isLoaded(p) && isHost(sl.getBlockState(p))
+                if (chunkNow(sl, p) && isHost(sl.getBlockState(p))
                         && sl.getBlockEntity(p) instanceof RecordingDeskBlockEntity be && be.speakers().contains(sp)) {
                     paired = true;
                     break;

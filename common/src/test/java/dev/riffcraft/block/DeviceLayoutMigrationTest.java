@@ -225,6 +225,64 @@ class DeviceLayoutMigrationTest {
     }
 
     @Test
+    void crossChunkRetryFinishesOnSecondPassAndPaysOnce() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(oldDeskTag(true), REGS);
+        Direction f = Direction.EAST;
+        World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
+        w.unloaded.add(MultiblockShape.LEGACY_DESK.cellPos(MAIN, f, 3));
+        int[] spawned = {0};
+        assertTrue(be.pending());
+        assertFalse(be.migrate(w, f, w::clear, n -> { spawned[0] += n; return true; }), "neighbour chunk unloaded: not done, caller must retry");
+        assertEquals(0, be.layout());
+        assertEquals(2, spawned[0], "speakers are paid on the first pass");
+        w.unloaded.clear();                                   // 方块 tick 来时邻区块已完整
+        assertTrue(be.migrate(w, f, w::clear, n -> { spawned[0] += n; return true; }), "second pass finishes");
+        assertEquals(Set.of(MAIN), w.present.keySet(), "all stale cells cleared");
+        assertEquals(DeviceLayout.CURRENT, be.layout());
+        assertEquals(2, spawned[0], "paid exactly once");
+        assertFalse(be.pending());
+        assertTrue(be.migrate(w, f, w::clear, n -> { spawned[0] += n; return true; }), "nothing left: no retry");
+    }
+
+    @Test
+    void failedSpawnKeepsTheDebtUntilItSucceeds() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(oldDeskTag(true), REGS);
+        Direction f = Direction.NORTH;
+        World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
+        assertFalse(be.migrate(w, f, w::clear, n -> false), "spawn refused: still pending");
+        assertEquals(DeviceLayout.CURRENT, be.layout(), "cells are cleared regardless");
+        assertEquals(2, be.owed(), "debt kept");
+        RecordingDeskBlockEntity reloaded = deskEntity();      // 债随存档
+        reloaded.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
+        assertEquals(2, reloaded.owed());
+        int[] spawned = {0};
+        assertTrue(reloaded.migrate(w, f, w::clear, n -> { spawned[0] += n; return true; }));
+        assertEquals(2, spawned[0], "later success pays exactly 2");
+        assertEquals(0, reloaded.owed());
+        assertTrue(reloaded.migrate(w, f, w::clear, n -> { spawned[0] += n; return true; }));
+        assertEquals(2, spawned[0]);
+    }
+
+    @Test
+    void emptySpeakerPairStillSendsANonEmptyUpdateTag() {
+        RecordingDeskBlockEntity server = deskEntity();
+        assertEquals(SpeakerPairing.Pair.EMPTY, server.speakers());
+        CompoundTag tag = server.getUpdateTag(REGS);
+        assertFalse(tag.isEmpty(), "vanilla / NeoForge skip empty update tags");
+        RecordingDeskBlockEntity client = deskEntity();
+        client.setSpeakers(new SpeakerPairing.Pair(MAIN.east(2), MAIN.west(2)));
+        client.loadWithComponents(tag, REGS);
+        assertEquals(SpeakerPairing.Pair.EMPTY, client.speakers(), "losing both speakers reaches the client");
+        // 带着配对的标签照常
+        server.setSpeakers(new SpeakerPairing.Pair(MAIN.east(2), MAIN.west(2)));
+        RecordingDeskBlockEntity c2 = deskEntity();
+        c2.loadWithComponents(server.getUpdateTag(REGS), REGS);
+        assertEquals(server.speakers(), c2.speakers());
+    }
+
+    @Test
     void oldRecordPlayerLosesTheTopCellKeepsDisc() {
         CompoundTag old = new CompoundTag();
         RecordPlayerBlockEntity src = playerEntity();
