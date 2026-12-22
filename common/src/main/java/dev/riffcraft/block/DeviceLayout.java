@@ -1,5 +1,6 @@
 package dev.riffcraft.block;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -27,6 +28,13 @@ public final class DeviceLayout {
         sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
             if (be.isRemoved() || be.getLevel() != sl || !sl.isLoaded(be.getBlockPos())) return;
             run.run();
+        }));
+    }
+
+    /** 同 {@link #schedule}，但没有方块实体可依：位置所在区块到时还加载着才跑（放下 / 拆掉音箱、主机后的配对重算用）。 */
+    public static void scheduleAt(ServerLevel sl, BlockPos pos, Runnable run) {
+        sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
+            if (sl.isLoaded(pos)) run.run();
         }));
     }
 }

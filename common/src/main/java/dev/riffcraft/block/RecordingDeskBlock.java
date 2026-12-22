@@ -13,6 +13,7 @@ import dev.riffcraft.signal.SignalGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
@@ -35,7 +36,12 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -172,13 +178,96 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
     }
 
     @Override
+    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean moved) {
+        super.onPlace(state, level, pos, oldState, moved);
+        // 换状态（灯、红石）不算放下；这里方块实体还没建，排到之后再算（载入的主机由方块实体 setLevel 排）
+        if (level instanceof ServerLevel sl && cell(state) == 0 && !oldState.is(this)) {
+            DeviceLayout.scheduleAt(sl, pos, () -> repairAround(sl, pos, SpeakerPairing.RANGE * 2, List.of()));
+        }
+    }
+
+    @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean moved) {
         // 只在主格真正拆掉时转为孤立歌；同一方块换状态（例如红石信号、灯）不算。区块卸载不走这里（见方块实体 setRemoved）。
         if (!level.isClientSide && cell(state) == 0 && !state.is(newState.getBlock())) {
             SongService songs = SongService.get();
             if (songs != null) broken(songs, DeskKey.of(level, pos));
         }
+        // 主机拆掉：它配的音箱熄灯，和它共用候选音箱的别的主机重新核对（此刻方块已是新状态，扫描看不到它自己）
+        if (level instanceof ServerLevel sl && cell(state) == 0 && !state.is(newState.getBlock())) {
+            List<BlockPos> freed = level.getBlockEntity(pos) instanceof RecordingDeskBlockEntity be ? be.speakers().positions() : List.of();
+            DeviceLayout.scheduleAt(sl, pos, () -> repairAround(sl, pos, SpeakerPairing.RANGE * 2, freed));
+        }
         super.onRemove(state, level, pos, newState, moved);
+    }
+
+    // ───────────── 监听音箱配对（服务端；纯规则在 SpeakerPairing） ─────────────
+
+    /** 这个状态是主机（cell 0）：改版前遗留的老格子（格号 ≥ 形状大小）不算。 */
+    static boolean isHost(BlockState s) { return s.getBlock() instanceof RecordingDeskBlock b && b.cell(s) == 0; }
+
+    /**
+     * 重算一台主机的配对并存下来（只扫已加载的区块，绝不载入区块）：扫以主机为中心 ±2 格的音箱和 ±4 格的别的主机
+     * （离音箱 ≤ 2 的主机最远在 4 格外）。返回涉及的音箱位置（旧的 + 新的），调用者再统一刷新它们的 PAIRED 灯。
+     */
+    private static Set<BlockPos> repairOne(ServerLevel sl, BlockPos host) {
+        Set<BlockPos> touched = new HashSet<>();
+        BlockState hs = sl.getBlockState(host);
+        if (!isHost(hs) || !(sl.getBlockEntity(host) instanceof RecordingDeskBlockEntity be)) return touched;
+        List<BlockPos> speakers = new ArrayList<>(), others = new ArrayList<>();
+        int r = SpeakerPairing.RANGE * 2;
+        for (BlockPos p : BlockPos.betweenClosed(host.offset(-r, -r, -r), host.offset(r, r, r))) {
+            if (p.equals(host) || !sl.isLoaded(p)) continue;
+            BlockState s = sl.getBlockState(p);
+            if (s.getBlock() instanceof MonitorSpeakerBlock) {
+                if (SpeakerPairing.inRange(host, p)) speakers.add(p.immutable());
+            } else if (isHost(s)) {
+                others.add(p.immutable());
+            }
+        }
+        Direction f = hs.getValue(FACING);
+        SpeakerPairing.Pair old = be.speakers();
+        SpeakerPairing.Pair next = SpeakerPairing.merge(host, f, old, SpeakerPairing.choose(host, f, speakers, others), sl::isLoaded);
+        be.setSpeakers(next);
+        touched.addAll(old.positions());
+        touched.addAll(next.positions());
+        return touched;
+    }
+
+    /** 重算一台主机的配对，并刷新涉及的音箱的 PAIRED 灯。 */
+    public static void repair(ServerLevel sl, BlockPos host) {
+        syncPaired(sl, repairOne(sl, host));
+    }
+
+    /**
+     * 重算 center 周围 reach 格（每轴）内所有已加载主机的配对，再刷新涉及的音箱灯；extra 是额外要刷新的音箱位置
+     * （例如刚拆掉的主机原来配的音箱）。配对只由世界里的音箱和主机位置决定，和各主机的先后无关，所以一遍就一致：
+     * 放 / 拆音箱用 reach = 2（只有范围里有它的主机受影响），放 / 拆主机用 reach = 4（共用候选音箱的主机都在 4 格内）。
+     */
+    public static void repairAround(ServerLevel sl, BlockPos center, int reach, Collection<BlockPos> extra) {
+        Set<BlockPos> touched = new HashSet<>(extra);
+        for (BlockPos p : BlockPos.betweenClosed(center.offset(-reach, -reach, -reach), center.offset(reach, reach, reach))) {
+            if (sl.isLoaded(p) && isHost(sl.getBlockState(p))) touched.addAll(repairOne(sl, p.immutable()));
+        }
+        syncPaired(sl, touched);
+    }
+
+    /** 音箱的 PAIRED 灯 = 范围内有主机把它配上了。只改已加载的音箱；同一方块换状态不会再触发配对（见 MonitorSpeakerBlock）。 */
+    private static void syncPaired(ServerLevel sl, Collection<BlockPos> speakers) {
+        for (BlockPos sp : speakers) {
+            if (!sl.isLoaded(sp)) continue;
+            BlockState s = sl.getBlockState(sp);
+            if (!(s.getBlock() instanceof MonitorSpeakerBlock)) continue;
+            boolean paired = false;
+            for (BlockPos p : BlockPos.betweenClosed(sp.offset(-2, -2, -2), sp.offset(2, 2, 2))) {
+                if (sl.isLoaded(p) && isHost(sl.getBlockState(p))
+                        && sl.getBlockEntity(p) instanceof RecordingDeskBlockEntity be && be.speakers().contains(sp)) {
+                    paired = true;
+                    break;
+                }
+            }
+            if (s.getValue(MonitorSpeakerBlock.PAIRED) != paired) sl.setBlock(sp, s.setValue(MonitorSpeakerBlock.PAIRED, paired), Block.UPDATE_ALL);
+        }
     }
 
     // ───────────── 与歌服务的约定（纯逻辑，测试直接调用） ─────────────

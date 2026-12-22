@@ -11,6 +11,9 @@ import dev.riffcraft.block.multi.Cells;
 import dev.riffcraft.block.multi.MultiblockRules;
 import dev.riffcraft.block.multi.MultiblockShape;
 import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -33,6 +36,8 @@ import java.util.function.Consumer;
 public class RecordingDeskBlockEntity extends BlockEntity {
     private static final String TAG_SONG = "song";
     private static final String TAG_OWED = "owed";
+    private static final String TAG_SPK_L = "spkL";                 // 配对的左 / 右监听音箱（BlockPos.asLong）
+    private static final String TAG_SPK_R = "spkR";
     private static final String TAG_MULTI = "multi";                // 改版前 J3 老存档的标记：1 = 2×2 整套（带两只音箱）
 
     private UUID songId;
@@ -42,6 +47,8 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     private int owed;
     /** 格局版本；新建的是当前版本，读到老存档（没有 layout）时由 loadAdditional 改成 0。 */
     private int layout = DeviceLayout.CURRENT;
+    /** 配对的监听音箱（服务端由 {@link RecordingDeskBlock#repair} 算，存档并随更新标签同步给客户端）。 */
+    private SpeakerPairing.Pair speakers = SpeakerPairing.Pair.EMPTY;
 
     public RecordingDeskBlockEntity(BlockPos pos, BlockState state) {
         this(ModRegistry.RECORDING_DESK_BE.get(), pos, state);
@@ -75,6 +82,18 @@ public class RecordingDeskBlockEntity extends BlockEntity {
     }
 
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
+
+    /** 当前配对的左右监听音箱（客户端读的也是这个，来自更新标签）。 */
+    public SpeakerPairing.Pair speakers() { return speakers; }
+
+    /** 改配对；有变化时存盘并通知客户端，返回是否有变化。 */
+    boolean setSpeakers(SpeakerPairing.Pair p) {
+        if (p.equals(speakers)) return false;
+        speakers = p;
+        setChanged();
+        if (level != null && !level.isClientSide) level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        return true;
+    }
 
     /** 格局版本（老存档为 0）。 */
     int layout() { return layout; }
@@ -124,6 +143,10 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         SongService songs = SongService.get();
         if (level instanceof ServerLevel && songId != null && !registered && songs != null) register(songs);
         if (level instanceof ServerLevel sl && layout < DeviceLayout.CURRENT) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
+        // 区块载入后重新核对配对（音箱可能在没加载的时候被拆 / 放过）：不在载入过程里算，排到下一次处理任务
+        if (level instanceof ServerLevel sl && getBlockState().getBlock() instanceof RecordingDeskBlock b && b.cell(getBlockState()) == 0) {
+            DeviceLayout.schedule(sl, this, () -> RecordingDeskBlock.repairAround(sl, worldPosition, SpeakerPairing.RANGE * 2, java.util.List.of()));
+        }
     }
 
     private void register(SongService songs) {
@@ -156,12 +179,31 @@ public class RecordingDeskBlockEntity extends BlockEntity {
         if (songId != null) tag.putUUID(TAG_SONG, songId);
         tag.putInt(DeviceLayout.TAG, layout);
         if (owed > 0) tag.putInt(TAG_OWED, owed);
+        putSpeakers(tag);
     }
+
+    private void putSpeakers(CompoundTag tag) {
+        if (speakers.left() != null) tag.putLong(TAG_SPK_L, speakers.left().asLong());
+        if (speakers.right() != null) tag.putLong(TAG_SPK_R, speakers.right().asLong());
+    }
+
+    /** 客户端只需要配对（Task 4 按它决定出声位置）：更新标签只带这两个键，歌 id 之类不外发。 */
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        CompoundTag tag = new CompoundTag();
+        putSpeakers(tag);
+        return tag;
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() { return ClientboundBlockEntityDataPacket.create(this); }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         songId = tag.hasUUID(TAG_SONG) ? tag.getUUID(TAG_SONG) : null;
+        speakers = new SpeakerPairing.Pair(tag.contains(TAG_SPK_L) ? BlockPos.of(tag.getLong(TAG_SPK_L)) : null,
+                tag.contains(TAG_SPK_R) ? BlockPos.of(tag.getLong(TAG_SPK_R)) : null);
         layout = tag.contains(DeviceLayout.TAG) ? tag.getInt(DeviceLayout.TAG) : 0;
         // 有 layout = 改版后存过，欠的数以存的为准；没有 = 改版前的老存档，按 multi 标记定
         owed = tag.contains(DeviceLayout.TAG) ? tag.getInt(TAG_OWED) : tag.getByte(TAG_MULTI) == 1 ? DeviceLayout.DESK_SPEAKERS : 0;
