@@ -98,4 +98,28 @@ class RecordingDeskBlockTest {
         assertFalse(RecordingDeskBlock.pairsOnUse(true, null));
         assertFalse(RecordingDeskBlock.pairsOnUse(false, null));
     }
+
+    /** 插口落在 4 轨机主机背板外侧、机身高度内，且避开灯箱杆（量模型 JSON，不手抄数字）。 */
+    @Test
+    void jacksSitOnTheBackOfTheBody() throws Exception {
+        com.google.gson.JsonObject model;
+        try (var in = RecordingDeskBlock.class.getResourceAsStream("/assets/riffcraft/models/block/recording_desk_cell0.json")) {
+            model = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(in)).getAsJsonObject();
+        }
+        double backZ = 0, topY = 0, bottomY = 99, poleX0 = 0, poleX1 = 0;
+        for (var el : model.getAsJsonArray("elements")) {
+            var o = el.getAsJsonObject();
+            var from = o.getAsJsonArray("from");
+            var to = o.getAsJsonArray("to");
+            String name = o.has("name") ? o.get("name").getAsString() : "";
+            if (name.equals("tier3")) { backZ = to.get(2).getAsDouble(); topY = to.get(1).getAsDouble(); bottomY = from.get(1).getAsDouble(); }
+            if (name.equals("sign_pole")) { poleX0 = from.get(0).getAsDouble(); poleX1 = to.get(0).getAsDouble(); }
+        }
+        assertTrue(backZ > 0 && poleX1 > poleX0, "模型里找不到 tier3 / sign_pole");
+        for (double x : new double[]{RecordingDeskBlock.JACK_X_SPEAKER, RecordingDeskBlock.JACK_X_IN}) {
+            assertTrue(RecordingDeskBlock.JACK_Z * 16 >= backZ && RecordingDeskBlock.JACK_Z * 16 < backZ + 0.5, "插口贴在背板外");
+            assertTrue(RecordingDeskBlock.JACK_Y > bottomY && RecordingDeskBlock.JACK_Y < topY, "插口在机身高度内");
+            assertTrue(x * 16 < poleX0 - 1 || x * 16 > poleX1 + 1, "插口避开灯箱杆");
+        }
+    }
 }

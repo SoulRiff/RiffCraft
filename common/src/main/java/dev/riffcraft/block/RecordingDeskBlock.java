@@ -160,8 +160,12 @@ public class RecordingDeskBlock extends MultiblockBlock implements JackHost {
     @Override
     public Vec3 jackPosition(BlockState state, BlockPos pos, Jack jack) {
         // 主机背面（朝北模型 z 靠近 1 的一侧，机身高 4.5、后沿 z 15），线路输入在右、乐器输入在左
-        return JackHost.local(state, pos, jack == Jack.SPEAKER_IN ? 0.35 : 0.65, 2.5, 0.95);
+        return JackHost.local(state, pos, jack == Jack.SPEAKER_IN ? JACK_X_SPEAKER : JACK_X_IN, JACK_Y, JACK_Z);
     }
+
+    // 插口落点（像素 / 16 的方块局部坐标）：背板 z = 15/16 外 0.2 像素；高 2.5 在机身最后一级（y 0.5…4.5）中间；
+    // x 离开 7.5…8.5 的灯箱杆（杆和底座 6.5…9.5，z 15…16）
+    static final double JACK_X_SPEAKER = 0.35, JACK_X_IN = 0.65, JACK_Y = 2.5, JACK_Z = 0.95;
 
     @Override
     public SignalGraph.NodeKind nodeKind() { return SignalGraph.NodeKind.DESK; }

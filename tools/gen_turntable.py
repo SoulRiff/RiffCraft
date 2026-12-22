@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-唱机整套摆设（J3 §16 / §18，1 宽 × 2 高）：直驱黑胶唱机（致敬名 "SPINWELL SW-12"）放在 1 格高的 Hi-Fi 柜上。
-与其他设备同一套（tools/models/gear.py：0.5 单位一格的格子层 → 细分质感 → _n/_s 贴图），不手画。
-由 gen_gear.main() 调用（它会先清空 gear/gen 贴图目录，所以唱机必须跟着它一起重新生成）：
+唱机的几何、贴图与部件（致敬名 "SPINWELL SW-12"）。设备改版后只剩唱机本体（不再带 Hi-Fi 柜），
+由 tools/gen_compact.py 平移进 1 格后输出；本文件只提供元素、贴图和部件，不单独写文件：
     python3 tools/gen_gear.py
 审美关卡预览：python3 tools/preview_sets.py record_player --out docs/preview
 
-比例（§18 / 构建者决定 11）：家具按真实高度（1 格 = 1 m），器材按放大倍数。
+比例（§18 / 构建者决定 11）：器材按放大倍数。
 唱机的倍数 MM_PER_UNIT = 453 / 16 ≈ 28.3 mm/单位（约 2.26 倍），让唱机本体正好 1 格宽；和录音台的 26.2 mm/单位接近。
 
 唱机（直驱 DJ 唱机，尺寸只用公开的规格文字，没有下载或描摹任何图片）：
@@ -19,14 +18,8 @@
 - 唱盘的位置（左边、前后居中，四周约 0.5 单位）、唱臂在右后方、启停键在左前角、33/45 转速键在前沿、
   右前方的变速推子：按直驱唱机常见布局，构建者取值。唱片厚度画 0.25 单位（真实 2 mm 放大后不到 0.1，画 0.5 太厚）。
 
-Hi-Fi 柜（家具，按真实高度）：
-- §18 规定做满 1 格（1 m，落地式音响柜常见高度 0.9–1.1 m）；宽 1 格、深 14.5 单位（放得下唱机 12.5 单位的深度）：构建者取值，
-  没有用某一款机柜的规格。
-- 胡桃木中古风：四条短腿、左边（观众看）是放唱片的开格，唱片按唱机同一倍数（10.5 单位高）书脊朝外竖放；右边一扇
-  竖条纹木门、黄铜拉手：构建者取值。
-
 名字是致敬名 "SPINWELL SW-12"，不用任何真实品牌、型号或 logo。
-整套坐标系（tools/models/gear.py 的约定）：朝北、主格（Hi-Fi 柜）x 0…16、y 0…16，唱机本体在上一格 y 16…32；
+整套坐标系（tools/models/gear.py 的约定）：朝北，坐标沿用改版前的整套（唱机本体在 y 16…32），gen_compact 再下移；
 +x 是观众的左手边，所以贴图 u = 16 − x。
 """
 import json
@@ -38,7 +31,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from models import gear as Gr  # noqa: E402
 
-PLAYER_ID = "record_player"
 MM_PER_UNIT = 453 / 16                # 唱机宽 453 mm → 16 单位
 REAL_MM = {"width": 453, "height": 162, "depth": 360, "platter": 332, "record": 302, "arm": 230, "overhang": 15}
 BRAND = "SPINWELL"
@@ -46,11 +38,7 @@ MODEL = "SW-12"
 ALL6 = ("north", "south", "east", "west", "up", "down")
 
 # ------------------------------------------------------------------ 尺寸（整套坐标，单位 1/16 格）
-CAB_TOP = 16                          # Hi-Fi 柜做满 1 格
-CAB_Z = (1.0, 15.5)                   # 柜体前后
-LEG_H = 2.5                           # 中古风短腿
-SHELF = (8.5, 15.0)                   # 唱片开格的 x 范围（观众左手边）
-RECORD_Z0 = 3.0                       # 唱片书脊离柜门 2 单位（开格的深度感）
+CAB_TOP = 16                          # 唱机底座下沿（整套坐标里原来柜子的顶面）
 
 PLINTH = (0.0, 16.0, 1.5, 14.0)       # 唱机底座 x0, x1, z0, z1（宽 16、深 12.5）
 FOOT_H = 0.5
@@ -75,12 +63,6 @@ PITCH = (0.5, 1.5, 2.0, 6.5)          # 变速推子槽
 ARM_REST = (2.0, 3.0, 2.5, 3.5)       # 臂架
 
 # ------------------------------------------------------------------ 颜色
-WALNUT = (112, 74, 46)
-WALNUT_GRAIN = (98, 64, 40)
-WALNUT_DARK = (78, 50, 32)
-BRASS = (204, 162, 74)
-SPINES = [(178, 52, 44), (226, 200, 140), (40, 70, 120), (232, 232, 226), (34, 34, 36), (210, 120, 40), (70, 120, 80),
-          (150, 40, 90), (200, 190, 60), (60, 140, 170), (120, 90, 70), (230, 150, 150)]
 SILVER = (176, 178, 182)
 PLINTH_SIDE = (34, 34, 36)
 INK = (226, 226, 220)
@@ -99,6 +81,7 @@ LAMP_ON = (255, 110, 52)               # 频闪灯的暖橙红
 LAMP_OFF = (70, 26, 18)
 
 
+# ------------------------------------------------------------------ 贴图
 def _num(v):
     return Gr._num(v)
 
@@ -164,52 +147,6 @@ def _round(center, d, y0, y1, top, side, name, raw=False):
             faces[f] = (side, [0, 0, _num(w), _num(h)])
         els.append(_raw(cx + x0, y0, cz + z0, cx + x1, y1, cz + z1, faces, name=name))
     return els
-
-
-# ------------------------------------------------------------------ 贴图
-def _walnut(w, h):
-    return Gr.face(w, h, lambda i, j: (WALNUT_GRAIN if i % 3 == 1 else WALNUT, "wood", 128))
-
-
-def _walnut_edge(w, h):
-    return Gr.face(w, h, lambda i, j: (WALNUT_DARK if j == 0 else WALNUT, "wood", 120 if j == 0 else 128))
-
-
-def _door():
-    """右边的柜门（6.5 × 11.5 单位）：竖条纹木门（每 1 单位一道暗缝），四周一圈框。"""
-    W, H = SHELF[0] - 1 - 1, CAB_TOP - 1 - (LEG_H + 1)
-    cw, ch = int(W * 2), int(H * 2)
-
-    def paint(i, j):
-        if i in (0, cw - 1) or j in (0, ch - 1):
-            return (WALNUT_DARK, "wood", 116)
-        if i % 2 == 1:
-            return (Gr.shade(WALNUT, 0.82), "wood", 118)
-        return (WALNUT, "wood", 130)
-    return Gr.face(W, H, paint)
-
-
-def _spines():
-    """唱片书脊（开格里竖放的一排唱片，正面看过去）：每张 2 像素宽，颜色轮着来，偶尔一张略矮、顶上一道白字条。"""
-    W, H = SHELF[1] - SHELF[0], 10.5
-    img = Gr.face(W, H, lambda i, j: (SPINES[0], "plastic", 128))
-    px, cv = img.load(), img.info["pbr"]
-    w, h = int(W * Gr.PX), int(H * Gr.PX)
-    for x in range(w):
-        k = x // 2
-        rgb = SPINES[(k * 7) % len(SPINES)]
-        short = (k * 5) % 9 == 0                         # 有几张唱片封套略矮一点
-        for y in range(h):
-            if short and y < 3:
-                px[x, y] = (24, 18, 14, 255)             # 露出开格的深色背板
-                cv.set(x, y, "matte", 110)
-                continue
-            c = Gr.shade(rgb, 0.8) if x % 2 == 1 else rgb   # 每张封套的右边一像素暗一点（分得开）
-            if 10 <= y < 12 and k % 3 == 0:
-                c = (236, 232, 220)                      # 书脊上的白字条
-            px[x, y] = tuple(c) + (255,)
-            cv.set(x, y, "plastic", 124 if x % 2 else 132)
-    return img
 
 
 def _plinth_top():
@@ -294,18 +231,6 @@ def _outline(img, d, rgb, mat, h):
                 cv.set(x, y, mat, h)
 
 
-def _cabinet_textures():
-    return {
-        "walnut": _walnut(16, 16),
-        "walnut_edge": _walnut_edge(16, 1),
-        "leg": Gr.flat(WALNUT_DARK, "wood", edge=False),
-        "brass": Gr.flat(BRASS, "gold", edge=False),
-        "door": _door(),
-        "spines": _spines(),
-        "shelf_back": Gr.flat((40, 28, 20), "matte", edge=False),
-    }
-
-
 def _player_textures():
     return {
         "plinth_top": _plinth_top(),
@@ -323,37 +248,6 @@ def _player_textures():
 
 
 # ------------------------------------------------------------------ 几何
-def _cabinet():
-    walnut = {f: "walnut" for f in ALL6}
-    z0, z1 = CAB_Z
-    els = []
-    for x0 in (1.0, 14.0):                       # 四条短腿
-        for lz in (2.0, 13.5):
-            els.append(Gr.box(x0, 0, lz, x0 + 1, LEG_H, lz + 1, {f: "leg" for f in ALL6}, name="leg"))
-            els.append(Gr.box(x0, 0, lz, x0 + 1, 0.5, lz + 1, {f: "brass" for f in ("north", "south", "east", "west", "down")},
-                              name="leg_cap"))
-    y0 = LEG_H
-    edge = {"north": ("walnut_edge", [0, 0, 16, 1]), "south": ("walnut_edge", [0, 0, 16, 1]),
-            "east": ("walnut_edge", [0, 0, 14.5, 1]), "west": ("walnut_edge", [0, 0, 14.5, 1])}
-    els.append(Gr.box(0, y0, z0, 16, y0 + 1, z1, {**walnut, **edge}, name="cab_bottom"))
-    els.append(Gr.box(0, CAB_TOP - 1, z0, 16, CAB_TOP, z1, {**walnut, **edge}, name="cab_top"))
-    els.append(Gr.box(15, y0 + 1, z0, 16, CAB_TOP - 1, z1, walnut, name="cab_side"))
-    els.append(Gr.box(0, y0 + 1, z0, 1, CAB_TOP - 1, z1, walnut, name="cab_side"))
-    els.append(Gr.box(1, y0 + 1, z1 - 0.5, 15, CAB_TOP - 1, z1, {**walnut, "north": "shelf_back"}, name="cab_back"))
-    els.append(Gr.box(SHELF[0] - 1, y0 + 1, z0, SHELF[0], CAB_TOP - 1, z1 - 0.5, walnut, name="cab_divider"))
-    # 柜门（观众右手边，x 1…7.5）+ 黄铜拉手
-    dw, dh = SHELF[0] - 2, CAB_TOP - 1 - (y0 + 1)
-    els.append(Gr.box(1, y0 + 1, z0, SHELF[0] - 1, CAB_TOP - 1, z0 + 1,
-                      {"north": ("door", [0, 0, dw, dh]), "up": "walnut", "down": "walnut", "east": "walnut", "west": "walnut"},
-                      name="door"))
-    els.append(Gr.box(6.0, 8.5, z0 - 0.5, 6.5, 10.5, z0, {f: "brass" for f in ("north", "east", "west", "up", "down")}, name="knob"))
-    # 开格里竖放的唱片（书脊朝外）
-    sx0, sx1 = SHELF
-    els.append(Gr.box(sx0, y0 + 1, RECORD_Z0, sx1, y0 + 1 + 10.5, z1 - 0.5,
-                      {"north": ("spines", [0, 0, sx1 - sx0, 10.5]), "up": "shelf_back"}, name="records"))
-    return els
-
-
 def _player():
     x0, x1, z0, z1 = PLINTH
     py0, py1 = PLINTH_Y
@@ -394,14 +288,8 @@ def _player():
 
 
 def set_elements():
-    """整套的静态几何（整套坐标系）：Hi-Fi 柜 + 唱机底座、按键、唱臂底座。唱盘、唱片、唱臂、电源灯是部件。"""
-    return _cabinet() + _player()
-
-
-def set_textures():
-    t = _cabinet_textures()
-    t.update(_player_textures())
-    return t
+    """静态几何（整套坐标系）：唱机底座、按键、唱臂底座。唱盘、唱片、唱臂、电源灯是部件。"""
+    return _player()
 
 
 # ------------------------------------------------------------------ 部件
@@ -546,8 +434,6 @@ def parts_data():
             "platterCenter": list(PLATTER_CENTER), "armPivot": list(ARM_PIVOT),
             "armRestDeg": ARM_REST_DEG, "armPlayDeg": arm_play_deg(),
             "yaw": "degrees about +y, right-handed (preview_sets.pose); the arm at 0 points to the front (-z)"}
-
-
 
 
 if __name__ == "__main__":

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """
-录音台整套摆设（J3 §18，2 宽 × 2 高）：J2 的 4 轨机（"TAPEWELL TW-4"）原样居中坐在真实高度的录音桌上，两侧各一只放大的监听音箱。
-与其他设备同一套（tools/models/gear.py：0.5 单位一格的格子层 → 细分质感 → _n/_s 贴图），不手画。
-由 gen_gear.main() 调用（它会先清空 gear/gen 贴图目录，所以录音台必须跟着它一起重新生成）：
+录音台的几何、贴图与部件（J2 的 4 轨机 "TAPEWELL TW-4"、监听音箱、灯箱）。设备改版后桌子和成对的大音箱已拿掉，
+本文件只提供元素、贴图和部件，由 tools/gen_compact.py 取用、平移进 1 格主机并输出：
     python3 tools/gen_gear.py
-审美关卡预览：python3 tools/preview_sets.py desk --out docs/preview
 
 比例（§18）：家具按真实高度（1 格 = 1 m），器材按放大倍数 MM_PER_UNIT ≈ 26.2 mm/单位（约 2.4 倍），4 轨机和音箱共用。
 
@@ -25,10 +23,6 @@
   换算：宽 165 → 6.3 → 6.5 单位；高 270 → 10.3 → 10 单位（取用户认可的正视示意图的 10）；深 215 → 8.2 → 8 单位。
   5 英寸低音框约 4.8 单位，画成 4.5 单位的圆（9 格，居中对得上 0.5 格）；高音 3/4 英寸 ≈ 0.7 单位，放大画成 1.5 单位的圆环（看得清）。
   面板上的电源灯、品牌字的位置：构建者取值。向内转角用 0.5 单位的台阶近似（外侧 1 单位、中间 4.5、内侧 1 单位各退 0.5），不用旋转元素。
-
-录音桌（家具，按真实尺寸）：
-- 高 0.75 m（常见工作台高度）→ 12 单位；2 格宽（2 m）、1 格深（放得下 4 轨机 13.5 单位的深度）。
-- 桌面板厚 1 单位、两侧深灰钢管桌腿（前后立柱 + 底横梁 + 上横梁）、后挡板：构建者取值。
 
 名字是致敬名 "TAPEWELL TW-4"，不用任何真实品牌、型号或 logo。
 整套坐标系（tools/models/gear.py 的约定）：朝北、主格 x 0…16（观众左手边），格 1 在 x −16…0，上排 y 16…32。
@@ -432,18 +426,10 @@ def panel():
 # ------------------------------------------------------------------ J3 整套摆设（§18）
 # 下面的坐标都是整套坐标系（朝北；主格 x 0…16 在观众左手边，格 1 在 x −16…0；上排 y 16…32）。
 
-TABLE_TOP = 12                      # 录音桌 0.75 m
-TABLE_SLAB = 1                      # 桌面板厚
-WOOD = (150, 106, 66)               # 橡木色桌面
-WOOD_GRAIN = (132, 92, 56)
-WOOD_EDGE = (112, 78, 48)           # 桌面前沿封边（略深）
+TABLE_TOP = 12                      # 整套坐标里 4 轨机的底面高度（原录音桌 0.75 m）
 FRAME = (52, 54, 58)                # 深灰钢管桌腿
-BACKBOARD = (44, 46, 50)
 
 SPEAKER_W, SPEAKER_H, SPEAKER_D = 6.5, 10, 8
-SPEAKER_Z = 3                       # 音箱最靠前的那一条（外侧）的前沿
-# 向内转：从外侧到内侧的三条（宽度），每条比外侧那条退后 0.5
-SPEAKER_SLICES = (1, 4.5, 1)
 SPK_BODY = (34, 34, 38)             # 黑色乙烯皮面
 SPK_BAFFLE = (42, 42, 46)
 SPK_CONE = (222, 220, 210)          # 白色锥盆（经典近场监听的样子，在黑箱体上也看得清）
@@ -458,7 +444,6 @@ REEL_PIVOTS = ((-3.75, TABLE_TOP + TIERS[1][2] + 0.5, 7.75), (-6.25, TABLE_TOP +
 # 指示灯（走带键上方一排，观众从左到右：上传 琥珀 / 播放 绿 / 录音 红），各在停止、播放、录音键的正后方
 LAMPS = {"amber": (13.0, (236, 150, 40)), "play": (14.0, LED_G), "rec": (15.0, LED_R)}
 LAMP_Z = (4.5, 5.0)
-AMBER = LAMPS["amber"][1]
 
 # 灯箱（"ON AIR" 那种录音室门口的灯箱，用户在审美关卡上要求"状态要更显眼"）：桌子后部正中、4 轨机后面，
 # 立在一根短杆上，伸进上排格子，从 8 格外也认得出。两块字区：观众左手边 REC（红）、右手边 PLAY（绿）；上传中边框亮琥珀色。
@@ -475,10 +460,6 @@ SIGN_LIT = {"rec": ((226, 40, 34), (255, 238, 230)), "play": ((54, 196, 86), (23
 SIGN_DARK = {"rec": ((52, 14, 12), (98, 36, 32)), "play": ((12, 44, 20), (36, 98, 50))}
 SIGN_BODY = (36, 36, 40)
 SIGN_GAP = 0.05                                          # 亮的部件贴在灯箱正面前 0.05，不和静态面打架
-
-# 音箱电源灯跟着状态换颜色：空闲蓝、在放绿、录音红、上传琥珀、预备拍时灭着（BER 按拍子闪红）
-SPK_LEDS = {"blue": SPK_LED, "green": LED_G, "red": LED_R, "amber": AMBER}
-SPK_LED_OFF = (40, 40, 44)
 
 
 def _x(u):
@@ -504,22 +485,6 @@ def _meter_origins():
 METER_ORIGINS = _meter_origins()
 
 
-def _wood_top(w, d):
-    """桌面顶面：木纹顺着长边（x）——每三行一条略深的纹。"""
-    return Gr.face(w, d, lambda i, j: (WOOD_GRAIN if j % 3 == 1 else WOOD, "wood", 128))
-
-
-def _wood_edge(w):
-    return Gr.face(w, TABLE_SLAB, lambda i, j: (WOOD_EDGE, "wood", 124))
-
-
-def _backboard():
-    """后挡板：深灰钢板，上下各一道压筋。"""
-    Hh = 5.5
-    ch = int(Hh * 2)
-    return Gr.face(16, Hh, lambda i, j: (Gr.shade(BACKBOARD, 0.8) if j in (1, ch - 2) else BACKBOARD, "black_metal", 120 if j in (1, ch - 2) else 128))
-
-
 def _baffle():
     """音箱正面（6.5 × 10 单位，13 × 20 格）：上面高音圆环、中间白色锥盆低音、下面品牌字；电源灯另起一个发光小块。"""
     img = Gr.face(SPEAKER_W, SPEAKER_H, lambda i, j: (Gr.shade(SPK_BAFFLE, 0.85) if j in (0, 19) or i in (0, 12) else SPK_BAFFLE,
@@ -538,83 +503,6 @@ def _baffle():
     _disc(img, cx, wy, 5, SPK_CAP, "plastic", 136)
     Gr.text(img, BRAND, SPEAKER_W / 2, 8.4, (200, 200, 196))
     return img
-
-
-def _set_textures():
-    t = four_track_textures()
-    t.update({
-        "wood_top": _wood_top(16, 16),
-        "wood_edge": _wood_edge(16),
-        "frame": Gr.flat(FRAME, "black_metal"),
-        "backboard": _backboard(),
-        "spk_front": _baffle(),
-        "spk_body": Gr.flat(SPK_BODY, "matte", edge=False),
-        "sign_front": _sign_front(),
-        "sign_body": Gr.flat(SIGN_BODY, "plastic"),             # 灯箱外壳：塑料（ABS）
-    })
-    return t
-
-
-def _table():
-    els = []
-    y0 = TABLE_TOP - TABLE_SLAB
-    for x0 in (-16, 0):                     # 桌面分左右两块（贴图一张 16 单位宽），木纹对得上
-        els.append(Gr.box(x0, y0, 0, x0 + 16, TABLE_TOP, 16,
-                          {"up": ("wood_top", [0, 0, 16, 16]), "down": "frame",
-                           "north": ("wood_edge", [0, 0, 16, TABLE_SLAB]), "south": ("wood_edge", [0, 0, 16, TABLE_SLAB]),
-                           "east": ("wood_edge", [0, 0, 16, TABLE_SLAB]), "west": ("wood_edge", [0, 0, 16, TABLE_SLAB])},
-                          name="table_top"))
-    frame = {f: "frame" for f in ALL6}
-    for x0, x1 in ((14.5, 15.5), (-15.5, -14.5)):
-        for z0 in (1, 14):                  # 前后立柱
-            els.append(Gr.box(x0, 1, z0, x1, y0, z0 + 1, frame, name="leg"))
-        els.append(Gr.box(x0, 0, 0.5, x1, 1, 15.5, frame, name="leg_foot"))          # 底横梁（落地）
-        els.append(Gr.box(x0, y0 - 1, 1, x1, y0, 15, frame, name="leg_rail"))      # 上横梁（托着桌面）
-    # 后挡板：两腿之间，从桌面下沿往下 5.5 单位
-    els.append(Gr.box(-14.5, y0 - 5.5, 14.5, 14.5, y0, 15,
-                      {"north": ("backboard", [0, 0, 16, 5.5]), "south": ("backboard", [0, 0, 16, 5.5]),
-                       "up": "frame", "down": "frame"}, name="backboard"))
-    return els
-
-
-def _speaker(side):
-    """一只监听音箱，side = "l"（观众左手边，+x）或 "r"。三条竖条拼成向内转的箱体（外侧在前、内侧各退 0.5），
-    正面贴图按条裁开；每条都带四个侧面（相邻条之间的侧面被另一条的体积挡住，只露出台阶那 0.5）。"""
-    els = []
-    y0, y1 = TABLE_TOP, TABLE_TOP + SPEAKER_H
-    widths = SPEAKER_SLICES                     # 外、中、内（两只对称，外侧都 1 单位）
-    setback = (0, 0.5, 1) if side == "l" else (1, 0.5, 0)            # 按观众从左到右
-    x_left = 16 if side == "l" else -16 + SPEAKER_W                    # 观众看的左沿（x 大）
-    u = 0.0
-    for k, (w, back) in enumerate(zip(widths, setback)):
-        x1, x0 = x_left - u, x_left - u - w
-        z0 = SPEAKER_Z + back
-        faces = {"north": ("spk_front", [u, 0, u + w, SPEAKER_H]), "south": "spk_body", "up": "spk_body",
-                 "down": "spk_body", "east": "spk_body", "west": "spk_body"}
-        els.append(Gr.box(x0, y0, z0, x1, y1, z0 + SPEAKER_D, faces, name=f"speaker_{side}{k}"))
-        u += w
-    return els
-
-
-def _spk_led_box(side):
-    """电源灯的位置：高音右边（观众看），贴在音箱正面的小块。颜色跟状态走，是 multipart / BER 的部件，不在静态几何里。"""
-    x_left = 16 if side == "l" else -16 + SPEAKER_W
-    lu, y1 = 4.5, TABLE_TOP + SPEAKER_H
-    return (x_left - lu - 0.5, y1 - 2, SPEAKER_Z, x_left - lu, y1 - 1.5, SPEAKER_Z + 0.5)
-
-
-def _spk_leds(rgb, on):
-    """两只音箱的电源灯（一个部件）。亮的稍大一圈（0.05），盖住灭的，BER 闪红时不打架。"""
-    els = []
-    for side in ("l", "r"):
-        e = Gr.box(*_spk_led_box(side), {f: "led" for f in ("north", "east", "west", "up", "down")},
-                   name=f"speaker_{side}_power", emissive=on)
-        if on:
-            e["from"] = [Gr._num(v - 0.05) for v in e["from"]]
-            e["to"] = [Gr._num(v + 0.05) for v in e["to"]]
-        els.append(e)
-    tex = Gr.flat(rgb, "led_on", edge=False) if on else Gr.flat(rgb, "glass", edge=False)
-    return els, {"led": tex}
 
 
 def _sign_field(img, key, lit, u0, v0):
@@ -665,15 +553,6 @@ def _plate(x0, y0, x1, y1, z, tex, uv=None):
     return {"from": [min(x0, x1), y0, Gr._num(z - SIGN_GAP)], "to": [max(x0, x1), y1, z],
             "faces": {"north": {"texture": "#" + tex, "uv": uv or [0, 0, abs(x1 - x0), y1 - y0]}},
             "name": "sign_lit", "neoforge_data": {"block_light": 15, "sky_light": 15}}
-
-
-def set_elements():
-    """整套的静态几何（整套坐标系）：录音桌 + 居中的 J2 4 轨机 + 两只音箱。会动 / 会亮的部件另见 _parts()。"""
-    els = _table()
-    els += [Gr._translate(e, FOUR_TRACK_OFFSET) for e in four_track_elements()]
-    els += _speaker("l") + _speaker("r")
-    els += _sign()
-    return els
 
 
 def _lamp(name, rgb, on):

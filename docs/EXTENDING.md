@@ -461,7 +461,7 @@ RSNG  u16=1  段1  段2  …  段N
 
 ### 11.2 多方块与部件模型（给做新设备的附属作者）
 
-想加一台像录音台 / 唱机 / 刻录机那样的多格设备，用 `dev.riffcraft.block.multi` 三个类：`MultiblockShape`（格子表）、`MultiblockRules`（规则，纯逻辑）、`MultiblockBlock`（基类，只做调用和世界读写）。
+想加一台多格设备（刻录机 2×1 就是例子；唱机和录音台主机现在都是单格，仍走同一套类），用 `dev.riffcraft.block.multi` 三个类：`MultiblockShape`（格子表）、`MultiblockRules`（规则，纯逻辑）、`MultiblockBlock`（基类，只做调用和世界读写）。
 
 - **局部坐标约定**（`MultiblockShape`）：局部坐标 `(右, 上, 后)`。"右" = 站在正面看过去观众的右手边 = `facing.getCounterClockWise()`，"后" = `facing.getOpposite()`。格 0 必须 `(0,0,0)`，是**主格**（放置时点中的那一格）。整套整体放下 / 整体拆掉，只从主格战利品表掉 1 个物品。与生成器 `tools/models/gear.py` 的 `SHAPES` 一致。
 - **只有主格（cell 0）有方块实体**：因为实现了 `EntityBlock`，每一格的方块状态都报 `hasBlockEntity() == true`，但只有主格真的 `newBlockEntity` 返回非 null；子类用 `newMainEntity()` 建主格实体。**别假设每一格都有方块实体**——交互先用 `MultiblockBlock.main(state, pos)` 转发到主格。
