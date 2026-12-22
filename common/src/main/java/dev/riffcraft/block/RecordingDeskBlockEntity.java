@@ -7,35 +7,48 @@ import dev.riffcraft.jam.song.SongService.DeskKey;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.server.TickTask;
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockRules;
+import dev.riffcraft.block.multi.MultiblockShape;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * 录音台的方块实体：只存歌的 UUID，歌本身由 {@link SongService} 管（存在世界目录下）。
  * 服务器上加入世界（区块载入）时向服务登记；区块卸载时只从服务里拿掉（不转孤立）；
  * 真正拆掉由 {@link RecordingDeskBlock#onRemove} 转孤立。
- * 只在整套的主格（cell 0）上。NBT 的 multi 标记：1 = 已是 2×2 整套（J3 起新放的一开始就是）；
- * 没有标记的是 J2 的单格旧录音台，载入后让主格检查一次，补上其余三格（见 {@link RecordingDeskBlock#legacyCheck}）。
+ * 只在主格（cell 0）上。NBT 的 layout 标记格局版本（{@link DeviceLayout}）：缺省 / 小于 2 的是设备改版前的 2×2 老存档，
+ * 载入后迁移一次：清掉老格子（不掉落）、补偿 2 个监听音箱，歌和 UUID 不动。
  */
-public class RecordingDeskBlockEntity extends BlockEntity implements RecordingDeskBlock.LegacyState {
+public class RecordingDeskBlockEntity extends BlockEntity {
     private static final String TAG_SONG = "song";
-    private static final String TAG_MULTI = "multi";
+    private static final String TAG_SPEAKERS = "speakers";
 
     private UUID songId;
     /** 当前是否已在服务里登记（区块卸载后再载入要重新登记）。 */
     private boolean registered;
-    /** 已是 2×2 整套（NBT multi = 1）。/setblock 放出来的主格也没有标记，同样会补上其余三格。 */
-    private boolean multi;
-    /** 这次载入里是否已经打过"长不成整套"的日志（每次载入只打一次）。 */
-    private boolean loneNoticed;
+    /** 监听音箱的补偿已经给过（NBT speakers）：跨区块边界的录音台迁移要分几次，补偿只能给一次。 */
+    private boolean compensated;
+    /** 格局版本；新建的是当前版本，读到老存档（没有 layout）时由 loadAdditional 改成 0。 */
+    private int layout = DeviceLayout.CURRENT;
 
     public RecordingDeskBlockEntity(BlockPos pos, BlockState state) {
-        super(ModRegistry.RECORDING_DESK_BE.get(), pos, state);
+        this(ModRegistry.RECORDING_DESK_BE.get(), pos, state);
+    }
+
+    /** 测试用：方块实体类型由测试自己造（注册表在测试里已冻结）。 */
+    RecordingDeskBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
     }
 
     /** 这台录音台的歌；还没有歌时为 null。 */
@@ -62,24 +75,41 @@ public class RecordingDeskBlockEntity extends BlockEntity implements RecordingDe
 
     private DeskKey key() { return DeskKey.of(level, worldPosition); }
 
-    /** 已是 2×2 整套。 */
-    @Override
-    public boolean multi() { return multi; }
+    /** 格局版本（老存档为 0）。 */
+    int layout() { return layout; }
 
-    /** 放置时、或旧录音台补完其余三格后调用。 */
-    @Override
-    public void markMulti() {
-        if (multi) return;
-        multi = true;
-        setChanged();
+    /**
+     * 老存档迁移（纯逻辑 + 一个清格子的出口，测试直接调）：layout 已是当前版本 → 什么都不做返回 0；
+     * 否则清掉老录音台多出来的三格（只清确实是本套的老格子），老格子都已加载时记成当前版本。返回清掉的格数。
+     * 歌（UUID）、DeskKey（主格坐标）都不动。
+     */
+    int migrateLayout(Cells w, Direction f, Consumer<BlockPos> clear) {
+        if (layout >= DeviceLayout.CURRENT) return 0;
+        int n = MultiblockRules.trimLegacy(w, MultiblockShape.LEGACY_DESK, MultiblockShape.DESK, worldPosition, f, clear);
+        if (MultiblockRules.staleCellsLoaded(w, MultiblockShape.LEGACY_DESK, MultiblockShape.DESK, worldPosition, f)) {
+            layout = DeviceLayout.CURRENT;
+            setChanged();
+        }
+        return n;
     }
 
-    /** 第一次返回 true（之后同一次载入里都是 false），用来只打一次日志。 */
-    @Override
-    public boolean firstLoneNotice() {
-        if (loneNoticed) return false;
-        loneNoticed = true;
-        return true;
+    /** 这次迁移清掉了 cleared 个老格子：要补偿几个监听音箱。整台录音台一生只补一次（之后再清到老格子也不再补）。 */
+    int claimSpeakers(int cleared) {
+        int n = DeviceLayout.speakersToDrop(cleared);
+        if (n == 0 || compensated) return 0;
+        compensated = true;
+        setChanged();
+        return n;
+    }
+
+    /** 服务端：真的清格子（setBlock 成空气，不掉落）并补偿监听音箱。 */
+    private void runLayoutMigration(ServerLevel sl) {
+        BlockState s = getBlockState();
+        if (!(s.getBlock() instanceof RecordingDeskBlock b)) return;
+        int n = migrateLayout(b.cells(sl), s.getValue(RecordingDeskBlock.FACING),
+                p -> sl.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
+        int speakers = claimSpeakers(n);
+        if (speakers > 0) Block.popResource(sl, worldPosition, new ItemStack(ModRegistry.MONITOR_SPEAKER_ITEM.get(), speakers));
     }
 
     @Override
@@ -88,20 +118,7 @@ public class RecordingDeskBlockEntity extends BlockEntity implements RecordingDe
         // 区块载入时（读完 NBT 之后）在主线程调用；新放置的录音台此时还没有歌，由 setPlacedBy 建
         SongService songs = SongService.get();
         if (level instanceof ServerLevel && songId != null && !registered && songs != null) register(songs);
-        if (level instanceof ServerLevel sl && !multi) scheduleLegacyCheck(sl);
-    }
-
-    /**
-     * 旧录音台：让主格检查一次（MultiblockBlock.tick → 补格或保持只有主格）。
-     * 区块载入时 setLevel 比区块的 tick 容器登记得早，这时直接 scheduleTick 会被原版丢掉（"not loaded position"），
-     * 所以排到服务器任务队列里，下一次处理任务时再排 tick；新放置的录音台到那时已由 setPlacedBy 标成整套，不排。
-     */
-    private void scheduleLegacyCheck(ServerLevel sl) {
-        sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
-            if (multi || isRemoved() || level != sl || !sl.isLoaded(worldPosition)) return;
-            BlockState s = sl.getBlockState(worldPosition);
-            if (s.getBlock() instanceof RecordingDeskBlock) sl.scheduleTick(worldPosition, s.getBlock(), 1);
-        }));
+        if (level instanceof ServerLevel sl && layout < DeviceLayout.CURRENT) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
     }
 
     private void register(SongService songs) {
@@ -132,13 +149,15 @@ public class RecordingDeskBlockEntity extends BlockEntity implements RecordingDe
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         if (songId != null) tag.putUUID(TAG_SONG, songId);
-        if (multi) tag.putByte(TAG_MULTI, (byte) 1);
+        tag.putInt(DeviceLayout.TAG, layout);
+        if (compensated) tag.putBoolean(TAG_SPEAKERS, true);
     }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         songId = tag.hasUUID(TAG_SONG) ? tag.getUUID(TAG_SONG) : null;
-        multi = tag.getByte(TAG_MULTI) == 1;
+        layout = tag.contains(DeviceLayout.TAG) ? tag.getInt(DeviceLayout.TAG) : 0;
+        compensated = tag.getBoolean(TAG_SPEAKERS);
     }
 }

@@ -1,18 +1,18 @@
 {
- "frame": "north-facing set coordinates in 1/16 block; main cell (left cabinet) x 0..16, the right cell x -16..0, the lathe deck at y 16",
+ "frame": "north-facing block coordinates in 1/16 block; main cell (left) x 0..16, the right cell x -16..0, the deck top at y 1",
  "platterCenter": [
   -7.5,
-  16.5,
+  1.5,
   7.0
  ],
  "headFrom": [
   -2.25,
-  17.75,
+  2.75,
   7.0
  ],
  "headTo": [
   -5.25,
-  17.75,
+  2.75,
   7.0
  ],
  "head": "the stylus tip moves on the straight line headFrom -> headTo, position = progress / 4"

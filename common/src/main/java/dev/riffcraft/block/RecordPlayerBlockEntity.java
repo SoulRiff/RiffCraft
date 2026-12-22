@@ -7,6 +7,9 @@ import dev.riffcraft.jam.disc.PlayerOverrides;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import dev.riffcraft.jam.song.SongService.Registration;
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockRules;
+import dev.riffcraft.block.multi.MultiblockShape;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -19,11 +22,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.function.Consumer;
 
 /**
  * 唱机的方块实体（只在主格 = Hi-Fi 柜）：存唱片槽里的那张唱片（整个物品，音频不在里面，只有快照 UUID）和"在放"。
@@ -44,6 +50,8 @@ public class RecordPlayerBlockEntity extends BlockEntity {
     private boolean playing;
     /** 面板调过的投影站位覆盖（谁都能调）；换 / 取唱片时清空，随存档保存，同一张唱片留着就一直在。 */
     private PlayerOverrides overrides = new PlayerOverrides();
+    /** 格局版本（{@link DeviceLayout}）；新建的是当前版本，读到老存档（没有 layout）时由 loadAdditional 改成 0。 */
+    private int layout = DeviceLayout.CURRENT;
     /** 当前已在服务里登记（区块卸载后再载入要重新登记）。 */
     private boolean registered;
 
@@ -153,12 +161,36 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         return s.setValue(RecordPlayerBlock.PLAYING, false);
     }
 
+    /** 格局版本（老存档为 0）。 */
+    int layout() { return layout; }
+
+    /**
+     * 老存档迁移（测试直接调）：layout 已是当前版本 → 返回 0；否则清掉老唱机上面那格（Hi-Fi 柜时代的格 1），
+     * 老格子已加载时记成当前版本。唱片、在放、站位覆盖都不动。返回清掉的格数。
+     */
+    int migrateLayout(Cells w, Direction f, Consumer<BlockPos> clear) {
+        if (layout >= DeviceLayout.CURRENT) return 0;
+        int n = MultiblockRules.trimLegacy(w, MultiblockShape.LEGACY_RECORD_PLAYER, MultiblockShape.RECORD_PLAYER, worldPosition, f, clear);
+        if (MultiblockRules.staleCellsLoaded(w, MultiblockShape.LEGACY_RECORD_PLAYER, MultiblockShape.RECORD_PLAYER, worldPosition, f)) {
+            layout = DeviceLayout.CURRENT;
+            setChanged();
+        }
+        return n;
+    }
+
+    /** 服务端：真的清格子（setBlock 成空气，不掉落）。 */
+    private void runLayoutMigration(ServerLevel sl) {
+        BlockState s = getBlockState();
+        if (!(s.getBlock() instanceof RecordPlayerBlock b)) return;
+        migrateLayout(b.cells(sl), s.getValue(RecordPlayerBlock.FACING), p -> sl.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
+    }
+
     /** 渲染包围盒（客户端 BER 每帧要，存着不再新建；方块实体的坐标不会变）。 */
     private AABB renderBox;
 
-    /** 整套 1 宽 × 2 高，只往上长，和朝向无关。 */
+    /** 单格，和朝向无关。 */
     public static AABB renderBox(BlockPos main) {
-        return new AABB(main.getX(), main.getY(), main.getZ(), main.getX() + 1, main.getY() + 2, main.getZ() + 1);
+        return new AABB(main);
     }
 
     public AABB renderBox() {
@@ -172,6 +204,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
     @Override
     public void setLevel(Level level) {
         super.setLevel(level);
+        if (level instanceof ServerLevel sl && layout < DeviceLayout.CURRENT) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
         // 区块载入时（读完 NBT 之后）在主线程调用（common 里没有 onLoad，用 J2 录音台同一个钩子）；新放置的唱机此时槽是空的
         if (level instanceof ServerLevel && !disc.isEmpty() && !registered) {
             MasterDisc data = disc.get(ModRegistry.MASTER_DISC_DATA.get());
@@ -212,6 +245,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         if (!disc.isEmpty()) tag.put(TAG_DISC, disc.save(registries));
         if (playing) tag.putBoolean(TAG_PLAYING, true);
         if (!overrides.isEmpty() && !disc.isEmpty()) tag.put(TAG_OVERRIDES, overrides.save());
+        tag.putInt(DeviceLayout.TAG, layout);
     }
 
     @Override
@@ -219,6 +253,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         disc = tag.contains(TAG_DISC) ? ItemStack.parseOptional(registries, tag.getCompound(TAG_DISC)) : ItemStack.EMPTY;
         playing = tag.getBoolean(TAG_PLAYING);
+        layout = tag.contains(DeviceLayout.TAG) ? tag.getInt(DeviceLayout.TAG) : 0;
         overrides = disc.isEmpty() || !tag.contains(TAG_OVERRIDES) ? new PlayerOverrides() : PlayerOverrides.load(tag.getCompound(TAG_OVERRIDES));
     }
 

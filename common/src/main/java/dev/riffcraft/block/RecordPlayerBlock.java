@@ -33,20 +33,20 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * 唱机（"SPINWELL SW-12"）：1 宽 × 2 高的整套摆设——Hi-Fi 柜（主格，cell 0，带方块实体）上放一台黑胶唱机（cell 1），
- * {@link MultiblockShape#RECORD_PLAYER}。手持母带唱片右键任一格放入（快照登记成只读来源，开始循环演奏），
+ * 唱机（"SPINWELL SW-12"）：单格设备，只剩黑胶唱机本体（cell 0，带方块实体），坐在方块底面上，{@link MultiblockShape#RECORD_PLAYER}。
+ * 改版前是 Hi-Fi 柜 + 唱机的 1 × 2 整套，老存档载入后由方块实体迁移掉上面那格（见 {@link RecordPlayerBlockEntity#migrateLayout}）。
+ * 手持母带唱片右键放入（快照登记成只读来源，开始循环演奏），
  * 空手右键取出。红石只看主格：上升沿播放、下降沿停止，不受权限限制。没有界面，谁都能用（像原版唱片机）。
  * 方块状态 playing（电源灯）只在主格上有意义，由服务器的换灯出口（{@link SongService#lamps}）改。
  * 唱盘、唱片、唱臂由方块实体渲染器画（Task 10）；外观由 tools/gen_turntable.py 生成。
  */
 public class RecordPlayerBlock extends MultiblockBlock {
     public static final MapCodec<RecordPlayerBlock> CODEC = simpleCodec(RecordPlayerBlock::new);
-    /** 0 = Hi-Fi 柜（主格），1 = 唱机本体。 */
+    /** 取值范围保持 0..1（老存档里的老格子仍是合法状态）；现在的形状只有格 0，格 1 是待迁移清掉的老格子。 */
     public static final IntegerProperty CELL = IntegerProperty.create("cell", 0, 1);
     /** 上一次看到的红石信号，用来判断边沿（外观不变）。 */
     public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
@@ -54,12 +54,10 @@ public class RecordPlayerBlock extends MultiblockBlock {
     public static final BooleanProperty PLAYING = BooleanProperty.create("playing");
 
     /**
-     * 各格的碰撞箱（朝北、格内坐标），与 tools/gen_turntable.py 一致：Hi-Fi 柜（z 1…15.5，满高）；
-     * 唱机本体只包住底座、唱盘和唱臂（底座 z 1.5…14，铰链到 14.5，唱臂配重最高约 5.75）。
+     * 碰撞箱（朝北、格内坐标），与 tools/gen_compact.py 一致：唱机本体坐在底面上，底座 z 1.5…14、铰链到 14.5，
+     * 唱盘、唱臂最高约 5（取到 7 留出余量）。
      */
-    private static final List<Map<Direction, VoxelShape>> SHAPES = List.of(
-            Shapes.horizontal(new double[]{0, 0, 1, 16, 16, 15.5}),
-            Shapes.horizontal(new double[]{0, 0, 1.5, 16, 6, 14.5}));
+    private static final Map<Direction, VoxelShape> SHAPE = Shapes.horizontal(new double[]{0, 0, 1.5, 16, 7, 14.5});
 
     public RecordPlayerBlock(Properties props) {
         super(props, MultiblockShape.RECORD_PLAYER);
@@ -68,6 +66,9 @@ public class RecordPlayerBlock extends MultiblockBlock {
 
     @Override
     protected MapCodec<? extends HorizontalDirectionalBlock> codec() { return CODEC; }
+
+    @Override
+    protected MultiblockShape legacyShape() { return MultiblockShape.LEGACY_RECORD_PLAYER; }
 
     @Override
     public IntegerProperty cellProperty() { return CELL; }
@@ -86,7 +87,7 @@ public class RecordPlayerBlock extends MultiblockBlock {
     }
 
     @Override
-    protected VoxelShape cellShape(Direction facing, int cell) { return SHAPES.get(cell).get(facing); }
+    protected VoxelShape cellShape(Direction facing, int cell) { return SHAPE.get(facing); }
 
     @Override
     protected BlockEntity newMainEntity(BlockPos pos, BlockState state) { return new RecordPlayerBlockEntity(pos, state); }

@@ -539,8 +539,6 @@ def _parts():
     _disc_part()
     _label_part()
     _tonearm_part()
-    for on in (True, False):
-        Gr.write_part(f"turntable_power_{'on' if on else 'off'}", *_power_lamp(on))
 
 
 def parts_data():
@@ -550,63 +548,6 @@ def parts_data():
             "yaw": "degrees about +y, right-handed (preview_sets.pose); the arm at 0 points to the front (-z)"}
 
 
-def _parts_json():
-    """BER 用的坐标（Task 10 的 Java 读这个文件，不手抄数字）。"""
-    path = os.path.join(Gr.ASSETS, "riffcraft_parts", PLAYER_ID + ".json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(parts_data(), fh, indent=1)
-
-
-ITEM_DISPLAY = {     # 物品显示整套（1 × 2 格）
-    "gui": {"rotation": [30, 225, 0], "translation": [0, -3.5, 0], "scale": [0.36, 0.36, 0.36]},
-    "ground": {"rotation": [0, 0, 0], "translation": [0, 2, 0], "scale": [0.15, 0.15, 0.15]},
-    "fixed": {"rotation": [0, 180, 0], "translation": [0, -3.5, 0], "scale": [0.36, 0.36, 0.36]},
-    "thirdperson_righthand": {"rotation": [75, 45, 0], "translation": [0, 2, 0], "scale": [0.2, 0.2, 0.2]},
-    "firstperson_righthand": {"rotation": [0, 45, 0], "translation": [0, -2, 0], "scale": [0.24, 0.24, 0.24]},
-    "firstperson_lefthand": {"rotation": [0, 225, 0], "translation": [0, -2, 0], "scale": [0.24, 0.24, 0.24]},
-}
-
-
-def turntable():
-    els, tex = set_elements(), set_textures()
-    lamps = [({"playing": True}, "part/turntable_power_on"), ({"playing": False}, "part/turntable_power_off")]
-    Gr.write_multiblock(PLAYER_ID, Gr.SHAPES["RECORD_PLAYER"], els, tex, parts=lamps)
-    _parts()
-    _parts_json()
-    refs = {k: v if isinstance(v, str) else Gr.write_texture(v) for k, v in tex.items()}
-    Gr.write_model(f"item/{PLAYER_ID}", els, refs, {"parent": "minecraft:block/block", "display": ITEM_DISPLAY})
-
-
-
-# ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py record_player）
-def _register_preview():
-    import preview_sets as PS
-    shape = Gr.SHAPES["RECORD_PLAYER"]
-    rest, play = ARM_REST_DEG, arm_play_deg()
-    # 唱盘、唱片不转；轴和标签层按 BER 的约定转（从上往下看顺时针 = 绕 +y 的负角度）
-    empty = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER)),
-             ("tonearm", PS.pose(ARM_PIVOT, yaw=rest))]
-    loaded = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER)),
-              ("turntable_disc", PS.pose(PLATTER_CENTER)), ("turntable_label", PS.pose(PLATTER_CENTER)),
-              ("tonearm", PS.pose(ARM_PIVOT, yaw=rest))]
-    playing = [("turntable_platter", PS.pose(PLATTER_CENTER)), ("turntable_spindle", PS.pose(PLATTER_CENTER, yaw=-30)),
-               ("turntable_disc", PS.pose(PLATTER_CENTER)), ("turntable_label", PS.pose(PLATTER_CENTER, yaw=-30)),
-               ("tonearm", PS.pose(ARM_PIVOT, yaw=play))]
-    scenes = [{"name": n, "block": PLAYER_ID, "shape": shape, "state": st, "parts": parts}
-              for n, st, parts in (("empty", {"playing": False}, empty),
-                                   ("loaded", {"playing": False}, loaded),
-                                   ("playing", {"playing": True}, playing))]
-    far = {"scenes": ["empty", "loaded", "playing"], "distance": 8}
-    # 比例对照：观众右手边放录音台整套（2 × 2），再往右地上放一个效果器（世界里按 0.5 倍画，同 PedalBlockRenderer）
-    desk = [(f"riffcraft:block/recording_desk_cell{i}",
-             PS.place(tuple(o + d for o, d in zip(Gr.cell_origin(c), (-24, 0, 0)))))
-            for i, c in enumerate(Gr.SHAPES["DESK"])]
-    compare = desk + [("riffcraft:item/pedal_verdant_od", PS.place((-64, 0, -2), scale=0.5))]
-    PS.register("record_player", {"kind": "blocks", "scenes": scenes, "compare": compare, "far": far})
-
-
-_register_preview()
 
 
 if __name__ == "__main__":

@@ -24,16 +24,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 唱片刻录机（"GROOVEWELL GL-70"）：2 宽 × 2 高的整套摆设——刻纹车床放在 2 格宽的机柜上，{@link MultiblockShape#BURNER}。
- * 下排两格是机柜（格 0 = 主格，带一个不存数据的方块实体，只为挂 BER；格 1 在观众右手边）；上排是台面以上的部件：
- * 主格上面是放刻录灯、进度灯和电平表的电子机架，格 1 上面是唱盘、导轨和刻纹头（BER 画会动的部分）。
+ * 唱片刻录机（"GROOVEWELL GL-70"）：2 宽 × 1 高的设备，不再带机柜，坐在方块底面上，{@link MultiblockShape#BURNER}。
+ * 格 0 = 主格（带一个不存数据的方块实体，只为挂 BER）：放刻录灯、进度灯和电平表的电子机架；格 1 在观众右手边：
+ * 刻纹车床（唱盘、导轨和刻纹头，BER 画会动的部分）。改版前是 2 × 2 整套，老存档载入后由方块实体迁移掉上排两格
+ * （见 {@link DiscBurnerBlockEntity#migrateLayout}）。
  * 右键任一格打开刻录机界面（导出、导入、§19 标签颜色）；谁都能用。
  * 方块状态 active（刻录灯）、progress（0–4，四颗进度灯）只在主格上有意义，由 {@link dev.riffcraft.jam.disc.DiscService}
  * 经 {@link #setLamps} 改。外观由 tools/gen_lathe.py 生成。
  */
 public class DiscBurnerBlock extends MultiblockBlock {
     public static final MapCodec<DiscBurnerBlock> CODEC = simpleCodec(DiscBurnerBlock::new);
-    /** 0 = 主格机柜（观众左手边），1 = 右边机柜，2 = 主格上面（电子机架），3 = 格 1 上面（唱盘、刻纹头）。 */
+    /** 0 = 主格电子机架（观众左手边），1 = 右边的刻纹车床；2、3 是改版前上排的老格子（取值范围保持 0..3，载入后由主格迁移清掉）。 */
     public static final IntegerProperty CELL = IntegerProperty.create("cell", 0, 3);
     /** 有导出（或导入）在进行：刻录灯亮、唱盘转。 */
     public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
@@ -41,14 +42,12 @@ public class DiscBurnerBlock extends MultiblockBlock {
     public static final IntegerProperty PROGRESS = IntegerProperty.create("progress", 0, 4);
 
     /**
-     * 各格的碰撞箱（朝北、格内坐标），与 tools/gen_lathe.py 一致：下排机柜（台面 y 16，前后 z 0.5…15.5）；
-     * 上排只包住实际部件——主格上面的电子机架，格 1 上面的唱盘、导轨和刻纹头（显微镜最高约 5 单位）。
+     * 两格的碰撞箱（朝北、格内坐标），与 tools/gen_compact.py 一致：台面板（y 0…1，前后 z 0.5…15.5）贯穿两格；
+     * 主格上是电子机架（连刻录灯到 16），格 1 上是唱盘、导轨和刻纹头（显微镜最高约 6.5）。
      */
     private static final List<Map<Direction, VoxelShape>> SHAPES = List.of(
-            Shapes.horizontal(new double[]{0, 0, 0.5, 16, 16, 15.5}),
-            Shapes.horizontal(new double[]{0, 0, 0.5, 16, 16, 15.5}),
-            Shapes.horizontal(new double[]{1.5, 0, 5.5, 15.5, 13.5, 15}),
-            Shapes.horizontal(new double[]{1, 0, 0.5, 16, 5.5, 15.5}));
+            Shapes.horizontal(new double[]{0, 0, 0.5, 16, 1, 15.5}, new double[]{2, 1, 6, 15, 16, 14.5}),
+            Shapes.horizontal(new double[]{0, 0, 0.5, 16, 1, 15.5}, new double[]{1, 1, 0.5, 16, 6.5, 15.5}));
 
     public DiscBurnerBlock(Properties props) {
         super(props, MultiblockShape.BURNER);
@@ -57,6 +56,9 @@ public class DiscBurnerBlock extends MultiblockBlock {
 
     @Override
     protected MapCodec<? extends HorizontalDirectionalBlock> codec() { return CODEC; }
+
+    @Override
+    protected MultiblockShape legacyShape() { return MultiblockShape.LEGACY_BURNER; }
 
     @Override
     public IntegerProperty cellProperty() { return CELL; }

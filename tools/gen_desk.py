@@ -667,21 +667,6 @@ def _plate(x0, y0, x1, y1, z, tex, uv=None):
             "name": "sign_lit", "neoforge_data": {"block_light": 15, "sky_light": 15}}
 
 
-def _sign_parts():
-    """灯箱的亮字（REC / PLAY）和上传中的琥珀色边框。"""
-    z = SIGN_BOX[2]
-    for key, (xl, xr, fy0, fy1) in SIGN_FIELDS.items():
-        e = _plate(xl, fy0, xr, fy1, z, "field", [0, 0, SIGN_FIELD_W, SIGN_FIELD_H])
-        Gr.write_part(f"desk_sign_{key}_on", [e], {"field": sign_field_texture(key, True)})
-    x0, y0, _, x1, y1, z1 = SIGN_BOX
-    t = 0.5
-    frame = [_plate(x0, y1 - t, x1, y1, z, "amber"), _plate(x0, y0, x1, y0 + t, z, "amber"),
-             _plate(x1 - t, y0 + t, x1, y1 - t, z, "amber"), _plate(x0, y0 + t, x0 + t, y1 - t, z, "amber")]
-    top = {"from": [x0, y1, z], "to": [x1, Gr._num(y1 + SIGN_GAP), z1], "faces": {"up": {"texture": "#amber", "uv": [0, 0, x1 - x0, z1 - z]}},
-           "name": "sign_lit", "neoforge_data": {"block_light": 15, "sky_light": 15}}
-    Gr.write_part("desk_sign_amber_on", frame + [top], {"amber": Gr.flat(AMBER, "led_on", edge=False)})
-
-
 def set_elements():
     """整套的静态几何（整套坐标系）：录音桌 + 居中的 J2 4 轨机 + 两只音箱。会动 / 会亮的部件另见 _parts()。"""
     els = _table()
@@ -706,11 +691,7 @@ def _lamp(name, rgb, on):
 
 
 def _parts():
-    """部件模型：multipart 叠加的灯（主格坐标 = 整套坐标），BER 画的卷盘轴、电平表灯段、闪灯。"""
-    for name, (u, rgb) in LAMPS.items():
-        for on in (True, False):
-            els, tex = _lamp(name, rgb, on)
-            Gr.write_part(f"desk_lamp_{name}_{'on' if on else 'off'}", els, tex)
+    """部件模型：BER 画的卷盘轴、电平表灯段（灯和灯箱亮字由 gen_compact 按主机的坐标写）。"""
     # 卷盘轴：白色十字（1.5 × 0.5 两臂），以转轴为原点
     px, py, pz = REEL_PIVOTS[0]
     hub = {f: "hub" for f in ("north", "south", "east", "west", "up")}
@@ -723,56 +704,8 @@ def _parts():
            "name": "meter_segment", "neoforge_data": {"block_light": 15, "sky_light": 15}}
     for k, rgb in (("g", LED_G), ("y", LED_Y), ("r", LED_R)):
         Gr.write_part(f"desk_meter_{k}", [seg], {"led": Gr.flat(rgb, "led_on", edge=False)})
-    _sign_parts()
-    for name, rgb in SPK_LEDS.items():
-        Gr.write_part(f"desk_spk_led_{name}", *_spk_leds(rgb, True))
-    Gr.write_part("desk_spk_led_off", *_spk_leds(SPK_LED_OFF, False))
 
 
-def _parts_json():
-    """BER 用的坐标（Task 6 的 Java 读这个文件，不手抄数字）。"""
-    data = {"frame": "north-facing set coordinates in 1/16 block; main cell spans x 0..16, the cell to the viewer's right x -16..0",
-            "reel_pivots": [list(p) for p in REEL_PIVOTS], "meters": METER_ORIGINS}
-    path = os.path.join(Gr.ASSETS, "riffcraft_parts", DESK_ID + ".json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=1)
-
-
-ITEM_DISPLAY = {     # 物品显示整套（2 × 2 格）：比单格方块缩小一半左右
-    "gui": {"rotation": [30, 225, 0], "translation": [0, -1, 0], "scale": [0.32, 0.32, 0.32]},
-    "ground": {"rotation": [0, 0, 0], "translation": [0, 2, 0], "scale": [0.12, 0.12, 0.12]},
-    "fixed": {"rotation": [0, 180, 0], "translation": [0, -1, 0], "scale": [0.3, 0.3, 0.3]},
-    "thirdperson_righthand": {"rotation": [75, 45, 0], "translation": [0, 2, 0], "scale": [0.18, 0.18, 0.18]},
-    "firstperson_righthand": {"rotation": [0, 45, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
-    "firstperson_lefthand": {"rotation": [0, 225, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
-}
-
-
-def desk():
-    els, tex = set_elements(), _set_textures()
-    lamps = [({"playing": True}, "part/desk_lamp_play_on"), ({"playing": False}, "part/desk_lamp_play_off"),
-             ({"rec": "recording"}, "part/desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "part/desk_lamp_rec_off"),
-             ({}, "part/desk_lamp_amber_off"),
-             ({"playing": True}, "part/desk_sign_play_on"), ({"rec": "recording"}, "part/desk_sign_rec_on"),
-             ({"rec": "uploading"}, "part/desk_sign_amber_on"),
-             ({"rec": "off", "playing": False}, "part/desk_spk_led_blue"), ({"rec": "off", "playing": True}, "part/desk_spk_led_green"),
-             ({"rec": "recording"}, "part/desk_spk_led_red"), ({"rec": "uploading"}, "part/desk_spk_led_amber"),
-             ({"rec": "count_in"}, "part/desk_spk_led_off")]
-    Gr.write_multiblock(DESK_ID, Gr.SHAPES["DESK"], els, tex, parts=lamps)
-    _parts()
-    _parts_json()
-    panel()
-    # 物品：整套居中（x 往 +8 挪，整套 −16…16 → −8…24，在模型允许的 −16…32 里）
-    refs = {k: v if isinstance(v, str) else Gr.write_texture(v) for k, v in tex.items()}
-    Gr.write_model(f"item/{DESK_ID}", [Gr._translate(e, (8, 0, 0)) for e in els], refs,
-                   {"parent": "minecraft:block/block", "display": ITEM_DISPLAY})
-    old = os.path.join(Gr.ASSETS, "models", "block", DESK_ID + ".json")      # J2 的单格模型已不用
-    if os.path.exists(old):
-        os.remove(old)
-
-
-# ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py desk）
 METER_FLOOR_DB = -48
 
 
@@ -788,44 +721,6 @@ def meter_leds(fill, count):
     if not fill > 0:
         return 0
     return math.ceil(min(1.0, fill) * count)
-
-
-def _meter_parts(levels_db):
-    """电平表灯段的部件姿势（和 RecordingDeskRenderer 一样按 METER_ORIGINS 一颗颗摆）。levels_db：6 条表各自的电平。"""
-    import preview_sets as PS
-    out = []
-    for m, db in zip(METER_ORIGINS, levels_db):
-        for k in range(meter_leds(meter_fill(10 ** (db / 20)), m["count"])):
-            colour = "r" if k >= m["red_from"] else "y" if k >= m["yellow_from"] else "g"
-            at = tuple(m["origin"][i] + k * m["step"][i] for i in range(3))
-            out.append((f"desk_meter_{colour}", PS.pose(at)))
-    return out
-
-
-def _register_preview():
-    import preview_sets as PS
-    shape = Gr.SHAPES["DESK"]
-    still = [("desk_reel", PS.pose(p)) for p in REEL_PIVOTS]           # 空闲：卷盘轴 0°，电平表全灭
-    # 走着的场景：卷盘轴转 45°，电平表第 1–4 轨 −30 / −18 / −9 / −3 dB、L R −1 dB（一颗颗亮，平滑）
-    spin = [("desk_reel", PS.pose(p, yaw=45)) for p in REEL_PIVOTS] + _meter_parts((-30, -18, -9, -3, -1, -1))
-    here = PS.pose((0, 0, 0))
-    blink = [(p, here) for p in ("desk_lamp_rec_on", "desk_sign_rec_on", "desk_spk_led_red")]   # 预备拍闪亮的那一下（BER 画）
-    scenes = [{"name": n, "block": DESK_ID, "shape": shape, "state": st, "parts": parts}
-              for n, st, parts in (("idle", {"playing": False, "rec": "off"}, still),
-                                   ("play", {"playing": True, "rec": "off"}, spin),
-                                   ("countin", {"playing": True, "rec": "count_in"}, spin + blink),
-                                   ("rec", {"playing": True, "rec": "recording"}, spin),
-                                   ("upload", {"playing": True, "rec": "uploading"}, spin + [("desk_lamp_amber_on", here)]))]
-    # 远处看：约 8 格外（1080p、视野 70°）的实际像素大小，四个状态并排，白天一排、夜里一排
-    far = {"scenes": ["idle", "play", "countin", "upload"], "distance": 8}
-    # 比例对照：观众右手边放 J2 的箱头叠箱体（各 1 格），再往右地上放一个效果器（世界里按 0.5 倍画，同 PedalBlockRenderer）
-    compare = [("riffcraft:block/cabinet_brit_412", PS.place((-40, 0, 0))),
-               ("riffcraft:block/amp_head_brit", PS.place((-40, 16, 0))),
-               ("riffcraft:item/pedal_verdant_od", PS.place((-52, 0, -2), scale=0.5))]
-    PS.register("desk", {"kind": "blocks", "scenes": scenes, "compare": compare, "far": far})
-
-
-_register_preview()
 
 
 if __name__ == "__main__":

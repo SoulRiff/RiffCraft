@@ -1,20 +1,28 @@
 package dev.riffcraft.block;
 
 import dev.riffcraft.ModRegistry;
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockRules;
 import dev.riffcraft.block.multi.MultiblockShape;
 import dev.riffcraft.jam.disc.DiscService;
 import dev.riffcraft.jam.song.SongService;
 import dev.riffcraft.jam.song.SongService.DeskKey;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+
+import java.util.function.Consumer;
 
 /**
  * 刻录机的方块实体（只在主格）：不存任何数据，只为挂方块实体渲染器（唱盘、刻纹头）。
@@ -51,10 +59,49 @@ public class DiscBurnerBlockEntity extends BlockEntity {
         headMs = ms;
     }
 
+    /** 格局版本（{@link DeviceLayout}）；新建的是当前版本，读到老存档（没有 layout）时由 loadAdditional 改成 0。 */
+    private int layout = DeviceLayout.CURRENT;
+
+    /** 格局版本（老存档为 0）。 */
+    int layout() { return layout; }
+
+    /**
+     * 老存档迁移（测试直接调）：layout 已是当前版本 → 返回 0；否则清掉老刻录机上排的两格（格 2、3），
+     * 老格子已加载时记成当前版本。返回清掉的格数。
+     */
+    int migrateLayout(Cells w, Direction f, Consumer<BlockPos> clear) {
+        if (layout >= DeviceLayout.CURRENT) return 0;
+        int n = MultiblockRules.trimLegacy(w, MultiblockShape.LEGACY_BURNER, MultiblockShape.BURNER, worldPosition, f, clear);
+        if (MultiblockRules.staleCellsLoaded(w, MultiblockShape.LEGACY_BURNER, MultiblockShape.BURNER, worldPosition, f)) {
+            layout = DeviceLayout.CURRENT;
+            setChanged();
+        }
+        return n;
+    }
+
+    /** 服务端：真的清格子（setBlock 成空气，不掉落）。 */
+    private void runLayoutMigration(ServerLevel sl) {
+        BlockState s = getBlockState();
+        if (!(s.getBlock() instanceof DiscBurnerBlock b)) return;
+        migrateLayout(b.cells(sl), s.getValue(DiscBurnerBlock.FACING), p -> sl.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
+    }
+
+    @Override
+    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.saveAdditional(tag, registries);
+        tag.putInt(DeviceLayout.TAG, layout);
+    }
+
+    @Override
+    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.loadAdditional(tag, registries);
+        layout = tag.contains(DeviceLayout.TAG) ? tag.getInt(DeviceLayout.TAG) : 0;
+    }
+
     /** 渲染包围盒（BER 每帧要，存着不再新建；方块实体的坐标、朝向不会变——朝向变了就是换了方块）。 */
     private AABB renderBox;
 
-    /** 整套 2 × 2：主格和右边那格（随朝向）、上下两格。 */
+    /** 整套 2 × 1：主格和右边那格（随朝向）。 */
     public static AABB renderBox(BlockPos main, Direction facing) {
         AABB box = null;
         for (BlockPos p : MultiblockShape.BURNER.all(main, facing)) box = box == null ? new AABB(p) : box.minmax(new AABB(p));
@@ -74,6 +121,7 @@ public class DiscBurnerBlockEntity extends BlockEntity {
     @Override
     public void setLevel(Level level) {
         super.setLevel(level);
+        if (level instanceof ServerLevel sl && layout < DeviceLayout.CURRENT) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
         // 区块载入（读完 NBT 之后）：灯亮着但没有传输在进行 → 熄掉。载入时还不能改方块，排到服务器任务队列里
         if (level instanceof ServerLevel sl) {
             BlockState st = getBlockState();

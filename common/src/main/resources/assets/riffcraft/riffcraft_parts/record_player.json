@@ -1,13 +1,13 @@
 {
- "frame": "north-facing set coordinates in 1/16 block; main cell (hi-fi cabinet) spans y 0..16, the turntable y 16..32",
+ "frame": "north-facing block coordinates in 1/16 block; the single cell spans y 0..16",
  "platterCenter": [
   9.75,
-  19.5,
+  3.5,
   7.75
  ],
  "armPivot": [
   2.5,
-  19.5,
+  3.5,
   10.5
  ],
  "armRestDeg": 0.0,

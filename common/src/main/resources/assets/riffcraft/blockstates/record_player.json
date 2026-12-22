@@ -15,7 +15,7 @@
     "cell": "1"
    },
    "apply": {
-    "model": "riffcraft:block/record_player_cell1"
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -25,7 +25,7 @@
     "playing": "true"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_on"
+    "model": "riffcraft:part/deck_power_on"
    }
   },
   {
@@ -35,7 +35,7 @@
     "playing": "false"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_off"
+    "model": "riffcraft:part/deck_power_off"
    }
   },
   {
@@ -54,8 +54,7 @@
     "cell": "1"
    },
    "apply": {
-    "model": "riffcraft:block/record_player_cell1",
-    "y": 90
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -65,7 +64,7 @@
     "playing": "true"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_on",
+    "model": "riffcraft:part/deck_power_on",
     "y": 90
    }
   },
@@ -76,7 +75,7 @@
     "playing": "false"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_off",
+    "model": "riffcraft:part/deck_power_off",
     "y": 90
    }
   },
@@ -96,8 +95,7 @@
     "cell": "1"
    },
    "apply": {
-    "model": "riffcraft:block/record_player_cell1",
-    "y": 180
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -107,7 +105,7 @@
     "playing": "true"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_on",
+    "model": "riffcraft:part/deck_power_on",
     "y": 180
    }
   },
@@ -118,7 +116,7 @@
     "playing": "false"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_off",
+    "model": "riffcraft:part/deck_power_off",
     "y": 180
    }
   },
@@ -138,8 +136,7 @@
     "cell": "1"
    },
    "apply": {
-    "model": "riffcraft:block/record_player_cell1",
-    "y": 270
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -149,7 +146,7 @@
     "playing": "true"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_on",
+    "model": "riffcraft:part/deck_power_on",
     "y": 270
    }
   },
@@ -160,7 +157,7 @@
     "playing": "false"
    },
    "apply": {
-    "model": "riffcraft:part/turntable_power_off",
+    "model": "riffcraft:part/deck_power_off",
     "y": 270
    }
   }

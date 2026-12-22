@@ -10,9 +10,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from models import gear as Gr  # noqa: E402
-import gen_desk  # noqa: E402
-import gen_turntable  # noqa: E402
-import gen_lathe  # noqa: E402
 
 # ------------------------------------------------------------------ 效果器
 X0, X1, Z0, Z1, H = 4.0, 12.0, 1.5, 14.5, 3.0           # 外壳（与旧模型一致）
@@ -748,10 +745,7 @@ def main():
     for c in CABLES:
         cable(*c)
     receiver()
-    gen_desk.desk()
-    gen_turntable.turntable()
-    gen_lathe.lathe()
-    import gen_compact                  # J3 第二部分试做：去掉家具的单体设备（旧整套暂时保留）
+    import gen_compact                  # 唱机、刻录机、录音台主机、监听音箱（只留设备，不带家具）
     gen_compact.compact()
     print(f"gear: pedals {len(PEDALS)}, amp head, cabinet, combo, pedalboard, 4 cables, receiver, recording desk, record player, "
           "disc burner")

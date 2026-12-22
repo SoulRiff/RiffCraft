@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 多方块的全部规则（纯逻辑）：放置、相邻格变化、主格检查、玩家拆除。{@link MultiblockBlock} 只负责调用和读写世界。
+ * 多方块的全部规则（纯逻辑）：放置、相邻格变化、主格检查、玩家拆除、老形状的迁移。{@link MultiblockBlock} 只负责调用和读写世界。
  * 掉落只有一个来源：主格的战利品表（cell=0 条件）或玩家拆非主格时从主格掉一次，保证整套恰好掉 1 个物品。
  */
 public final class MultiblockRules {
@@ -27,13 +27,15 @@ public final class MultiblockRules {
      * 非主格发现别的非主格不在 → 不动（等主格处理）。
      */
     public static Sibling siblingChanged(Cells w, MultiblockShape s, BlockPos self, Direction f, int i) {
+        // 改版前老形状里多出来的格子（格号超出新形状）：不查主格（下标越界），直接变空气；主格的迁移会清掉其余的
+        if (i >= s.size()) return Sibling.REMOVE_SELF;
         BlockPos main = s.mainOf(self, f, i);
         if (i != 0) return w.isCell(main, f, 0) ? Sibling.KEEP : Sibling.REMOVE_SELF;
         return complete(w, s, main, f) ? Sibling.KEEP : Sibling.CHECK_MAIN;
     }
 
     /**
-     * other 是不是同一套里除 self 以外的格子。2×2 的对角格和主格不相邻，它没了只有相邻的非主格收得到通知，
+     * other 是不是同一套里除 self 以外的格子。2×2（老形状）的对角格和主格不相邻，它没了只有相邻的非主格收得到通知，
      * 这时由那个非主格替主格排检查（{@link MultiblockBlock#updateShape}）。
      */
     public static boolean isSibling(MultiblockShape s, BlockPos self, Direction f, int i, BlockPos other) {
@@ -54,56 +56,56 @@ public final class MultiblockRules {
         return w.loaded(main) ? Optional.of(main) : Optional.empty();
     }
 
-    public enum MainCheck { OK, DESTROY, FILL, KEEP_LONE }
+    public enum MainCheck { OK, DESTROY }
 
-    /**
-     * 主格检查：完整 → OK；不完整的旧方块（legacy，例如 J2 的单格录音台）→ 缺的格都能放就 FILL，否则 KEEP_LONE（保持只有主格）；
-     * 不完整的新方块 → DESTROY（整体拆掉，主格按战利品表掉 1 个）。
-     */
-    public static MainCheck mainCheck(Cells w, MultiblockShape s, BlockPos main, Direction f, boolean legacy) {
-        if (complete(w, s, main, f)) return MainCheck.OK;
-        if (!legacy) return MainCheck.DESTROY;
-        for (int i = 1; i < s.size(); i++) {
-            BlockPos p = s.cellPos(main, f, i);
-            if (!w.isCell(p, f, i) && !w.replaceable(p)) return MainCheck.KEEP_LONE;
-        }
-        return MainCheck.FILL;
+    /** 主格检查：完整 → OK；缺格 → DESTROY（整体拆掉，主格按战利品表掉 1 个）。 */
+    public static MainCheck mainCheck(Cells w, MultiblockShape s, BlockPos main, Direction f) {
+        return complete(w, s, main, f) ? MainCheck.OK : MainCheck.DESTROY;
     }
 
     /** 主格检查的世界写入（游戏里是 MultiblockBlock 绑在 ServerLevel 上的实现，测试用假的）。 */
     public interface Actions {
-        /** FILL：在 p 放第 cell 格。 */
-        void place(BlockPos p, int cell);
-
         /** DESTROY：destroyBlock(主格, true)，主格按战利品表掉 1 个。 */
         void destroyMain();
+    }
 
-        /** 旧方块的整套刚补完（或本来就完整）：子类可以记下"已是整套"。 */
-        void filled();
+    /** 主格 tick 的全部做法：缺格就拆掉，否则什么都不做。返回检查结果。 */
+    public static MainCheck runMainCheck(Cells w, MultiblockShape s, BlockPos main, Direction f, Actions a) {
+        MainCheck c = mainCheck(w, s, main, f);
+        if (c == MainCheck.DESTROY) a.destroyMain();
+        return c;
+    }
 
-        /** 旧方块缺的格子被占，只能保持只有主格。 */
-        void keptLone();
+    // ───────────── 设备改版（去家具）的老存档迁移 ─────────────
+
+    /** 老形状里不在新形状里的格号（按老形状的下标，坐标不在新形状里的）。例如录音台 [1, 2, 3]，唱机 [1]，刻录机 [2, 3]。 */
+    public static List<Integer> staleCells(MultiblockShape legacy, MultiblockShape now) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < legacy.size(); i++) if (!now.cells().contains(legacy.cells().get(i))) out.add(i);
+        return out;
     }
 
     /**
-     * 主格 tick 的全部做法：按 {@link #mainCheck} 的结果拆掉、补格（只补可替换的格子，没加载的不碰）或什么都不做。
-     * 旧方块（legacy）完整时也调 filled，让本来就完整的旧方块也能记下标记。返回检查结果。
+     * 清掉老形状多出来的格子：只清确实是本套的老格子（已加载、同朝向、格号对得上），别的方块和别的套的格子不动。
+     * 清的方式由 clear 决定（游戏里是 setBlock 成空气、不掉落）。返回清掉的格数。
      */
-    public static MainCheck runMainCheck(Cells w, MultiblockShape s, BlockPos main, Direction f, boolean legacy, Actions a) {
-        MainCheck c = mainCheck(w, s, main, f, legacy);
-        switch (c) {
-            case DESTROY -> a.destroyMain();
-            case FILL -> {
-                for (int i = 1; i < s.size(); i++) {
-                    BlockPos p = s.cellPos(main, f, i);
-                    if (!w.isCell(p, f, i)) a.place(p, i);       // 没加载的格子 isCell 为真，不往那里放
-                }
-                a.filled();
+    public static int trimLegacy(Cells w, MultiblockShape legacy, MultiblockShape now, BlockPos main, Direction f,
+                                 java.util.function.Consumer<BlockPos> clear) {
+        int n = 0;
+        for (int i : staleCells(legacy, now)) {
+            BlockPos p = legacy.cellPos(main, f, i);
+            if (w.loaded(p) && w.isCell(p, f, i)) {
+                clear.accept(p);
+                n++;
             }
-            case KEEP_LONE -> a.keptLone();
-            case OK -> { if (legacy) a.filled(); }
         }
-        return c;
+        return n;
+    }
+
+    /** 老格子所在的区块是否都已加载：没加载完就不算迁移完（等下次载入再清），免得留下清不掉的老格子。 */
+    public static boolean staleCellsLoaded(Cells w, MultiblockShape legacy, MultiblockShape now, BlockPos main, Direction f) {
+        for (int i : staleCells(legacy, now)) if (!w.loaded(legacy.cellPos(main, f, i))) return false;
+        return true;
     }
 
     /**

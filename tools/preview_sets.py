@@ -199,7 +199,7 @@ def _label_grid(ref, cols=8, zoom=10):
 # 部件的变换把部件坐标（以它的转轴为原点）换到整套的世界坐标，用 pose(...) 写；整套坐标以主格为 0–16。
 # 每个设备的生成器 import 时调用 register(套名, {"kind": "blocks", "scenes": [...]}) 登记，模块名写进 SET_MODULES。
 
-SET_MODULES = ("gen_desk", "gen_turntable", "gen_lathe")   # 登记方块套装的生成器模块；命令行和 render() 出图前先 import
+SET_MODULES = ("gen_compact",)   # 登记方块套装的生成器模块；命令行和 render() 出图前先 import
 
 _DIR = {"north": (0, 0, -1), "east": (1, 0, 0), "south": (0, 0, 1), "west": (-1, 0, 0)}
 _CCW = {"north": "west", "west": "south", "south": "east", "east": "north"}       # 观众的右手边

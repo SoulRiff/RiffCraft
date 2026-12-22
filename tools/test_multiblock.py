@@ -18,8 +18,10 @@ import preview as PV  # noqa: E402
 import preview_sets as PS  # noqa: E402
 import gen_data as D  # noqa: E402
 
-DESK = Gr.SHAPES["DESK"]
-BURNER = Gr.SHAPES["BURNER"]
+# 2×2 / 1×2 的多格形状只作分格、拼装测试的夹具（设备改版后三个设备的真形状都缩小了，老形状留在 SHAPES 里）
+DESK = Gr.SHAPES["LEGACY_DESK"]
+BURNER = Gr.SHAPES["LEGACY_BURNER"]
+RECORD_PLAYER = Gr.SHAPES["LEGACY_RECORD_PLAYER"]
 
 
 def corner_min(pts):
@@ -186,7 +188,11 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(PS.cell_offset(BURNER, "east", 1), (0, 0, -16))
         self.assertEqual(PS.cell_offset(BURNER, "south", 1), (16, 0, 0))
         self.assertEqual(PS.cell_offset(BURNER, "west", 1), (0, 0, 16))
-        self.assertEqual(PS.cell_offset(Gr.SHAPES["RECORD_PLAYER"], "west", 1), (0, 16, 0))
+        self.assertEqual(PS.cell_offset(RECORD_PLAYER, "west", 1), (0, 16, 0))
+        # 设备改版后的真形状：刻录机只剩下排两格，唱机、录音台单格
+        self.assertEqual(PS.cell_offset(Gr.SHAPES["BURNER"], "north", 1), (-16, 0, 0))
+        self.assertEqual(Gr.SHAPES["DESK"], [(0, 0, 0)])
+        self.assertEqual(Gr.SHAPES["RECORD_PLAYER"], [(0, 0, 0)])
 
     def test_assemble_offsets_cells(self):
         with TempAssets():
@@ -207,13 +213,13 @@ class AssembleTest(unittest.TestCase):
 
     def test_assemble_parts_and_state(self):
         with TempAssets():
-            Gr.write_multiblock("test_lit", Gr.SHAPES["RECORD_PLAYER"],
+            Gr.write_multiblock("test_lit", RECORD_PLAYER,
                                 [Gr.box(0, 0, 0, 16, 16, 16, {"up": "a"})], {"a": solid((60, 60, 60))},
                                 parts=[({"playing": "true"}, "part/test_led")])
             Gr.write_part("test_led", [Gr.box(1, 16, 1, 2, 17, 2, {"up": "a"}, emissive=True)], {"a": solid((0, 255, 0))})
             Gr.write_part("test_arm", [Gr.box(-1, 0, -1, 1, 1, 1, {"up": "a"})], {"a": solid((200, 200, 200))})
-            off = PS.assemble("test_lit", Gr.SHAPES["RECORD_PLAYER"], "north", state={"playing": "false"})
-            on = PS.assemble("test_lit", Gr.SHAPES["RECORD_PLAYER"], "north", state={"playing": "true"},
+            off = PS.assemble("test_lit", RECORD_PLAYER, "north", state={"playing": "false"})
+            on = PS.assemble("test_lit", RECORD_PLAYER, "north", state={"playing": "true"},
                              parts=[("test_arm", PS.pose((8, 20, 8), yaw=90))])
             self.assertEqual(len(on) - len(off), 2)
             arm = on[-1][0]
@@ -239,15 +245,63 @@ class DarkTest(unittest.TestCase):
 class RenderSetTest(unittest.TestCase):
     def test_render_set_views_and_player(self):
         with TempAssets():
-            Gr.write_multiblock("test_view", Gr.SHAPES["RECORD_PLAYER"],
+            Gr.write_multiblock("test_view", RECORD_PLAYER,
                                 [Gr.box(1, 0, 1, 15, 24, 15, {f: "a" for f in Gr.ALL6})], {"a": solid((150, 120, 90))})
-            scenes = [{"name": "idle", "block": "test_view", "shape": Gr.SHAPES["RECORD_PLAYER"]}]
+            scenes = [{"name": "idle", "block": "test_view", "shape": RECORD_PLAYER}]
             imgs = PS.render_set("test_view", scenes)
             self.assertEqual(len(imgs), 4)                       # 正面、斜上方、暗处 + 玩家对照
             names = [im.info["view"] for im in imgs]
             self.assertEqual(names, ["idle_front", "idle_above", "idle_dark", "player"])
             # 暗处图整体比斜上方暗
             self.assertLess(mean(imgs[2]), mean(imgs[1]))
+
+
+class DeviceBlockstateTest(unittest.TestCase):
+    """真实资源里三个设备的方块状态：cell 属性的每个取值都有变体（Java 的 CELL 范围保持改版前的大小），
+    超出现在形状的老格子指向空模型 empty_cell，不缺变体、不渲染东西。"""
+    STATES = {"recording_desk": (1, 4), "record_player": (1, 2), "disc_burner": (2, 4)}      # (现在的格数, CELL 取值个数)
+
+    def blockstate(self, block):
+        with open(os.path.join(Gr.ASSETS, "blockstates", block + ".json"), encoding="utf-8") as f:
+            return json.load(f)["multipart"]
+
+    def test_every_cell_value_has_a_variant_for_every_facing(self):
+        for block, (cells, states) in self.STATES.items():
+            mp = self.blockstate(block)
+            for f in Gr.FACINGS:
+                for i in range(states):
+                    base = [m for m in mp if m["when"] == {"facing": f, "cell": str(i)} and m["apply"]["model"].startswith(f"{Gr.MOD}:block/")]
+                    self.assertEqual(len(base), 1, (block, f, i))
+                    model = base[0]["apply"]["model"]
+                    if i < cells:
+                        self.assertEqual(model, f"{Gr.MOD}:block/{block}_cell{i}", (block, f, i))
+                    else:
+                        self.assertEqual(model, f"{Gr.MOD}:block/empty_cell", (block, f, i))
+
+    def test_empty_cell_model_has_no_geometry(self):
+        path = os.path.join(Gr.ASSETS, "models", "block", "empty_cell.json")
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["elements"], [])
+        self.assertIn("particle", m["textures"])
+
+    def test_lamps_only_on_the_main_cell(self):
+        for block in self.STATES:
+            for m in self.blockstate(block):
+                if "/part/" in m["apply"]["model"] or ":part/" in m["apply"]["model"]:
+                    self.assertEqual(m["when"]["cell"], "0", (block, m))
+
+    def test_stale_cells_in_write_multiblock(self):
+        with TempAssets() as t:
+            els = [Gr.box(0, 0, 0, 16, 4, 16, {"north": "body", "up": "body"})]
+            Gr.write_multiblock("test_dev", [(0, 0, 0)], els, {"body": solid((90, 90, 90))}, state_cells=3)
+            mp = t.read("blockstates/test_dev.json")["multipart"]
+            self.assertEqual(len(mp), 4 * 3)
+            stale = [m for m in mp if m["when"]["cell"] in ("1", "2")]
+            self.assertEqual(len(stale), 8)
+            self.assertTrue(all(m["apply"]["model"] == f"{Gr.MOD}:block/empty_cell" for m in stale))
+            self.assertTrue(os.path.exists(os.path.join(Gr.ASSETS, "models", "block", "empty_cell.json")))
+            self.assertFalse(os.path.exists(os.path.join(Gr.ASSETS, "models", "block", "test_dev_cell1.json")))
 
 
 class LootTest(unittest.TestCase):

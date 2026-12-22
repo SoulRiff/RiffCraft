@@ -21,8 +21,8 @@ import net.minecraft.world.phys.AABB;
 /**
  * 刻录机会动的部分（§16，构建者决定 12）：唱盘上的漆盘和反光层在刻录时按 33⅓ 转/分转，刻纹头沿导轨从最外圈走向标签边。
  * 刻录灯、四颗进度灯是方块状态 + multipart，不在这里画。
- * <p>只在主格画，部件在右上那格（唱盘、导轨、刻纹头）。部件模型和位置来自 tools/gen_lathe.py
- * （models/part/lathe_*.json、riffcraft_parts/disc_burner.json），坐标是朝北的主格坐标系，按 FACING 绕主格中心转过去
+ * <p>只在主格画，部件在右边那格（唱盘、导轨、刻纹头）。部件模型和位置来自 tools/gen_compact.py（沿用 gen_lathe 的
+ * models/part/lathe_*.json，riffcraft_parts/disc_burner.json），坐标是朝北的主格坐标系，按 FACING 绕主格中心转过去
  * （同 {@link RecordingDeskRenderer#yRot}）。
  * <ul>
  * <li>和唱机一样（Task 10 用户选"只转标签纹路"）：唱盘、漆盘是台阶圆，不转；转的只有贴在漆盘上的一层（轴、标签、刻纹反光）。</li>
@@ -38,7 +38,7 @@ public class DiscBurnerRenderer implements BlockEntityRenderer<DiscBurnerBlockEn
     static final ResourceLocation HEAD = RiffCraft.id("part/lathe_head");
     static final ResourceLocation LAYOUT = PartLayout.file("disc_burner");
 
-    /** 右上那格的坐标（取光照用；只在渲染线程用，每帧复用，不新建）。 */
+    /** 右边那格上面的空气（取光照用；只在渲染线程用，每帧复用，不新建）。 */
     private final BlockPos.MutableBlockPos upper = new BlockPos.MutableBlockPos();
 
     public DiscBurnerRenderer(BlockEntityRendererProvider.Context ctx) {}
@@ -94,7 +94,7 @@ public class DiscBurnerRenderer implements BlockEntityRenderer<DiscBurnerBlockEn
 
     private static boolean renderOffScreen;
 
-    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：唱盘和刻纹头在右上那格，改为不按区块段剔除。 */
+    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：唱盘和刻纹头在右边那格，改为不按区块段剔除。 */
     public static void setRenderOffScreen(boolean value) { renderOffScreen = value; }
 
     @Override

@@ -44,7 +44,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 唱机（Hi-Fi 柜 + 唱机本体，1 × 2）：放入 / 取出唱片、红石、拆除、区块重载、灯。 */
+/** 唱机（单格设备）：放入 / 取出唱片、红石、拆除、区块重载、灯。 */
 class RecordPlayerBlockTest {
     static final String OW = "minecraft:overworld";
     static final BlockPos MAIN = new BlockPos(5, 64, -3);
@@ -103,15 +103,17 @@ class RecordPlayerBlockTest {
     }
 
     @Test
-    void insertViaTopCellForwardsToMain() {
-        BlockPos top = MultiblockShape.RECORD_PLAYER.cellPos(MAIN, FACING, 1);
-        assertEquals(MAIN.above(), top);
-        BlockState topState = block().defaultBlockState().setValue(RecordPlayerBlock.FACING, FACING).setValue(RecordPlayerBlock.CELL, 1);
-        BlockPos main = RecordPlayerBlock.main(topState, top);
+    void insertViaMainCellAndStaleCellsStayInert() {
+        BlockState mainState = block().defaultBlockState().setValue(RecordPlayerBlock.FACING, FACING);
+        BlockPos main = RecordPlayerBlock.main(mainState, MAIN);
         assertEquals(MAIN, main);
         assertEquals(Use.INSERTED, RecordPlayerBlock.useItem(songs, new DeskKey(OW, main), true, disc, true, FACING, 1000));
         assertTrue(songs.sourceAt(KEY).isPresent());
-        assertTrue(songs.sourceAt(new DeskKey(OW, top)).isEmpty(), "nothing registered at the upper cell");
+        // 改版前上面那一格（老存档里的 cell 1）：不越界，转发到它自己（那里没有方块实体，什么也不会发生）
+        BlockPos top = MAIN.above();
+        BlockState topState = mainState.setValue(RecordPlayerBlock.CELL, 1);
+        assertEquals(top, RecordPlayerBlock.main(topState, top));
+        assertTrue(songs.sourceAt(new DeskKey(OW, top)).isEmpty(), "nothing registered at the stale cell");
     }
 
     @Test
@@ -164,14 +166,14 @@ class RecordPlayerBlockTest {
     }
 
     @Test
-    void breakingTopCellDropsDiscAndPlayerOnceAndRemovesSource() {
+    void breakingMainDropsDiscAndPlayerOnceAndRemovesSource() {
         RecordPlayerBlockEntity be = entity();
         be.setDisc(new ItemStack(Items.MUSIC_DISC_13));
         RecordPlayerBlock.inserted(songs, KEY, disc, FACING, 1000);
-        BlockPos top = MultiblockShape.RECORD_PLAYER.cellPos(MAIN, FACING, 1);
-        var plan = MultiblockRules.playerBreak(MultiblockShape.RECORD_PLAYER, top, FACING, 1, false);
-        assertEquals(MAIN, plan.dropFrom(), "one record player item, from the main cell");
-        assertEquals(List.of(MAIN), plan.removeSilently());
+        // 单格：拆主格由战利品表掉 1 个，没有别的格子要移除
+        var plan = MultiblockRules.playerBreak(MultiblockShape.RECORD_PLAYER, MAIN, FACING, 0, false);
+        assertNull(plan.dropFrom(), "the loot table drops the one record player item");
+        assertEquals(List.of(), plan.removeSilently());
         // 主格被移除时（onRemove）：弹出唱片一次、来源移除
         List<ItemStack> drops = new ArrayList<>();
         RecordPlayerBlock.broken(songs, KEY, be, drops::add);
@@ -180,7 +182,6 @@ class RecordPlayerBlockTest {
         assertTrue(drops.get(0).is(Items.MUSIC_DISC_13));
         assertTrue(songs.sourceAt(KEY).isEmpty());
         assertTrue(songs.playingSongs().isEmpty());
-        assertNull(MultiblockRules.playerBreak(MultiblockShape.RECORD_PLAYER, top, FACING, 1, true).dropFrom(), "creative: no item");
     }
 
     @Test

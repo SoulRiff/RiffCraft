@@ -1,0 +1,35 @@
+package dev.riffcraft.block;
+
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
+
+/**
+ * 设备改版（去家具）的老存档迁移的共用部分。唱机 / 刻录机 / 录音台的主格方块实体 NBT 都有一个 {@code layout}：
+ * 缺省或小于 {@link #CURRENT} 的是改版前的存档（老形状），载入后在服务端排一次迁移，把老形状多出来的格子清掉
+ * （{@link dev.riffcraft.block.multi.MultiblockRules#trimLegacy}），然后记成 {@link #CURRENT}；新放下的方块直接是 {@link #CURRENT}。迁移幂等。
+ */
+public final class DeviceLayout {
+    private DeviceLayout() {}
+
+    /** 当前的格局版本；NBT 键。 */
+    public static final int CURRENT = 2;
+    public static final String TAG = "layout";
+
+    /** 录音台迁移时补偿的监听音箱数（老录音台带着两只音箱，清掉老格子时一并补给玩家）。 */
+    public static final int DESK_SPEAKERS = 2;
+
+    /** 录音台这次迁移清掉了 cleared 个老格子时，要在主机位置掉几个监听音箱（没清到格子就不掉，保证不重复补偿）。 */
+    public static int speakersToDrop(int cleared) { return cleared > 0 ? DESK_SPEAKERS : 0; }
+
+    /**
+     * 区块载入时（方块实体 setLevel）还不能改方块：排到服务器任务队列里，下一次处理任务时再跑 run；
+     * 那时方块实体已移除、换了世界、区块不在了就不跑。
+     */
+    public static void schedule(ServerLevel sl, BlockEntity be, Runnable run) {
+        sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {
+            if (be.isRemoved() || be.getLevel() != sl || !sl.isLoaded(be.getBlockPos())) return;
+            run.run();
+        }));
+    }
+}

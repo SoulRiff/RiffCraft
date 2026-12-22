@@ -24,7 +24,7 @@
     "cell": "2"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell2"
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -33,7 +33,7 @@
     "cell": "3"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell3"
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -43,7 +43,7 @@
     "active": "true"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_on"
+    "model": "riffcraft:part/burner_active_on"
    }
   },
   {
@@ -53,7 +53,7 @@
     "active": "false"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_off"
+    "model": "riffcraft:part/burner_active_off"
    }
   },
   {
@@ -63,7 +63,7 @@
     "progress": "1|2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_on"
+    "model": "riffcraft:part/burner_progress_0_on"
    }
   },
   {
@@ -73,7 +73,7 @@
     "progress": "0"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_off"
+    "model": "riffcraft:part/burner_progress_0_off"
    }
   },
   {
@@ -83,7 +83,7 @@
     "progress": "2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_on"
+    "model": "riffcraft:part/burner_progress_1_on"
    }
   },
   {
@@ -93,7 +93,7 @@
     "progress": "0|1"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_off"
+    "model": "riffcraft:part/burner_progress_1_off"
    }
   },
   {
@@ -103,7 +103,7 @@
     "progress": "3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_on"
+    "model": "riffcraft:part/burner_progress_2_on"
    }
   },
   {
@@ -113,7 +113,7 @@
     "progress": "0|1|2"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_off"
+    "model": "riffcraft:part/burner_progress_2_off"
    }
   },
   {
@@ -123,7 +123,7 @@
     "progress": "4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_on"
+    "model": "riffcraft:part/burner_progress_3_on"
    }
   },
   {
@@ -133,7 +133,7 @@
     "progress": "0|1|2|3"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_off"
+    "model": "riffcraft:part/burner_progress_3_off"
    }
   },
   {
@@ -162,8 +162,7 @@
     "cell": "2"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell2",
-    "y": 90
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -172,8 +171,7 @@
     "cell": "3"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell3",
-    "y": 90
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -183,7 +181,7 @@
     "active": "true"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_on",
+    "model": "riffcraft:part/burner_active_on",
     "y": 90
    }
   },
@@ -194,7 +192,7 @@
     "active": "false"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_off",
+    "model": "riffcraft:part/burner_active_off",
     "y": 90
    }
   },
@@ -205,7 +203,7 @@
     "progress": "1|2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_on",
+    "model": "riffcraft:part/burner_progress_0_on",
     "y": 90
    }
   },
@@ -216,7 +214,7 @@
     "progress": "0"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_off",
+    "model": "riffcraft:part/burner_progress_0_off",
     "y": 90
    }
   },
@@ -227,7 +225,7 @@
     "progress": "2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_on",
+    "model": "riffcraft:part/burner_progress_1_on",
     "y": 90
    }
   },
@@ -238,7 +236,7 @@
     "progress": "0|1"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_off",
+    "model": "riffcraft:part/burner_progress_1_off",
     "y": 90
    }
   },
@@ -249,7 +247,7 @@
     "progress": "3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_on",
+    "model": "riffcraft:part/burner_progress_2_on",
     "y": 90
    }
   },
@@ -260,7 +258,7 @@
     "progress": "0|1|2"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_off",
+    "model": "riffcraft:part/burner_progress_2_off",
     "y": 90
    }
   },
@@ -271,7 +269,7 @@
     "progress": "4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_on",
+    "model": "riffcraft:part/burner_progress_3_on",
     "y": 90
    }
   },
@@ -282,7 +280,7 @@
     "progress": "0|1|2|3"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_off",
+    "model": "riffcraft:part/burner_progress_3_off",
     "y": 90
    }
   },
@@ -312,8 +310,7 @@
     "cell": "2"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell2",
-    "y": 180
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -322,8 +319,7 @@
     "cell": "3"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell3",
-    "y": 180
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -333,7 +329,7 @@
     "active": "true"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_on",
+    "model": "riffcraft:part/burner_active_on",
     "y": 180
    }
   },
@@ -344,7 +340,7 @@
     "active": "false"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_off",
+    "model": "riffcraft:part/burner_active_off",
     "y": 180
    }
   },
@@ -355,7 +351,7 @@
     "progress": "1|2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_on",
+    "model": "riffcraft:part/burner_progress_0_on",
     "y": 180
    }
   },
@@ -366,7 +362,7 @@
     "progress": "0"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_off",
+    "model": "riffcraft:part/burner_progress_0_off",
     "y": 180
    }
   },
@@ -377,7 +373,7 @@
     "progress": "2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_on",
+    "model": "riffcraft:part/burner_progress_1_on",
     "y": 180
    }
   },
@@ -388,7 +384,7 @@
     "progress": "0|1"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_off",
+    "model": "riffcraft:part/burner_progress_1_off",
     "y": 180
    }
   },
@@ -399,7 +395,7 @@
     "progress": "3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_on",
+    "model": "riffcraft:part/burner_progress_2_on",
     "y": 180
    }
   },
@@ -410,7 +406,7 @@
     "progress": "0|1|2"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_off",
+    "model": "riffcraft:part/burner_progress_2_off",
     "y": 180
    }
   },
@@ -421,7 +417,7 @@
     "progress": "4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_on",
+    "model": "riffcraft:part/burner_progress_3_on",
     "y": 180
    }
   },
@@ -432,7 +428,7 @@
     "progress": "0|1|2|3"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_off",
+    "model": "riffcraft:part/burner_progress_3_off",
     "y": 180
    }
   },
@@ -462,8 +458,7 @@
     "cell": "2"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell2",
-    "y": 270
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -472,8 +467,7 @@
     "cell": "3"
    },
    "apply": {
-    "model": "riffcraft:block/disc_burner_cell3",
-    "y": 270
+    "model": "riffcraft:block/empty_cell"
    }
   },
   {
@@ -483,7 +477,7 @@
     "active": "true"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_on",
+    "model": "riffcraft:part/burner_active_on",
     "y": 270
    }
   },
@@ -494,7 +488,7 @@
     "active": "false"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_active_off",
+    "model": "riffcraft:part/burner_active_off",
     "y": 270
    }
   },
@@ -505,7 +499,7 @@
     "progress": "1|2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_on",
+    "model": "riffcraft:part/burner_progress_0_on",
     "y": 270
    }
   },
@@ -516,7 +510,7 @@
     "progress": "0"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_0_off",
+    "model": "riffcraft:part/burner_progress_0_off",
     "y": 270
    }
   },
@@ -527,7 +521,7 @@
     "progress": "2|3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_on",
+    "model": "riffcraft:part/burner_progress_1_on",
     "y": 270
    }
   },
@@ -538,7 +532,7 @@
     "progress": "0|1"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_1_off",
+    "model": "riffcraft:part/burner_progress_1_off",
     "y": 270
    }
   },
@@ -549,7 +543,7 @@
     "progress": "3|4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_on",
+    "model": "riffcraft:part/burner_progress_2_on",
     "y": 270
    }
   },
@@ -560,7 +554,7 @@
     "progress": "0|1|2"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_2_off",
+    "model": "riffcraft:part/burner_progress_2_off",
     "y": 270
    }
   },
@@ -571,7 +565,7 @@
     "progress": "4"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_on",
+    "model": "riffcraft:part/burner_progress_3_on",
     "y": 270
    }
   },
@@ -582,7 +576,7 @@
     "progress": "0|1|2|3"
    },
    "apply": {
-    "model": "riffcraft:part/lathe_progress_3_off",
+    "model": "riffcraft:part/burner_progress_3_off",
     "y": 270
    }
   }

@@ -24,8 +24,8 @@ import net.minecraft.world.phys.AABB;
 /**
  * 唱机会动的部分（§16，构建者决定 12）：唱盘（有唱片时唱片一起）按 33⅓ 转/分转，唱臂放上 / 抬起。
  * 电源灯是方块状态 + multipart，不在这里画。
- * <p>只在主格（Hi-Fi 柜）画，部件画到上面一格（唱机本体）。部件模型和位置来自 tools/gen_turntable.py
- * （models/part/turntable_*.json、tonearm.json，riffcraft_parts/record_player.json），坐标是朝北的主格坐标系，
+ * <p>唱机是单格，部件就画在这一格里。部件模型和位置来自 tools/gen_compact.py（沿用 gen_turntable 的
+ * models/part/turntable_*.json、tonearm.json，riffcraft_parts/record_player.json），坐标是朝北的单格坐标系，
  * 按 FACING 绕主格中心转过去（和 blockstate 的 y 旋转一样，同 {@link RecordingDeskRenderer#yRot}）。
  * <ul>
  * <li>转动的只有轴和标签层（用户选"只转标签纹路"）：唱盘、唱片是台阶圆，转到非 90° 外沿会锯齿，所以不转。</li>
@@ -55,7 +55,7 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
         if (!(state.getBlock() instanceof RecordPlayerBlock) || state.getValue(RecordPlayerBlock.CELL) != 0) return;
         PartLayout.Turntable t = PartLayout.get(LAYOUT).turntable();
         if (t == null) return;   // 读不到部件位置（已记日志）：只剩方块模型
-        // 部件在上面一格：用那一格的光照（主格是 Hi-Fi 柜，柜子里面暗）
+        // 方块自己的格子是实心的，里面的光照是暗的：取上面那格空气的光照
         int lightAbove = be.getLevel() == null ? light : LevelRenderer.getLightColor(be.getLevel(), above.setWithOffset(be.getBlockPos(), Direction.UP));
         boolean hasDisc = !be.disc().isEmpty();
         float platter = platterDeg(be);
@@ -108,7 +108,7 @@ public class RecordPlayerRenderer implements BlockEntityRenderer<RecordPlayerBlo
 
     private static boolean renderOffScreen;
 
-    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：唱盘和唱臂在上面一格（可能在另一个区块段），改为不按区块段剔除。 */
+    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：改为不按区块段剔除。 */
     public static void setRenderOffScreen(boolean value) { renderOffScreen = value; }
 
     @Override

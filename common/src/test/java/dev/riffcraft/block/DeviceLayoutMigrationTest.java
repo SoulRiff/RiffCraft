@@ -1,0 +1,229 @@
+package dev.riffcraft.block;
+
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockShape;
+import dev.riffcraft.testsupport.TestBlocks;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 设备改版（去家具）的老存档迁移：三个主格方块实体的 NBT 缺省 layout = 改版前，载入后迁移一次——老格子清掉（不掉落）、
+ * 主格上的内容（录音台的歌、唱机的唱片、刻录机）保留；录音台清到格子时补偿 2 个监听音箱；迁移幂等。
+ */
+class DeviceLayoutMigrationTest {
+    static final BlockPos MAIN = new BlockPos(5, 64, -3);
+    static final HolderLookup.Provider REGS = VanillaRegistries.createLookup();
+
+    static RecordingDeskBlock desk;
+    static BlockEntityType<RecordingDeskBlockEntity> deskType;
+    static RecordPlayerBlock player;
+    static BlockEntityType<RecordPlayerBlockEntity> playerType;
+    static DiscBurnerBlock burner;
+    static BlockEntityType<DiscBurnerBlockEntity> burnerType;
+
+    static synchronized RecordingDeskBlockEntity deskEntity() {
+        if (desk == null) desk = TestBlocks.block(() -> new RecordingDeskBlock(BlockBehaviour.Properties.of()));
+        if (deskType == null) deskType = TestBlocks.blockEntityType(() -> BlockEntityType.Builder.of(
+                (pos, st) -> new RecordingDeskBlockEntity(deskType, pos, st), desk).build(null));
+        return new RecordingDeskBlockEntity(deskType, MAIN, desk.defaultBlockState());
+    }
+
+    static synchronized RecordPlayerBlockEntity playerEntity() {
+        if (player == null) player = TestBlocks.block(() -> new RecordPlayerBlock(BlockBehaviour.Properties.of()));
+        if (playerType == null) playerType = TestBlocks.blockEntityType(() -> BlockEntityType.Builder.of(
+                (pos, st) -> new RecordPlayerBlockEntity(playerType, pos, st), player).build(null));
+        return new RecordPlayerBlockEntity(playerType, MAIN, player.defaultBlockState());
+    }
+
+    static synchronized DiscBurnerBlockEntity burnerEntity() {
+        if (burner == null) burner = TestBlocks.block(() -> new DiscBurnerBlock(BlockBehaviour.Properties.of()));
+        if (burnerType == null) burnerType = TestBlocks.blockEntityType(() -> BlockEntityType.Builder.of(
+                (pos, st) -> new DiscBurnerBlockEntity(burnerType, pos, st), burner).build(null));
+        return new DiscBurnerBlockEntity(burnerType, MAIN, burner.defaultBlockState());
+    }
+
+    /** 假世界：present 是本套的格子（朝向 + 格号）；clear 把格子拿掉并记下来。 */
+    static final class World implements Cells {
+        record Cell(Direction facing, int index) {}
+
+        final Map<BlockPos, Cell> present = new HashMap<>();
+        final Set<BlockPos> unloaded = new HashSet<>();
+        final List<BlockPos> cleared = new ArrayList<>();
+
+        World fill(MultiblockShape s, Direction f) {
+            for (int i = 0; i < s.size(); i++) present.put(s.cellPos(MAIN, f, i), new Cell(f, i));
+            return this;
+        }
+
+        void clear(BlockPos p) {
+            present.remove(p);
+            cleared.add(p);
+        }
+
+        @Override public boolean replaceable(BlockPos p) { return !present.containsKey(p); }
+
+        @Override public boolean loaded(BlockPos p) { return !unloaded.contains(p); }
+
+        @Override public boolean isCell(BlockPos p, Direction f, int i) {
+            if (unloaded.contains(p)) return true;
+            Cell c = present.get(p);
+            return c != null && c.facing() == f && c.index() == i;
+        }
+    }
+
+    @Test
+    void oldDeskLosesThreeCellsKeepsSongAndDropsTwoSpeakersOnce() {
+        UUID song = new UUID(1, 2);
+        CompoundTag old = new CompoundTag();                  // 改版前的存档：有歌，没有 layout（可能带 J3 的 multi 标记）
+        old.putUUID("song", song);
+        old.putByte("multi", (byte) 1);
+        for (Direction f : Direction.Plane.HORIZONTAL) {
+            RecordingDeskBlockEntity be = deskEntity();
+            be.loadWithComponents(old, REGS);
+            assertEquals(0, be.layout(), "an old save reads as the old layout");
+            World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
+            int n = be.migrateLayout(w, f, w::clear);
+            assertEquals(3, n, f.toString());
+            assertEquals(Set.of(MAIN), w.present.keySet(), "only the main cell is left: " + f);
+            assertEquals(DeviceLayout.DESK_SPEAKERS, DeviceLayout.speakersToDrop(n), "two speakers as compensation");
+            assertEquals(DeviceLayout.CURRENT, be.layout());
+            assertEquals(song, be.songId(), "the song stays linked");
+            assertEquals(song, be.saveWithoutMetadata(REGS).getUUID("song"), "and survives a save");
+            assertEquals(DeviceLayout.CURRENT, be.saveWithoutMetadata(REGS).getInt(DeviceLayout.TAG));
+            // 再跑一次（例如下次载入）：不再清、不再掉
+            assertEquals(0, be.migrateLayout(w, f, w::clear));
+            assertEquals(0, DeviceLayout.speakersToDrop(0));
+        }
+    }
+
+    @Test
+    void deskMigratedSaveIsNotMigratedAgain() {
+        RecordingDeskBlockEntity be = deskEntity();
+        CompoundTag old = new CompoundTag();
+        old.putUUID("song", new UUID(3, 4));
+        be.loadWithComponents(old, REGS);
+        World w = new World().fill(MultiblockShape.LEGACY_DESK, Direction.NORTH);
+        be.migrateLayout(w, Direction.NORTH, w::clear);
+        RecordingDeskBlockEntity again = deskEntity();
+        again.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
+        assertEquals(DeviceLayout.CURRENT, again.layout());
+        World other = new World().fill(MultiblockShape.LEGACY_DESK, Direction.NORTH);   // 即便旁边又有同号的格子（别的方块）也不碰
+        assertEquals(0, again.migrateLayout(other, Direction.NORTH, other::clear));
+        assertTrue(other.cleared.isEmpty());
+    }
+
+    @Test
+    void freshBlocksAreCurrent() {
+        assertEquals(DeviceLayout.CURRENT, deskEntity().layout());
+        assertEquals(DeviceLayout.CURRENT, playerEntity().layout());
+        assertEquals(DeviceLayout.CURRENT, burnerEntity().layout());
+        World w = new World();
+        assertEquals(0, deskEntity().migrateLayout(w, Direction.NORTH, w::clear));
+    }
+
+    @Test
+    void j2SingleCellDeskMigratesWithoutCompensation() {
+        // J2 的单格录音台没有老格子：layout 记成当前，不掉音箱
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(new CompoundTag(), REGS);
+        World w = new World().fill(MultiblockShape.DESK, Direction.WEST);
+        int n = be.migrateLayout(w, Direction.WEST, w::clear);
+        assertEquals(0, n);
+        assertEquals(0, DeviceLayout.speakersToDrop(n));
+        assertEquals(DeviceLayout.CURRENT, be.layout());
+    }
+
+    @Test
+    void unloadedStaleCellDefersMigration() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(new CompoundTag(), REGS);
+        Direction f = Direction.SOUTH;
+        World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
+        w.unloaded.add(MultiblockShape.LEGACY_DESK.cellPos(MAIN, f, 3));
+        assertEquals(2, be.migrateLayout(w, f, w::clear));
+        assertEquals(0, be.layout(), "not done: one old cell is in an unloaded chunk");
+        w.unloaded.clear();
+        assertEquals(1, be.migrateLayout(w, f, w::clear), "finishes at the next load");
+        assertEquals(DeviceLayout.CURRENT, be.layout());
+    }
+
+    @Test
+    void compensationIsGivenOnceEvenWhenMigrationNeedsTwoPasses() {
+        RecordingDeskBlockEntity be = deskEntity();
+        be.loadWithComponents(new CompoundTag(), REGS);
+        Direction f = Direction.EAST;
+        World w = new World().fill(MultiblockShape.LEGACY_DESK, f);
+        w.unloaded.add(MultiblockShape.LEGACY_DESK.cellPos(MAIN, f, 3));
+        int total = be.claimSpeakers(be.migrateLayout(w, f, w::clear));          // 第一遍：清到 2 格，老格 3 的区块没加载
+        assertEquals(DeviceLayout.DESK_SPEAKERS, total);
+        // 存档重载（区块卸载再载入）：补偿标记要留着
+        RecordingDeskBlockEntity reloaded = deskEntity();
+        reloaded.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
+        assertEquals(0, reloaded.layout());
+        w.unloaded.clear();
+        int second = reloaded.migrateLayout(w, f, w::clear);                    // 第二遍：清掉最后 1 格
+        assertEquals(1, second);
+        total += reloaded.claimSpeakers(second);
+        assertEquals(2, total, "two speakers in total, not four");
+        assertEquals(DeviceLayout.CURRENT, reloaded.layout());
+    }
+
+    @Test
+    void oldRecordPlayerLosesTheTopCellKeepsDisc() {
+        CompoundTag old = new CompoundTag();
+        RecordPlayerBlockEntity src = playerEntity();
+        src.setDisc(new ItemStack(Items.MUSIC_DISC_13));
+        src.playingChanged(true);
+        old = src.saveWithoutMetadata(REGS);
+        old.remove(DeviceLayout.TAG);                        // 改版前的存档没有 layout
+        for (Direction f : Direction.Plane.HORIZONTAL) {
+            RecordPlayerBlockEntity be = playerEntity();
+            be.loadWithComponents(old, REGS);
+            assertEquals(0, be.layout());
+            World w = new World().fill(MultiblockShape.LEGACY_RECORD_PLAYER, f);
+            assertEquals(1, be.migrateLayout(w, f, w::clear), f.toString());
+            assertEquals(List.of(MAIN.above()), w.cleared);
+            assertEquals(Set.of(MAIN), w.present.keySet());
+            assertTrue(be.disc().is(Items.MUSIC_DISC_13), "the disc stays in the slot");
+            assertTrue(be.playing());
+            assertEquals(DeviceLayout.CURRENT, be.layout());
+            assertEquals(0, be.migrateLayout(w, f, w::clear), "idempotent");
+            RecordPlayerBlockEntity again = playerEntity();
+            again.loadWithComponents(be.saveWithoutMetadata(REGS), REGS);
+            assertTrue(again.disc().is(Items.MUSIC_DISC_13));
+            assertEquals(DeviceLayout.CURRENT, again.layout());
+        }
+    }
+
+    @Test
+    void oldBurnerLosesTheUpperRowKeepsTheTwoLowerCells() {
+        for (Direction f : Direction.Plane.HORIZONTAL) {
+            DiscBurnerBlockEntity be = burnerEntity();
+            be.loadWithComponents(new CompoundTag(), REGS);
+            assertEquals(0, be.layout());
+            World w = new World().fill(MultiblockShape.LEGACY_BURNER, f);
+            assertEquals(2, be.migrateLayout(w, f, w::clear), f.toString());
+            assertEquals(Set.of(MAIN, MultiblockShape.BURNER.cellPos(MAIN, f, 1)), w.present.keySet(), "main and the right cell stay: " + f);
+            assertEquals(DeviceLayout.CURRENT, be.layout());
+            assertEquals(0, be.migrateLayout(w, f, w::clear), "idempotent");
+        }
+    }
+}

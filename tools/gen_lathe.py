@@ -444,7 +444,6 @@ def _parts():
     _disc_part()
     _spin_part()
     _head_part()
-    _lamp_parts()
 
 
 def lamp_conditions():
@@ -461,13 +460,6 @@ def parts_data():
                      "the lathe deck at y 16",
             "platterCenter": list(PLATTER_CENTER), "headFrom": list(HEAD_FROM), "headTo": list(HEAD_TO),
             "head": "the stylus tip moves on the straight line headFrom -> headTo, position = progress / 4"}
-
-
-def _parts_json():
-    path = os.path.join(Gr.ASSETS, "riffcraft_parts", BURNER_ID + ".json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(parts_data(), fh, indent=1)
 
 
 # ------------------------------------------------------------------ 界面面板（§18：和录音台同一套紧凑像素风格，models/guipanel.py）
@@ -527,55 +519,6 @@ def panel():
     P.write(Gr.ASSETS, Gr.MOD, BURNER_ID)
 
 
-ITEM_DISPLAY = {     # 物品显示整套（2 × 2 格），同录音台
-    "gui": {"rotation": [30, 225, 0], "translation": [0, -1, 0], "scale": [0.32, 0.32, 0.32]},
-    "ground": {"rotation": [0, 0, 0], "translation": [0, 2, 0], "scale": [0.12, 0.12, 0.12]},
-    "fixed": {"rotation": [0, 180, 0], "translation": [0, -1, 0], "scale": [0.3, 0.3, 0.3]},
-    "thirdperson_righthand": {"rotation": [75, 45, 0], "translation": [0, 2, 0], "scale": [0.18, 0.18, 0.18]},
-    "firstperson_righthand": {"rotation": [0, 45, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
-    "firstperson_lefthand": {"rotation": [0, 225, 0], "translation": [0, 0, 0], "scale": [0.2, 0.2, 0.2]},
-}
-
-
-def lathe():
-    els, tex = set_elements(), set_textures()
-    Gr.write_multiblock(BURNER_ID, Gr.SHAPES["BURNER"], els, tex, parts=lamp_conditions())
-    _parts()
-    _parts_json()
-    panel()
-    # 物品：整套居中（x 往 +8 挪，整套 −16…16 → −8…24，在模型允许的 −16…32 里）
-    refs = {k: v if isinstance(v, str) else Gr.write_texture(v) for k, v in tex.items()}
-    Gr.write_model(f"item/{BURNER_ID}", [Gr._translate(e, (8, 0, 0)) for e in els], refs,
-                   {"parent": "minecraft:block/block", "display": ITEM_DISPLAY})
-
-
-# ------------------------------------------------------------------ 审美关卡预览（tools/preview_sets.py burner）
-def _register_preview():
-    import preview_sets as PS
-    shape = Gr.SHAPES["BURNER"]
-
-    def head(t):
-        return PS.pose(tuple(a + (b - a) * t for a, b in zip(HEAD_FROM, HEAD_TO)))
-    lamps_off = {"active": False, "progress": 0}
-    idle = [("lathe_platter", PS.pose(PLATTER_CENTER)), ("lathe_head", head(0))]
-    cutting = [("lathe_platter", PS.pose(PLATTER_CENTER)), ("lathe_disc", PS.pose(PLATTER_CENTER)),
-               ("lathe_spin", PS.pose(PLATTER_CENTER, yaw=-30)), ("lathe_head", head(0.5))]
-    done = [("lathe_platter", PS.pose(PLATTER_CENTER)), ("lathe_disc", PS.pose(PLATTER_CENTER)),
-            ("lathe_spin", PS.pose(PLATTER_CENTER, yaw=-75)), ("lathe_head", head(1))]
-    scenes = [{"name": n, "block": BURNER_ID, "shape": shape, "state": st, "parts": parts}
-              for n, st, parts in (("idle", lamps_off, idle),
-                                   ("exporting", {"active": True, "progress": 2}, cutting),
-                                   ("done", {"active": True, "progress": 4}, done))]
-    far = {"scenes": ["idle", "exporting", "done"], "distance": 8}
-    # 比例对照：观众右手边放录音台整套（2 × 2），再往右放唱机（1 × 2）
-    desk = [(f"riffcraft:block/recording_desk_cell{i}", PS.place(tuple(o + d for o, d in zip(Gr.cell_origin(c), (-40, 0, 0)))))
-            for i, c in enumerate(Gr.SHAPES["DESK"])]
-    player = [(f"riffcraft:block/record_player_cell{i}", PS.place(tuple(o + d for o, d in zip(Gr.cell_origin(c), (-76, 0, 0)))))
-              for i, c in enumerate(Gr.SHAPES["RECORD_PLAYER"])]
-    PS.register("burner", {"kind": "blocks", "scenes": scenes, "compare": desk + player, "far": far})
-
-
-_register_preview()
 
 
 if __name__ == "__main__":

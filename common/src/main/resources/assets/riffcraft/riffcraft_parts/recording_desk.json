@@ -1,22 +1,22 @@
 {
- "frame": "north-facing set coordinates in 1/16 block; main cell spans x 0..16, the cell to the viewer's right x -16..0",
+ "frame": "north-facing block coordinates in 1/16 block; the single cell spans x 0..16",
  "reel_pivots": [
   [
-   -3.75,
-   15.5,
+   4.25,
+   3.5,
    7.75
   ],
   [
-   -6.25,
-   15.5,
+   1.75,
+   3.5,
    7.75
   ]
  ],
  "meters": [
   {
    "origin": [
-    6.875,
-    16.375,
+    14.875,
+    4.375,
     12.0
    ],
    "step": [
@@ -30,8 +30,8 @@
   },
   {
    "origin": [
-    6.875,
-    16.25,
+    14.875,
+    4.25,
     12.0
    ],
    "step": [
@@ -45,8 +45,8 @@
   },
   {
    "origin": [
-    6.875,
-    16.125,
+    14.875,
+    4.125,
     12.0
    ],
    "step": [
@@ -60,8 +60,8 @@
   },
   {
    "origin": [
-    6.875,
-    16.0,
+    14.875,
+    4.0,
     12.0
    ],
    "step": [
@@ -75,8 +75,8 @@
   },
   {
    "origin": [
-    6.875,
-    15.875,
+    14.875,
+    3.875,
     12.0
    ],
    "step": [
@@ -90,8 +90,8 @@
   },
   {
    "origin": [
-    6.875,
-    15.75,
+    14.875,
+    3.75,
     12.0
    ],
    "step": [

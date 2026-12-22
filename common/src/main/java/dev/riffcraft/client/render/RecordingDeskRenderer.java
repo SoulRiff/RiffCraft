@@ -25,20 +25,19 @@ import net.minecraft.world.phys.AABB;
 import java.util.List;
 
 /**
- * 录音台会动的部分（§16，构建者决定 12）：磁带轴、6 条电平表（一颗颗灯平滑地走）、预备拍时跟着拍子闪的红灯
- * （走带键上方的 REC 灯、灯箱的 REC 字、音箱电源灯）、上传中琥珀色灯闪烁。
- * 常亮的状态（PLAY / REC 灯、灯箱亮字、琥珀色灯箱边框、音箱电源灯颜色）是方块状态 + multipart，不在这里画。
- * <p>只在主格画（方块实体只在主格）。部件模型和它们的位置都来自 tools/gen_desk.py（models/part/desk_*.json、
- * riffcraft_parts/recording_desk.json），坐标是朝北的主格坐标系，按 FACING 绕主格中心转过去（和 blockstate 的 y 旋转一样）。
+ * 录音台主机会动的部分（§16，构建者决定 12）：磁带轴、6 条电平表（一颗颗灯平滑地走）、预备拍时跟着拍子闪的红灯
+ * （走带键上方的 REC 灯、灯箱的 REC 字）、上传中琥珀色灯闪烁。
+ * 常亮的状态（PLAY / REC 灯、灯箱亮字）是方块状态 + multipart，不在这里画；音箱电源灯是监听音箱方块自己的事。
+ * <p>主机是单格，方块实体就在这一格。部件模型和它们的位置都来自 tools/gen_compact.py（models/part/host_*.json、desk_reel / desk_meter_*、
+ * riffcraft_parts/recording_desk.json），坐标是朝北的单格坐标系，按 FACING 绕方块中心转过去（和 blockstate 的 y 旋转一样）。
  * 状态全部来自客户端已有的 {@link DeskStates}（录音阶段、开始时刻、BPM）和 {@link PlaybackClient#PLAYBACKS}（电平），
  * 时间用同步的服务器时钟，所以每个客户端看到的相位一样；没有这台的状态时只画静止的磁带轴。
  */
 public class RecordingDeskRenderer implements BlockEntityRenderer<RecordingDeskBlockEntity> {
     static final ResourceLocation REEL = RiffCraft.id("part/desk_reel");
-    /** 预备拍时跟着拍子闪的红灯：走带键上方的 REC 灯、灯箱的 REC 字、两只音箱的电源灯（亮的那一半拍画上去）。 */
-    static final ResourceLocation[] REC_BLINK = {
-            RiffCraft.id("part/desk_lamp_rec_on"), RiffCraft.id("part/desk_sign_rec_on"), RiffCraft.id("part/desk_spk_led_red")};
-    static final ResourceLocation LAMP_AMBER = RiffCraft.id("part/desk_lamp_amber_on");
+    /** 预备拍时跟着拍子闪的红灯：走带键上方的 REC 灯、灯箱的 REC 字（亮的那一半拍画上去）。 */
+    static final ResourceLocation[] REC_BLINK = {RiffCraft.id("part/host_lamp_rec_on"), RiffCraft.id("part/host_sign_rec_on")};
+    static final ResourceLocation LAMP_AMBER = RiffCraft.id("part/host_lamp_amber_on");
     static final ResourceLocation[] METER = {
             RiffCraft.id("part/desk_meter_g"), RiffCraft.id("part/desk_meter_y"), RiffCraft.id("part/desk_meter_r")};
     static final ResourceLocation LAYOUT = PartLayout.file("recording_desk");
@@ -115,19 +114,19 @@ public class RecordingDeskRenderer implements BlockEntityRenderer<RecordingDeskB
 
     private static boolean renderOffScreen;
 
-    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：整套 2 × 2 的磁带轴和电平表在邻格上，改为不按区块段剔除。 */
+    /** Fabric 没有 NeoForge 的 getRenderBoundingBox：改为不按区块段剔除。 */
     public static void setRenderOffScreen(boolean value) { renderOffScreen = value; }
 
     @Override
     public boolean shouldRenderOffScreen(RecordingDeskBlockEntity be) { return renderOffScreen; }
 
     // 不加 @Override（见 GuitarDisplayRenderer）：NeoForge 的 IBlockEntityRendererExtension.getRenderBoundingBox 擦除后的签名。
-    // 整套占主格和右边一格、上下两格；右边是哪一侧随朝向变，所以四个朝向都包进去（3 × 2 × 3）。
+    // 单格，部件都在这一格里。
     public AABB getRenderBoundingBox(net.minecraft.world.level.block.entity.BlockEntity be) {
         return renderBox(be.getBlockPos());
     }
 
     static AABB renderBox(BlockPos main) {
-        return new AABB(main.getX() - 1, main.getY(), main.getZ() - 1, main.getX() + 2, main.getY() + 2, main.getZ() + 2);
+        return new AABB(main);
     }
 }

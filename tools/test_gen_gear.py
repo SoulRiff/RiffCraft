@@ -406,136 +406,91 @@ class GenGearRestTest(unittest.TestCase):
 
 
 
+def part_has_pbr(testcase, part):
+    for ref in load(f"part/{part}")["textures"].values():
+        path = tex_path(ref)
+        testcase.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), (part, ref))
+
+
 class GenDeskTest(unittest.TestCase):
-    """J3 录音台整套（§18）：2 宽 × 2 高；J2 的 4 轨机原样居中坐在 0.75 m 高的录音桌上，两侧各一只同倍数放大的监听音箱。"""
+    """设备改版：录音台只剩 1 格主机（TAPEWELL 4 轨机原样坐在底面 + 后面短杆撑着 REC / PLAY 灯箱），音箱是另外的方块。"""
     @classmethod
     def setUpClass(cls):
         gen_gear.main()
 
-    @staticmethod
-    def set_elements():
-        """四格的模型拼回整套坐标系。"""
-        out = []
-        for i, c in enumerate(gear.SHAPES["DESK"]):
-            o = gear.cell_origin(c)
-            for e in load(f"block/recording_desk_cell{i}")["elements"]:
-                out.append(gear._translate(e, o))
-        return out
-
-    def test_desk_set_cells(self):
-        for i in range(4):
-            for e in load(f"block/recording_desk_cell{i}")["elements"]:
-                for v in e["from"] + e["to"]:
-                    self.assertTrue(0 <= v <= 16, (i, e))
-        els = self.set_elements()
-        lo = [min(min(e["from"][k], e["to"][k]) for e in els) for k in range(3)]
-        hi = [max(max(e["from"][k], e["to"][k]) for e in els) for k in range(3)]
-        self.assertLessEqual(hi[0] - lo[0], 32)
-        self.assertLessEqual(hi[1] - lo[1], 32)
-        self.assertLessEqual(hi[2] - lo[2], 16)
-        for ref in load("block/recording_desk_cell0")["textures"].values():
+    def test_host_cell_in_range_and_pbr(self):
+        m = load("block/recording_desk_cell0")
+        self.assertTrue(m["elements"])
+        for e in m["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, e)
+        for ref in m["textures"].values():
             path = tex_path(ref)
             self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
-        self.assertTrue(load("item/recording_desk")["elements"])        # 物品显示整套
+        self.assertTrue(load("item/recording_desk")["elements"])
+        self.assertFalse(os.path.exists(os.path.join(A, "models", "block", "recording_desk_cell1.json")), "no furniture cells")
 
-    def test_desk_enlarged_scale(self):
+    def test_host_is_the_four_track_on_the_floor(self):
         import gen_desk
-        self.assertTrue(abs(419 / gen_desk.MM_PER_UNIT - 16) <= 0.5)
-        els = gen_desk.set_elements()
-        top = [e for e in els if e.get("name") == "table_top"]
-        self.assertEqual(max(e["to"][1] for e in top), 12)                # 桌面 0.75 m
-        # 4 轨机：J2 的几何逐元素相同，只平移到整套正中、坐在桌面上
+        import gen_compact
+        els = load("block/recording_desk_cell0")["elements"]
         j2 = gen_desk.four_track_elements()
-        xs = [v for e in j2 for v in (e["from"][0], e["to"][0])]
-        self.assertTrue(abs(max(xs) - min(xs) - 16) <= 0.5)
-        moved = [gear._translate(e, gen_desk.FOUR_TRACK_OFFSET) for e in j2]
-        for e in moved:
+        for e in j2:                                                  # 4 轨机逐元素原样（已在格内坐标）
             self.assertIn(e, els, e.get("name"))
-        mx = [v for e in moved for v in (e["from"][0], e["to"][0])]
-        self.assertEqual(min(mx) + max(mx), 0)                           # 左右居中
-        self.assertEqual(min(e["from"][1] for e in moved), 12)            # 坐在桌面上
-        # 音箱：约 6.5 宽 × 10 高，左右各一只，贴着桌面两端
-        for side, edge in (("speaker_l", 16), ("speaker_r", -16)):
-            sp = [e for e in els if e.get("name", "").startswith(side)]
-            self.assertTrue(sp, side)
-            x0, x1 = min(e["from"][0] for e in sp), max(e["to"][0] for e in sp)
-            y0, y1 = min(e["from"][1] for e in sp), max(e["to"][1] for e in sp)
-            self.assertTrue(abs(x1 - x0 - 6.5) <= 0.5, (side, x0, x1))
-            self.assertTrue(abs(y1 - y0 - 10) <= 0.5, (side, y0, y1))
-            self.assertEqual(y0, 12)
-            self.assertIn(edge, (x0, x1))
+        self.assertEqual(min(e["from"][1] for e in els), 0, "on the floor")
+        self.assertLessEqual(max(e["to"][1] for e in els), 12, "the sign tops out at 12")
+        self.assertFalse([e for e in els if e.get("name", "").startswith(("table", "speaker"))], "no table, no speakers")
+        self.assertEqual(gen_compact.PLAYER_ID, "record_player")
 
-    def test_desk_multipart_lamps(self):
+    def test_host_multipart_lamps(self):
         with open(os.path.join(A, "blockstates", "recording_desk.json"), encoding="utf-8") as f:
-            bs = json.load(f)
-        self.assertIn("multipart", bs)
-        mp = bs["multipart"]
-        want = [({"playing": "true"}, "desk_lamp_play_on"), ({"playing": "false"}, "desk_lamp_play_off"),
-                ({"rec": "recording"}, "desk_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "desk_lamp_rec_off"),
-                ({}, "desk_lamp_amber_off"),
-                # 灯箱：PLAY 亮字、REC 亮字（录音中常亮；预备拍的闪由 BER 画）、上传中琥珀色边框
-                ({"playing": "true"}, "desk_sign_play_on"), ({"rec": "recording"}, "desk_sign_rec_on"),
-                ({"rec": "uploading"}, "desk_sign_amber_on"),
-                # 音箱电源灯：空闲蓝、在放绿、录音红、上传琥珀；预备拍时灭着，由 BER 按拍子闪红
-                ({"rec": "off", "playing": "false"}, "desk_spk_led_blue"), ({"rec": "off", "playing": "true"}, "desk_spk_led_green"),
-                ({"rec": "recording"}, "desk_spk_led_red"), ({"rec": "uploading"}, "desk_spk_led_amber"),
-                ({"rec": "count_in"}, "desk_spk_led_off")]
+            mp = json.load(f)["multipart"]
+        want = [({"playing": "true"}, "host_lamp_play_on"), ({"playing": "false"}, "host_lamp_play_off"),
+                ({"rec": "recording"}, "host_lamp_rec_on"), ({"rec": "off|count_in|uploading"}, "host_lamp_rec_off"),
+                ({}, "host_lamp_amber_off"),
+                # 灯箱：PLAY 亮字、REC 亮字（录音中常亮；预备拍的闪由 BER 画）
+                ({"playing": "true"}, "host_sign_play_on"), ({"rec": "recording"}, "host_sign_rec_on")]
         for f in gear.FACINGS:
             for cond, part in want:
                 when = {"facing": f, "cell": "0"} | cond
                 hits = [m for m in mp if m["when"] == when and m["apply"]["model"] == f"riffcraft:part/{part}"]
                 self.assertEqual(len(hits), 1, (f, cond, part))
-        for part in ("desk_lamp_play_on", "desk_lamp_rec_on", "desk_lamp_amber_on", "desk_sign_play_on", "desk_sign_rec_on",
-                     "desk_sign_amber_on", "desk_spk_led_blue", "desk_spk_led_green", "desk_spk_led_red", "desk_spk_led_amber"):
+        for part in ("host_lamp_play_on", "host_lamp_rec_on", "host_sign_play_on", "host_sign_rec_on"):
             els = load(f"part/{part}")["elements"]
             self.assertTrue(els and all(e.get("neoforge_data", {}).get("block_light") == 15 for e in els), part)
-        for part in ("desk_lamp_play_off", "desk_lamp_rec_off", "desk_lamp_amber_off", "desk_spk_led_off"):
+        for part in ("host_lamp_play_off", "host_lamp_rec_off", "host_lamp_amber_off"):
             self.assertFalse(any("neoforge_data" in e for e in load(f"part/{part}")["elements"]), part)
-        # 每个状态组合下，音箱电源灯恰好一种（multipart 的条件互斥且不漏）
-        import itertools
-        leds = [m for m in mp if m["apply"]["model"].startswith("riffcraft:part/desk_spk_led_") and m["when"]["facing"] == "north"]
-        for rec, playing in itertools.product(("off", "count_in", "recording", "uploading"), ("true", "false")):
-            props = {"facing": "north", "cell": "0", "rec": rec, "playing": playing}
-            hit = [m for m in leds if all(props[k] in v.split("|") for k, v in m["when"].items())]
-            self.assertEqual(len(hit), 1, (rec, playing))
-        # 静态几何里不再有常亮的音箱灯（颜色跟状态走）
-        self.assertFalse([e for e in self.set_elements() if e.get("name", "").endswith("_led")])
+        # 音箱电源灯、琥珀色灯箱边框已不属于主机
+        self.assertFalse([m for m in mp if "spk_led" in m["apply"]["model"]])
 
-    def test_desk_sign(self):
-        """灯箱：桌子后部正中、4 轨机后面，立在短杆上伸进上排格子；整套体积之内；两块字区 REC（左）/ PLAY（右）。"""
+    def test_host_sign(self):
+        """灯箱：立在 4 轨机后面（z 14–16）一根杆上，y 8–12，居中、宽 15 单位（1 格宽放得下），两块字区 REC（左）/ PLAY（右）。"""
         import gen_desk
-        els = gen_desk.set_elements()
-        sign = [e for e in els if e.get("name", "").startswith("sign")]
-        pole = [e for e in els if e.get("name", "").startswith("sign_pole")]
-        self.assertTrue(sign and pole)
-        for e in sign:
-            for k, (lo, hi) in enumerate(((-16, 16), (0, 32), (0, 16))):
-                self.assertTrue(lo <= e["from"][k] <= hi and lo <= e["to"][k] <= hi, e)
-        box = [e for e in sign if e["name"] == "sign_box"][0]
-        self.assertEqual(box["from"][0] + box["to"][0], 0, "centred")
-        self.assertGreater(box["from"][1], 16.5, "above the 4-track's meter bridge, in the upper cells")
-        self.assertGreaterEqual(box["from"][2], 12.5, "at the back of the table")
-        self.assertLessEqual(box["to"][1], 12 + gen_desk.SPEAKER_H + 4, "a short stand, not a tower")
+        import gen_compact
+        els = load("block/recording_desk_cell0")["elements"]
+        box = [e for e in els if e.get("name") == "sign_box"][0]
+        pole = [e for e in els if e.get("name") == "sign_pole"][0]
+        self.assertEqual(box["from"][0] + box["to"][0], 16, "centred in the cell")
+        self.assertEqual((box["from"][1], box["to"][1]), (8, 12))
+        self.assertGreaterEqual(box["from"][2], 14)
         self.assertGreaterEqual(box["to"][0] - box["from"][0], 12, "wide enough to read from ~8 blocks")
-        self.assertEqual(min(e["from"][1] for e in pole), 12, "stands on the table")
-        # 两块字区：REC 在观众左手边（+x），PLAY 在右手边
+        self.assertEqual(pole["from"][1], 0.5)
+        self.assertEqual(pole["to"][1], 8)
         rec, play = gen_desk.SIGN_FIELDS["rec"], gen_desk.SIGN_FIELDS["play"]
-        self.assertGreater(rec[0], play[0])
-        # 亮字部件贴在灯箱正面前面（z 更小），盖住对应字区
+        self.assertGreater(rec[0], play[0])                           # REC 在观众左手边（+x），PLAY 在右手边
         front = box["from"][2]
-        for name, field in (("desk_sign_rec_on", rec), ("desk_sign_play_on", play)):
+        for name, field in (("host_sign_rec_on", rec), ("host_sign_play_on", play)):
             (e,) = load(f"part/{name}")["elements"]
             self.assertLess(e["to"][2], front + 1e-6, name)
             self.assertGreaterEqual(e["to"][2], front - 0.1, name)
-            self.assertEqual(sorted((e["from"][0], e["to"][0])), sorted(field[:2]), name)
-        amber = load("part/desk_sign_amber_on")["elements"]
-        self.assertGreaterEqual(len(amber), 4, "a frame around the sign")
+            self.assertEqual(sorted((e["from"][0], e["to"][0])), sorted(x + 8 for x in field[:2]), name)
+        self.assertEqual(gen_compact.SIGN_Y0, 8.0)
 
-    def test_desk_pbr(self):
-        """LabPBR（与别的方块同一套）：录音台用到的每张贴图都有同尺寸的 _n / _s；发光元素的 _s alpha 带自发光
-        （< 255），不发光的不带；灯箱杆是金属（_s G ≥ 230），灯箱外壳是塑料，字区是玻璃 / 发光。"""
-        models = [f"block/recording_desk_cell{i}" for i in range(4)] + ["item/recording_desk"]
-        models += ["part/" + f[:-5] for f in os.listdir(os.path.join(A, "models", "part")) if f.startswith("desk_")]
+    def test_host_pbr(self):
+        """LabPBR：主机用到的每张贴图都有同尺寸的 _n / _s；发光元素的 _s alpha 带自发光（< 255），不发光的不带；
+        灯箱杆是金属（_s G ≥ 230），灯箱外壳是塑料。"""
+        models = ["block/recording_desk_cell0", "item/recording_desk"]
+        models += ["part/" + f[:-5] for f in os.listdir(os.path.join(A, "models", "part")) if f.startswith(("desk_", "host_"))]
 
         def maps(ref):
             base = tex_path(ref)
@@ -570,24 +525,20 @@ class GenDeskTest(unittest.TestCase):
                     self.assertTrue(alphas, (m, e.get("name")))
                     if glow and e.get("name") not in J2_DIM_WINDOWS:
                         self.assertTrue(any(a < 255 for a in alphas), ("emissive without emission", m, e.get("name")))
-        # 材质：杆是金属，灯箱外壳是塑料
-        cells = [load(f"block/recording_desk_cell{i}") for i in range(4)]
+        cell = load("block/recording_desk_cell0")
         for name, metal in (("sign_pole", True), ("sign_box", False)):
             seen = False
-            for c in cells:
-                for e in c["elements"]:
-                    if e.get("name") != name:
-                        continue
-                    for d, f in e["faces"].items():
-                        if name == "sign_box" and d == "north":
-                            continue                                    # 正面是字区贴图
-                        seen = True
-                        greens = {c_[1] for c_ in opaque_s(c["textures"][f["texture"][1:]], f.get("uv"))}
-                        self.assertEqual(all(g >= 230 for g in greens), metal, (name, d, greens))
+            for e in cell["elements"]:
+                if e.get("name") != name:
+                    continue
+                for d, f in e["faces"].items():
+                    if name == "sign_box" and d == "north":
+                        continue                                    # 正面是字区贴图
+                    seen = True
+                    greens = {c_[1] for c_ in opaque_s(cell["textures"][f["texture"][1:]], f.get("uv"))}
+                    self.assertEqual(all(g >= 230 for g in greens), metal, (name, d, greens))
             self.assertTrue(seen, name)
-        # 字区：灭着是玻璃（不发光），亮着发光
-        self.assertTrue(all(c[3] == 255 for c in opaque_s(load("part/desk_spk_led_off")["textures"]["led"])))
-        for part in ("desk_sign_rec_on", "desk_sign_play_on"):
+        for part in ("host_sign_rec_on", "host_sign_play_on"):
             ref = load(f"part/{part}")["textures"]["field"]
             self.assertTrue(all(c[3] < 255 for c in opaque_s(ref, [0, 0, gen_desk_field_w(), 3])), part)
 
@@ -602,16 +553,22 @@ class GenDeskTest(unittest.TestCase):
                 self.assertGreater(hi - lo, 300 if lit else 60, (key, lit))
 
     def test_desk_parts_json(self):
+        import gen_compact
         with open(os.path.join(A, "riffcraft_parts", "recording_desk.json"), encoding="utf-8") as f:
             parts = json.load(f)
         self.assertEqual(len(parts["reel_pivots"]), 2)
         self.assertEqual(len(parts["meters"]), 6)
+        for p in parts["reel_pivots"]:
+            self.assertTrue(0 <= p[0] <= 16 and 0 <= p[1] <= 16 and 0 <= p[2] <= 16, p)     # 都在这一格里
         for m in parts["meters"]:
             self.assertEqual(len(m["origin"]), 3)
             self.assertEqual(len(m["step"]), 3)
             self.assertGreater(m["count"], 0)
+            self.assertTrue(0 <= m["origin"][0] <= 16 and 0 <= m["origin"][1] <= 16, m)
         for part in ("desk_reel", "desk_meter_g", "desk_meter_y", "desk_meter_r"):
             self.assertTrue(load(f"part/{part}")["elements"], part)
+        # 灯段、卷盘轴落在 4 轨机的电平表窗上（同一份平移）
+        self.assertEqual([round(v, 4) for v in parts["reel_pivots"][0]], [round(v, 4) for v in gen_compact.HOST_REELS[0]])
 
     def test_desk_meter_leds_match_java(self):
         # 与 DeskVisualsTest.meterFill / ledsFillSmoothly 同一套数：−48…0 dB 线性，一颗颗亮
@@ -626,24 +583,15 @@ class GenDeskTest(unittest.TestCase):
     def test_desk_preview_scenes(self):
         import preview_sets
         preview_sets._load_modules()
-        spec = preview_sets.SETS["desk"]
+        spec = preview_sets.SETS["recording_desk"]
         scenes = {s["name"]: s for s in spec["scenes"]}
-        self.assertEqual(list(scenes), ["idle", "play", "countin", "rec", "upload"])
-
-        def names(n):
-            return [p for p, _ in scenes[n]["parts"]]
-        for n in ("play", "countin", "rec", "upload"):
-            self.assertEqual(names(n).count("desk_reel"), 2, n)
-            self.assertTrue(any(p == "desk_meter_r" for p in names(n)), n)
-        self.assertFalse(any(p.startswith("desk_meter") for p in names("idle")))
-        # 预备拍：BER 闪亮的那一下（三处红灯）
-        for p in ("desk_lamp_rec_on", "desk_sign_rec_on", "desk_spk_led_red"):
-            self.assertIn(p, names("countin"))
-        self.assertIn("desk_lamp_amber_on", names("upload"))
-        self.assertNotIn("desk_sign_rec_on", names("play"))
-        self.assertEqual(scenes["countin"]["state"]["rec"], "count_in")
-        # 远处看（约 8 格）的那张：四个状态都在
-        self.assertEqual(spec["far"]["scenes"], ["idle", "play", "countin", "upload"])
+        self.assertEqual(list(scenes), ["idle", "rec", "play"])
+        names = {n: [p for p, _ in scenes[n]["parts"]] for n in scenes}
+        for n in ("rec", "play"):
+            self.assertEqual(names[n].count("desk_reel"), 2, n)
+            self.assertTrue(any(p == "desk_meter_r" for p in names[n]), n)
+        self.assertFalse(any(p.startswith("desk_meter") for p in names["idle"]))
+        self.assertEqual(scenes["rec"]["state"]["rec"], "recording")
 
     def test_desk_loot_main_only(self):
         import gen_data
@@ -653,29 +601,28 @@ class GenDeskTest(unittest.TestCase):
 
 
 class GenTurntableTest(unittest.TestCase):
-    """J3 唱机整套（§16 / §18）：1 宽 × 2 高；直驱唱机放大到正好 1 格宽，坐在 1 格高的 Hi-Fi 柜上。"""
+    """设备改版：唱机只剩 1 格唱机本体（直驱黑胶唱机放大到正好 1 格宽，减震脚落在底面），不带 Hi-Fi 柜。"""
     @classmethod
     def setUpClass(cls):
         gen_gear.main()
 
-    def test_cells_in_range_and_pbr(self):
-        for i in range(2):
-            m = load(f"block/record_player_cell{i}")
-            self.assertTrue(m["elements"], i)
-            for e in m["elements"]:
-                for v in e["from"] + e["to"]:
-                    self.assertTrue(0 <= v <= 16, (i, e))
-            for ref in m["textures"].values():
-                path = tex_path(ref)
-                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
+    def test_cell_in_range_and_pbr(self):
+        m = load("block/record_player_cell0")
+        self.assertTrue(m["elements"])
+        for e in m["elements"]:
+            for v in e["from"] + e["to"]:
+                self.assertTrue(0 <= v <= 16, e)
+        for ref in m["textures"].values():
+            path = tex_path(ref)
+            self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
         self.assertTrue(load("item/record_player")["elements"])
+        self.assertFalse(os.path.exists(os.path.join(A, "models", "block", "record_player_cell1.json")), "no cabinet cell")
 
-    def test_cabinet_is_one_block_high(self):
-        import gen_turntable as T
-        cab = [e for e in T.set_elements() if max(e["to"][1], e["from"][1]) <= 16]
-        self.assertEqual(min(e["from"][1] for e in cab), 0)
-        self.assertEqual(max(e["to"][1] for e in cab), 16)
-        self.assertEqual(T.CAB_TOP, 16)
+    def test_player_sits_on_the_floor(self):
+        els = load("block/record_player_cell0")["elements"]
+        self.assertEqual(min(e["from"][1] for e in els), 0, "feet on the bottom of the block")
+        self.assertLessEqual(max(e["to"][1] for e in els), 8)
+        self.assertFalse([e for e in els if e.get("name", "").startswith(("cab", "door", "shelf"))], "no cabinet")
 
     def test_turntable_scale(self):
         import gen_turntable as T
@@ -689,31 +636,28 @@ class GenTurntableTest(unittest.TestCase):
         self.assertTrue(abs(T.PLATTER_D - T.REAL_MM["platter"] / T.MM_PER_UNIT) <= 0.5)
         self.assertTrue(abs(T.RECORD_D - T.REAL_MM["record"] / T.MM_PER_UNIT) <= 0.5)
         self.assertTrue(abs(T.ARM_LEN - T.REAL_MM["arm"] / T.MM_PER_UNIT) <= 0.5)
-        self.assertEqual(plinth[0]["from"][1], 16.5, "on its feet on top of the cabinet")
+        plinth_now = [e for e in load("block/record_player_cell0")["elements"] if e.get("name") == "plinth"][0]
+        self.assertEqual(plinth_now["from"][1], 0.5, "on its feet on the bottom of the block")
 
     def test_multipart_power_lamp(self):
         with open(os.path.join(A, "blockstates", "record_player.json"), encoding="utf-8") as f:
             mp = json.load(f)["multipart"]
         for fc in gear.FACINGS:
-            for i in range(2):
-                self.assertEqual(len([m for m in mp if m["when"] == {"facing": fc, "cell": str(i)}]), 1, (fc, i))
-            for playing, part in (("true", "turntable_power_on"), ("false", "turntable_power_off")):
+            for playing, part in (("true", "deck_power_on"), ("false", "deck_power_off")):
                 when = {"facing": fc, "cell": "0", "playing": playing}
                 hits = [m for m in mp if m["when"] == when and m["apply"]["model"] == f"riffcraft:part/{part}"]
                 self.assertEqual(len(hits), 1, (fc, playing))
 
     def test_parts(self):
         for part in ("turntable_platter", "turntable_disc", "turntable_spindle", "turntable_label", "tonearm",
-                     "turntable_power_on", "turntable_power_off"):
+                     "deck_power_on", "deck_power_off"):
             self.assertTrue(load(f"part/{part}")["elements"], part)
-            for ref in load(f"part/{part}")["textures"].values():
-                path = tex_path(ref)
-                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), (part, ref))
-        on = load("part/turntable_power_on")["elements"]
+            part_has_pbr(self, part)
+        on = load("part/deck_power_on")["elements"]
         self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in on))
-        self.assertFalse(any("neoforge_data" in e for e in load("part/turntable_power_off")["elements"]))
+        self.assertFalse(any("neoforge_data" in e for e in load("part/deck_power_off")["elements"]))
         # 发光的电源灯：_s 的 alpha 带自发光（200），灭的不带
-        for part, glow in (("turntable_power_on", True), ("turntable_power_off", False)):
+        for part, glow in (("deck_power_on", True), ("deck_power_off", False)):
             ref = load(f"part/{part}")["textures"]["lamp"]
             s = Image.open(tex_path(ref)[:-4] + "_s.png").convert("RGBA")
             alphas = {c[3] for c in s.getdata()}
@@ -729,6 +673,8 @@ class GenTurntableTest(unittest.TestCase):
         platter_top = max(e["to"][1] for e in load("part/turntable_platter")["elements"] if e.get("name") == "platter")
         disc = load("part/turntable_disc")["elements"]
         self.assertEqual(min(e["from"][1] for e in disc), platter_top)
+        # 旧的整套电源灯（主格坐标在 Hi-Fi 柜上面）已删
+        self.assertFalse(os.path.exists(os.path.join(A, "models", "part", "turntable_power_on.json")))
 
     def test_only_the_inside_spins(self):
         """用户选"只转标签纹路"：唱盘、唱片的台阶外沿（金边、黑边）不转，转的只有轴和贴在唱片上的标签层。
@@ -764,10 +710,13 @@ class GenTurntableTest(unittest.TestCase):
 
     def test_parts_json(self):
         import gen_turntable as T
+        import gen_compact
         with open(os.path.join(A, "riffcraft_parts", "record_player.json"), encoding="utf-8") as f:
             p = json.load(f)
         for k in ("platterCenter", "armPivot"):
             self.assertEqual(len(p[k]), 3, k)
+            self.assertTrue(0 <= p[k][1] <= 16, "inside the single cell")
+        self.assertEqual(p["platterCenter"][1], T.PLATTER_CENTER[1] + gen_compact.TT_DY)
         self.assertIsInstance(p["armRestDeg"], float)
         self.assertIsInstance(p["armPlayDeg"], float)
         # 放下时针尖落在唱片最外圈（离中心约 GROOVE_START），静止时在唱片外面
@@ -796,9 +745,6 @@ class GenTurntableTest(unittest.TestCase):
         for n in names:
             self.assertIn("turntable_spindle", names[n])
         self.assertEqual(scenes["playing"]["state"], {"playing": True})
-        refs = [r for r, _ in spec["compare"]]
-        self.assertIn("riffcraft:block/recording_desk_cell0", refs)
-        self.assertTrue(any("pedal" in r for r in refs))
 
     def test_loot_main_only_and_recipe(self):
         import gen_data
@@ -813,13 +759,13 @@ class GenTurntableTest(unittest.TestCase):
 
 
 class GenLatheTest(unittest.TestCase):
-    """J3 刻录机整套（§16 / §18）：2 宽 × 2 高；机柜按真实高度做满下排，刻纹车床放大到占满台面以上两格。"""
+    """设备改版：刻录机 2 宽 × 1 高，不带机柜；左格电子机架、右格刻纹车床，只留 1 单位厚的台面板垫在底下。"""
     @classmethod
     def setUpClass(cls):
         gen_gear.main()
 
     def test_cells_in_range_and_pbr(self):
-        for i in range(4):
+        for i in range(2):
             m = load(f"block/disc_burner_cell{i}")
             self.assertTrue(m["elements"], i)
             for e in m["elements"]:
@@ -829,13 +775,16 @@ class GenLatheTest(unittest.TestCase):
                 path = tex_path(ref)
                 self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), ref)
         self.assertTrue(load("item/disc_burner")["elements"])
+        for i in (2, 3):
+            self.assertFalse(os.path.exists(os.path.join(A, "models", "block", f"disc_burner_cell{i}.json")), i)
 
-    def test_cabinet_is_one_block_high(self):
-        import gen_lathe as L
-        cab = [e for e in L.set_elements() if e["to"][1] <= 16]
-        self.assertEqual(min(e["from"][1] for e in cab), 0)
-        self.assertEqual(max(e["to"][1] for e in cab), 16)
-        self.assertEqual(L.DECK_Y, 16)
+    def test_deck_slab_on_the_floor(self):
+        for i in range(2):
+            els = load(f"block/disc_burner_cell{i}")["elements"]
+            deck = [e for e in els if e.get("name") == "deck"]
+            self.assertTrue(deck, i)
+            self.assertEqual((deck[0]["from"][1], deck[0]["to"][1]), (0, 1), "a 1-unit slab straight on the floor")
+        self.assertFalse([e for e in load("block/disc_burner_cell0")["elements"] if e.get("name", "").startswith("cab")], "no cabinet")
 
     def test_lathe_scale(self):
         import gen_lathe as L
@@ -853,26 +802,24 @@ class GenLatheTest(unittest.TestCase):
         for fc in gear.FACINGS:
             for i in range(4):
                 self.assertEqual(len([m for m in mp if m["when"] == {"facing": fc, "cell": str(i)}]), 1, (fc, i))
-            for active, part in (("true", "lathe_active_on"), ("false", "lathe_active_off")):
+            for active, part in (("true", "burner_active_on"), ("false", "burner_active_off")):
                 hits = [m for m in mp if m["when"] == {"facing": fc, "cell": "0", "active": active}
                         and m["apply"]["model"] == f"riffcraft:part/{part}"]
                 self.assertEqual(len(hits), 1, (fc, active))
             for i in range(4):
-                on = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/lathe_progress_{i}_on" and m["when"]["facing"] == fc]
-                off = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/lathe_progress_{i}_off" and m["when"]["facing"] == fc]
+                on = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/burner_progress_{i}_on" and m["when"]["facing"] == fc]
+                off = [m for m in mp if m["apply"]["model"] == f"riffcraft:part/burner_progress_{i}_off" and m["when"]["facing"] == fc]
                 self.assertEqual(len(on), 1)
                 self.assertEqual(len(off), 1)
                 self.assertEqual(set(on[0]["when"]["progress"].split("|")), {str(p) for p in range(i + 1, 5)}, "lit when progress > i")
                 self.assertEqual(set(off[0]["when"]["progress"].split("|")), {str(p) for p in range(0, i + 1)})
 
     def test_parts(self):
-        parts = ["lathe_platter", "lathe_disc", "lathe_spin", "lathe_head", "lathe_active_on", "lathe_active_off"]
-        parts += [f"lathe_progress_{i}_{s}" for i in range(4) for s in ("on", "off")]
+        parts = ["lathe_platter", "lathe_disc", "lathe_spin", "lathe_head", "burner_active_on", "burner_active_off"]
+        parts += [f"burner_progress_{i}_{s}" for i in range(4) for s in ("on", "off")]
         for part in parts:
             self.assertTrue(load(f"part/{part}")["elements"], part)
-            for ref in load(f"part/{part}")["textures"].values():
-                path = tex_path(ref)
-                self.assertTrue(os.path.exists(path[:-4] + "_n.png") and os.path.exists(path[:-4] + "_s.png"), (part, ref))
+            part_has_pbr(self, part)
         for part in [p for p in parts if p.endswith("_on")]:
             self.assertTrue(all(e.get("neoforge_data", {}).get("block_light") == 15 for e in load(f"part/{part}")["elements"]), part)
             ref = load(f"part/{part}")["textures"]["lamp"]
@@ -892,9 +839,12 @@ class GenLatheTest(unittest.TestCase):
         spin = load("part/lathe_spin")["elements"]
         self.assertEqual(len(spin), 1)
         self.assertEqual(list(spin[0]["faces"]), ["up"])
+        # 旧的整套灯（机柜上方的坐标）已删
+        self.assertFalse(os.path.exists(os.path.join(A, "models", "part", "lathe_active_on.json")))
 
     def test_parts_json(self):
         import gen_lathe as L
+        import gen_compact
         with open(os.path.join(A, "riffcraft_parts", "disc_burner.json"), encoding="utf-8") as f:
             p = json.load(f)
         for k in ("platterCenter", "headFrom", "headTo"):
@@ -902,12 +852,14 @@ class GenLatheTest(unittest.TestCase):
         self.assertNotIn("armPivot", p)
         import math
         cx, _, cz = p["platterCenter"]
+        self.assertEqual(p["platterCenter"][1], L.PLATTER_CENTER[1] + gen_compact.BURNER_DY)
         r0 = math.hypot(p["headFrom"][0] - cx, p["headFrom"][2] - cz)
         r1 = math.hypot(p["headTo"][0] - cx, p["headTo"][2] - cz)
         self.assertLessEqual(r0, L.DISC_D / 2)
         self.assertGreater(r0, r1)
         self.assertGreater(r1, L.LABEL_R, "stops at the label")
         self.assertEqual(p["headFrom"][1], p["headTo"][1])
+        self.assertTrue(-16 <= cx <= 0, "the lathe is in the right-hand cell")
 
     def test_panel(self):
         with open(os.path.join(A, "panels", "disc_burner.txt"), encoding="utf-8") as f:
@@ -919,16 +871,13 @@ class GenLatheTest(unittest.TestCase):
     def test_preview_scenes(self):
         import preview_sets
         preview_sets._load_modules()
-        spec = preview_sets.SETS["burner"]
+        spec = preview_sets.SETS["disc_burner"]
         scenes = {s["name"]: s for s in spec["scenes"]}
         self.assertEqual(list(scenes)[:2], ["idle", "exporting"])
         self.assertEqual(scenes["exporting"]["state"], {"active": True, "progress": 2})
         names = {n: [p for p, _ in scenes[n]["parts"]] for n in scenes}
         self.assertIn("lathe_head", names["idle"])
         self.assertIn("lathe_disc", names["exporting"])
-        refs = [r for r, _ in spec["compare"]]
-        self.assertIn("riffcraft:block/recording_desk_cell0", refs)
-        self.assertIn("riffcraft:block/record_player_cell0", refs)
 
     def test_loot_main_only_and_recipe(self):
         import gen_data
@@ -940,6 +889,28 @@ class GenLatheTest(unittest.TestCase):
         self.assertEqual({k: v["item"] for k, v in r["key"].items()},
                          {"I": "minecraft:iron_ingot", "D": "minecraft:diamond", "R": "minecraft:redstone",
                           "J": "minecraft:jukebox"})
+
+
+class NoSpikeAssetsTest(unittest.TestCase):
+    """预览阶段的 id（record_player_deck 等）不留产物；老整套摆设的专用部件不再生成。"""
+    @classmethod
+    def setUpClass(cls):
+        gen_gear.main()
+
+    def test_no_spike_named_outputs(self):
+        for b in ("record_player_deck", "disc_burner_compact", "recording_desk_host"):
+            self.assertFalse(os.path.exists(os.path.join(A, "blockstates", b + ".json")), b)
+            self.assertEqual([f for f in os.listdir(os.path.join(A, "models", "block")) if f.startswith(b + "_cell")], [], b)
+
+    def test_no_old_furniture_parts(self):
+        left = [f for f in os.listdir(os.path.join(A, "models", "part"))
+                if f.startswith(("desk_lamp_", "desk_sign_", "desk_spk_led_", "lathe_active_", "lathe_progress_", "turntable_power_"))]
+        self.assertEqual(left, [])
+
+    def test_no_trial_wording(self):
+        import gen_compact
+        with open(gen_compact.__file__, encoding="utf-8") as f:
+            self.assertNotIn("试做", f.read())
 
 
 class DiscItemsTest(unittest.TestCase):

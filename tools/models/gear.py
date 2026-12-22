@@ -154,10 +154,15 @@ def clear_generated():
 # 每格写一个自己的方块模型（格内 0–16 坐标），blockstate 用 multipart 按 facing × cell 选。
 
 SHAPES = {                      # 与 block/multi/MultiblockShape.java 的常量一致
-    "DESK": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
-    "RECORD_PLAYER": [(0, 0, 0), (0, 1, 0)],
-    "BURNER": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+    "DESK": [(0, 0, 0)],
+    "RECORD_PLAYER": [(0, 0, 0)],
+    "BURNER": [(0, 0, 0), (1, 0, 0)],
+    # 设备改版（去家具）之前的形状：老存档里的老格子（迁移前）还认这些格号；分格 / 预览的测试也拿它们当多格夹具
+    "LEGACY_DESK": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+    "LEGACY_RECORD_PLAYER": [(0, 0, 0), (0, 1, 0)],
+    "LEGACY_BURNER": [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
 }
+EMPTY_CELL = "empty_cell"       # 老格子（格号超出现在的形状）的空模型：blockstate 不能缺变体
 FACINGS = ("north", "east", "south", "west")
 FACING_Y = {"north": 0, "east": 90, "south": 180, "west": 270}
 ALL6 = ("north", "south", "east", "west", "up", "down")
@@ -301,12 +306,24 @@ def _check_range(name, elements):
             raise ValueError(f"{name}: element {e.get('name', '')} {e['from']}–{e['to']} is outside -16..32")
 
 
-def write_multiblock(block_id, cells, elements, textures, parts=()):
+def write_empty_cell():
+    """models/block/empty_cell.json：没有几何的模型，老格子（迁移前的格号）指向它；粒子借用原版铁块。"""
+    path = os.path.join(ASSETS, "models", "block", EMPTY_CELL + ".json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"textures": {"particle": "minecraft:block/iron_block"}, "elements": []}, fh, separators=(",", ":"))
+
+
+def write_multiblock(block_id, cells, elements, textures, parts=(), state_cells=None):
     """多方块：每格写 block/<id>_cell<i>（格内坐标），再写 multipart blockstate——
     每个 facing × cell 一条基础模型；parts 是 [(when 条件, 模型名)]，用于亮 / 灭的灯之类的叠加部件：
     条件里不写 cell 时默认挂在主格（cell 0），模型名相对本模组的 models/（例如 "part/desk_lamp_play_on"），
-    部件模型本身是格内坐标（write_part 的 pivot 用 cell_origin(该格)）。"""
+    部件模型本身是格内坐标（write_part 的 pivot 用 cell_origin(该格)）。
+    state_cells：方块状态 cell 属性的取值个数（默认等于格子数）；多出来的格号是改版前的老格子，每个朝向都指向 empty_cell 空模型。"""
     split = split_cells(elements, cells)
+    state_cells = max(state_cells or len(cells), len(cells))
+    if state_cells > len(cells):
+        write_empty_cell()
     textures = {k: v if isinstance(v, str) else write_texture(v) for k, v in textures.items()}   # 各格共用，只写一次
     models = {}
     for i in range(len(cells)):
@@ -317,6 +334,8 @@ def write_multiblock(block_id, cells, elements, textures, parts=()):
         for i in range(len(cells)):
             apply = {"model": f"{MOD}:block/{block_id}_cell{i}"} | ({"y": y} if y else {})
             mp.append({"when": {"facing": f, "cell": str(i)}, "apply": apply})
+        for i in range(len(cells), state_cells):
+            mp.append({"when": {"facing": f, "cell": str(i)}, "apply": {"model": f"{MOD}:block/{EMPTY_CELL}"}})
         for when, model in parts:
             cond = {"facing": f, "cell": "0"} | {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in when.items()}
             ref = model if ":" in model else f"{MOD}:{model}"

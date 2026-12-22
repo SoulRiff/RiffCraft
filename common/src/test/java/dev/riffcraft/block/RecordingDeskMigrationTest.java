@@ -5,7 +5,6 @@ import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.MapCodec;
 import dev.riffcraft.block.multi.Cells;
 import dev.riffcraft.block.multi.MultiblockRules;
-import dev.riffcraft.block.multi.MultiblockRules.MainCheck;
 import dev.riffcraft.block.multi.MultiblockShape;
 import dev.riffcraft.jam.song.SongLimits;
 import dev.riffcraft.jam.song.SongService;
@@ -38,12 +37,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * J2 的单格录音台（方块实体没有 multi 标记）载入后长成 2×2 整套；长不出来就保持只有主格继续能用；
- * 新的整套（multi = 1）缺了格就整体拆掉、只掉一个物品（构建者决定 13、Review Focus 2）。
+ * 录音台的老存档（J2 的单格、J3 的 2×2）：J2 的方块状态只有 facing / powered 也能读；拆老 2×2 时只移除确实属于这一套的格子
+ * （旁边的另一台、朝向不同的邻居不动）；歌在迁移前后都挂在主格上。设备改版后的单格迁移见 {@link DeviceLayoutMigrationTest}。
  */
 class RecordingDeskMigrationTest {
     static final BlockPos MAIN = new BlockPos(5, 64, -3);
-    static final MultiblockShape S = MultiblockShape.DESK;
+    static final MultiblockShape S = MultiblockShape.LEGACY_DESK;       // 改版前的 2×2 老形状：ownCells 对老格子的判断
 
     /** 假世界：present 是录音台的格子（朝向 + 格号），occupied 是别的方块（石头），unloaded 是没加载的区块。 */
     static final class World implements Cells {
@@ -71,32 +70,10 @@ class RecordingDeskMigrationTest {
         }
     }
 
-    /** 假的主格方块实体：记 multi 标记被写了几次、日志打了几次。 */
-    static final class Desk implements RecordingDeskBlock.LegacyState {
-        boolean multi;
-        int marks;
-        boolean noticed;
-
-        @Override public boolean multi() { return multi; }
-
-        @Override public void markMulti() {
-            if (multi) return;
-            multi = true;
-            marks++;
-        }
-
-        @Override public boolean firstLoneNotice() {
-            if (noticed) return false;
-            noticed = true;
-            return true;
-        }
-    }
-
     @TempDir Path dir;
     SongService songs;
     DeskKey key = new DeskKey("minecraft:overworld", MAIN);
     UUID song;
-    int destroyed, placed, loneLogs;
 
     @BeforeEach
     void setUp() {
@@ -113,122 +90,8 @@ class RecordingDeskMigrationTest {
         return w;
     }
 
-    /**
-     * 主格的一次 tick，走和 MultiblockBlock.tick 同一段代码（MultiblockRules.runMainCheck）和录音台自己的钩子
-     * （afterFill / afterLone）；世界写入落在假世界上，拆主格和游戏里一样经 onRemove → broken 转孤立歌。
-     */
-    MainCheck tick(World w, Direction f, Desk d) {
-        return MultiblockRules.runMainCheck(w, S, MAIN, f, RecordingDeskBlock.isLegacy(d), new MultiblockRules.Actions() {
-            @Override public void place(BlockPos p, int cell) {
-                placed++;
-                w.present.put(p, new World.Cell(f, cell));
-            }
-
-            @Override public void destroyMain() {
-                destroyed++;
-                w.present.remove(MAIN);
-                RecordingDeskBlock.broken(songs, key);
-            }
-
-            @Override public void filled() { RecordingDeskBlock.afterFill(w, MAIN, f, d); }
-
-            @Override public void keptLone() { if (RecordingDeskBlock.afterLone(d)) loneLogs++; }
-        });
-    }
-
-    void assertSongKept() {
-        assertEquals(song, songs.songAt(key).orElseThrow().id(), "the song stays linked to the main cell");
-        assertFalse(Files.exists(dir.resolve("orphaned").resolve(song.toString())), "nothing is orphaned");
-    }
-
     @Test
-    void legacyDeskCompletedOnce() {
-        for (Direction f : Direction.Plane.HORIZONTAL) {
-            World w = lone(f);
-            Desk d = new Desk();
-            assertEquals(MainCheck.FILL, RecordingDeskBlock.legacyCheck(w, MAIN, f, d.multi()), f.toString());
-            assertEquals(MainCheck.FILL, tick(w, f, d), f.toString());
-            assertEquals(new World().set(MAIN, f).present, w.present, "all three cells added: " + f);
-            assertEquals(1, d.marks, "multi written once: " + f);
-            // 补完再查一次：完整的整套，不再补、不再写
-            assertEquals(MainCheck.OK, RecordingDeskBlock.legacyCheck(w, MAIN, f, d.multi()), f.toString());
-            assertEquals(MainCheck.OK, tick(w, f, d), f.toString());
-            assertEquals(1, d.marks, f.toString());
-        }
-        assertEquals(3 * 4, placed);
-        assertEquals(0, destroyed);
-        assertSongKept();
-    }
-
-    @Test
-    void fillIntoUnloadedChunkStaysLegacy() {
-        Direction f = Direction.NORTH;
-        World w = lone(f);
-        w.unloaded.add(S.cellPos(MAIN, f, 1));         // 右边那格的区块没加载：不往那里放，也不算长成
-        Desk d = new Desk();
-        assertEquals(MainCheck.FILL, tick(w, f, d));
-        assertEquals(2, placed);
-        assertEquals(0, d.marks, "multi is not written while a cell is unloaded");
-        assertTrue(RecordingDeskBlock.isLegacy(d));
-        // 区块载入后那格是空的：下一次检查补上，才写 multi
-        w.unloaded.clear();
-        assertEquals(MainCheck.FILL, tick(w, f, d));
-        assertEquals(1, d.marks);
-        assertSongKept();
-    }
-
-    @Test
-    void legacyAlreadyCompleteIsMarked() {
-        Direction f = Direction.SOUTH;
-        World w = new World().set(MAIN, f);              // 例如 /setblock 的主格旁边正好是对的三格
-        Desk d = new Desk();
-        assertEquals(MainCheck.OK, tick(w, f, d));
-        assertEquals(1, d.marks);
-        assertEquals(0, placed);
-    }
-
-    @Test
-    void legacyBlockedStaysLone() {
-        for (Direction f : Direction.Plane.HORIZONTAL) {
-            for (int blocked = 1; blocked < S.size(); blocked++) {
-                World w = lone(f);
-                w.occupied.add(S.cellPos(MAIN, f, blocked));
-                Desk d = new Desk();
-                assertEquals(MainCheck.KEEP_LONE, RecordingDeskBlock.legacyCheck(w, MAIN, f, d.multi()), f + " cell " + blocked);
-                assertEquals(MainCheck.KEEP_LONE, tick(w, f, d), f + " cell " + blocked);
-                assertEquals(MainCheck.KEEP_LONE, tick(w, f, d), f + " cell " + blocked);   // 邻居一变就再查一次
-                assertEquals(Set.of(MAIN), w.present.keySet(), "no cell added, main kept");
-                assertEquals(0, d.marks);
-                assertTrue(RecordingDeskBlock.isLegacy(d), "stays legacy: a later neighbour change never destroys it");
-            }
-        }
-        assertEquals(0, placed);
-        assertEquals(0, destroyed);
-        assertEquals(4 * 3, loneLogs, "one log per desk load, not per check");
-        assertSongKept();
-    }
-
-    @Test
-    void nonLegacyMissingCellDestroysWithOneDrop() {
-        for (Direction f : Direction.Plane.HORIZONTAL) {
-            for (int missing = 1; missing < S.size(); missing++) {
-                World w = new World().set(MAIN, f);
-                w.present.remove(S.cellPos(MAIN, f, missing));
-                Desk d = new Desk();
-                d.multi = true;
-                int before = destroyed;
-                // 新的整套缺了格：主格检查给 DESTROY，destroyBlock(主格, true) 按战利品表（cell = 0）只掉一次
-                assertEquals(MainCheck.DESTROY, RecordingDeskBlock.legacyCheck(w, MAIN, f, true), f + " cell " + missing);
-                assertEquals(MainCheck.DESTROY, tick(w, f, d), f + " cell " + missing);
-                assertEquals(before + 1, destroyed);
-                assertEquals(0, d.marks);
-            }
-        }
-        assertEquals(0, placed);
-    }
-
-    @Test
-    void breakingLoneDeskLeavesNeighbouringJ2Desk() {
+    void breakingLoneLegacyDeskLeavesNeighbouringDesk() {
         Direction f = Direction.NORTH;
         World w = lone(f);
         BlockPos other = S.cellPos(MAIN, f, 1);

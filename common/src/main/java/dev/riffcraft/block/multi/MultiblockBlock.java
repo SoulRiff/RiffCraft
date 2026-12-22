@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,8 +47,9 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     protected MultiblockBlock(Properties props, MultiblockShape shape) {
         super(baseProperties(props));
         this.shape = shape;
-        if (cellProperty().getPossibleValues().size() != shape.size()) {
-            throw new IllegalArgumentException("cell property must have " + shape.size() + " values");
+        // 格号属性的取值范围保持改版前的大小（老存档里的老格子仍是合法的方块状态），所以只要求不小于形状
+        if (cellProperty().getPossibleValues().size() < shape.size()) {
+            throw new IllegalArgumentException("cell property must have at least " + shape.size() + " values");
         }
         registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH).setValue(cellProperty(), 0));
     }
@@ -71,24 +73,32 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     /** 主格的方块实体。 */
     protected abstract BlockEntity newMainEntity(BlockPos pos, BlockState state);
 
-    /** 主格缺格时是否按旧方块处理（补格或保持只有主格），默认否；只有录音台（J2 的单格旧存档）覆盖。 */
-    protected boolean legacy(Level level, BlockPos main) { return false; }
+    /** 设备改版前的老形状（迁移用）；没改过形状的方块就是现在的形状（没有老格子）。 */
+    protected MultiblockShape legacyShape() { return shape; }
 
-    /** 旧方块（{@link #legacy}）的缺格刚在 tick 里补上、或检查时发现本来就完整时调用（例如录音台写 multi 标记），默认什么都不做。 */
-    protected void filled(ServerLevel level, BlockPos main, BlockState mainState) {}
-
-    /** 旧方块缺的格子被占、只能保持只有主格时调用（例如录音台打一次日志），默认什么都不做。 */
-    protected void keptLone(ServerLevel level, BlockPos main) {}
+    /**
+     * 主格真正被拆掉（玩家、爆炸、/setblock，换状态不算）时，顺手把还没迁移的老格子清掉（不掉落），
+     * 免得在迁移跑之前拆设备会留下清不掉的老格子。只清确实是本套的老格子，没老格子时什么都不做。
+     */
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean moved) {
+        if (!level.isClientSide && cell(state) == 0 && !state.is(newState.getBlock())) {
+            MultiblockRules.trimLegacy(cells(level), legacyShape(), shape, pos, state.getValue(FACING),
+                    p -> level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS));
+        }
+        super.onRemove(state, level, pos, newState, moved);
+    }
 
     public int cell(BlockState state) { return state.getValue(cellProperty()); }
 
-    /** 交互都转发到主格：给任一格的状态和坐标，返回主格坐标（不是多方块时原样返回）。 */
+    /** 交互都转发到主格：给任一格的状态和坐标，返回主格坐标（不是多方块、或是改版前遗留的老格子时原样返回）。 */
     public static BlockPos main(BlockState s, BlockPos p) {
-        if (!(s.getBlock() instanceof MultiblockBlock b)) return p;
+        if (!(s.getBlock() instanceof MultiblockBlock b) || b.cell(s) >= b.shape.size()) return p;
         return b.shape.mainOf(p, s.getValue(FACING), b.cell(s));
     }
 
-    protected Cells cells(LevelReader level) { return new LevelCells(level, this, FACING, cellProperty()); }
+    /** 世界的窗口（规则用）；主格方块实体做老存档迁移时也用它。 */
+    public Cells cells(LevelReader level) { return new LevelCells(level, this, FACING, cellProperty()); }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> b) { b.add(FACING, cellProperty()); }
@@ -138,21 +148,14 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (cell(state) != 0) return;
-        MultiblockRules.runMainCheck(cells(level), shape, pos, state.getValue(FACING), legacy(level, pos), new MultiblockRules.Actions() {
-            // 主格按战利品表掉 1 个；其余格子看到主格没了自己变空气
-            @Override public void place(BlockPos p, int i) { level.setBlock(p, state.setValue(cellProperty(), i), Block.UPDATE_ALL); }
-
-            @Override public void destroyMain() { level.destroyBlock(pos, true); }
-
-            @Override public void filled() { MultiblockBlock.this.filled(level, pos, state); }
-
-            @Override public void keptLone() { MultiblockBlock.this.keptLone(level, pos); }
-        });
+        // 缺格：主格按战利品表掉 1 个；其余格子看到主格没了自己变空气
+        MultiblockRules.runMainCheck(cells(level), shape, pos, state.getValue(FACING), () -> level.destroyBlock(pos, true));
     }
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        if (!level.isClientSide) {
+        // 改版前遗留的老格子（格号超出形状）：不掉落、不动别的格子，只有它自己没了（主格迁移时会清掉其余的）
+        if (!level.isClientSide && cell(state) < shape.size()) {
             Direction f = state.getValue(FACING);
             var plan = MultiblockRules.playerBreak(shape, pos, f, cell(state), player.isCreative());
             Cells w = cells(level);
@@ -174,7 +177,8 @@ public abstract class MultiblockBlock extends HorizontalDirectionalBlock impleme
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
-        return cellShape(state.getValue(FACING), cell(state));
+        int cell = cell(state);
+        return cell >= shape.size() ? Shapes.empty() : cellShape(state.getValue(FACING), cell);   // 老格子没有形状
     }
 
     @Override
