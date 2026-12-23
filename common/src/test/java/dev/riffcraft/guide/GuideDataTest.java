@@ -70,6 +70,24 @@ class GuideDataTest {
         assertTrue(expected.isEmpty(), "标签缺少吉他: " + expected);
     }
 
+    /** 提到按键的句子用 %s，由游戏填玩家实际绑定的键：改了键位之后提示不能还写着 K / L。 */
+    @Test
+    void keyHintsFollowTheBinding() throws IOException {
+        for (String lang : new String[]{"zh_cn", "en_us"}) {
+            JsonObject l = res("assets/riffcraft/lang/" + lang + ".json");
+            for (String key : new String[]{"message.riffcraft.share_live_notice", "gui.riffcraft.desk.input_hint",
+                    "advancements.riffcraft.guide.first_guitar.description", "riffcraft.guide.press_k",
+                    "gui.riffcraft.wizard.done.row2", "message.riffcraft.audio_error"}) {
+                String s = l.get(key).getAsString();
+                assertTrue(s.contains(key.endsWith("audio_error") ? "%2$s" : "%s"), lang + " " + key + ": " + s);
+                assertFalse(s.matches(".*(?<![A-Za-z])[KL](?![A-Za-z]).*"), lang + " " + key + ": " + s);
+            }
+        }
+        assertEquals("key.riffcraft.audio_settings", res("data/riffcraft/advancement/guide/first_guitar.json")
+                .getAsJsonObject("display").getAsJsonObject("description").getAsJsonArray("with")
+                .get(0).getAsJsonObject().get("keybind").getAsString());
+    }
+
     @Test
     void everyAdvancementHasLangKeys() throws IOException {
         for (String lang : new String[]{"zh_cn", "en_us"}) {

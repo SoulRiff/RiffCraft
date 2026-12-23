@@ -7,7 +7,12 @@
       "translate": "advancements.riffcraft.guide.first_guitar.title"
     },
     "description": {
-      "translate": "advancements.riffcraft.guide.first_guitar.description"
+      "translate": "advancements.riffcraft.guide.first_guitar.description",
+      "with": [
+        {
+          "keybind": "key.riffcraft.audio_settings"
+        }
+      ]
     },
     "frame": "task",
     "show_toast": true,

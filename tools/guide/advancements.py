@@ -41,6 +41,8 @@ def build(name, parent, icon, milestone):
         "announce_to_chat": False,
         "hidden": False,
     }
+    if name == "first_guitar":   # 文字里的键名跟着玩家的键位走
+        display["description"]["with"] = [{"keybind": "key.riffcraft.audio_settings"}]
     if name == "root":
         display["background"] = "minecraft:textures/block/dark_oak_planks.png"
         display["show_toast"] = False
