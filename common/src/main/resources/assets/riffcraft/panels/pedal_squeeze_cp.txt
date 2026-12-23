@@ -1,4 +1,4 @@
-texture riffcraft:item/gear/gen/406daa8e5852
+texture riffcraft:item/gear/gen/6d8a67395ea2
 crop 0 0 64 104
 knob 13 17 6.4 0 - 191919 f5f5f5 f5f0e6
 knob 32 17 6.4 1 - 191919 f5f5f5 f5f0e6

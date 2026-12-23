@@ -1109,7 +1109,7 @@ LANG = {
         "gui.riffcraft.default_device": "System default",
         "gui.riffcraft.amp_no_cab": "Not a full stack: place the head on top of a cabinet facing the same way",
         "gui.riffcraft.amp_cabs": "Stack formed: %s x 4x12 cabinet(s)",
-        "gui.riffcraft.input": "Input ◀", "gui.riffcraft.output": "◀ Output",
+        "gui.riffcraft.input": "In ◀", "gui.riffcraft.output": "◀ Out",
         "gui.riffcraft.audio_settings": "RiffCraft Audio Interface",
         "gui.riffcraft.device": "Input: %s", "gui.riffcraft.channel": "Channel: %s",
         "gui.riffcraft.buffer": "Buffer: %s frames (%s ms)",

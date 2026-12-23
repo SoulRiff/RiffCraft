@@ -163,7 +163,7 @@ public final class ScreenShots {
         var menu = new dev.riffcraft.menu.PedalboardMenu(0, inv, at, large ? dev.riffcraft.signal.BoardSize.LARGE.slotCount() : dev.riffcraft.signal.BoardSize.SMALL.slotCount());
         String[] ids = {"pedal_truenote_tu", "pedal_halo_rv"};
         for (int i = 0; i < menu.boardSlots() - 1; i++) menu.getSlot(i).set(pedal(ids[Math.min(i, 1)], i % 3 != 2));
-        return new dev.riffcraft.client.screen.PedalboardScreen(menu, inv, ModRegistry.PEDALBOARD_SMALL.get().getName());
+        return new dev.riffcraft.client.screen.PedalboardScreen(menu, inv, (large ? ModRegistry.PEDALBOARD_LARGE : ModRegistry.PEDALBOARD_SMALL).get().getName());
     }
 
     private static ItemStack pedal(String id, boolean on) {

@@ -88,11 +88,16 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
             for (int col = 0; col < 9; col++) PanelView.slot(g, x + 7 + col * 18, y + (row < 3 ? 83 + row * 18 : 141));
         }
         Component in = Component.translatable("gui.riffcraft.input");
-        g.drawString(font, in, x + imageWidth - 8 - font.width(in), y + 6, PanelView.INK_DIM, false);
+        int inX = x + imageWidth - 8 - font.width(in);
+        g.drawString(font, in, inX, y + 6, PanelView.INK_DIM, false);
         // 输出端：单排在板子左下；双排时信号从上排左端出去，左下是按键，写在标题右边
         Component out = Component.translatable("gui.riffcraft.output");
-        if (n > 6) g.drawString(font, out, x + titleLabelX + font.width(title) + 8, y + 6, PanelView.INK_DIM, false);
-        else g.drawString(font, out, x + 9, y + 66, PanelView.INK_DIM, false);
+        if (n <= 6) {
+            g.drawString(font, out, x + 9, y + 66, PanelView.INK_DIM, false);
+        } else {
+            int outX = x + titleLabelX + font.width(title) + 5;
+            if (outX + font.width(out) + 4 <= inX) g.drawString(font, out, outX, y + 6, PanelView.INK_DIM, false);   // 铁砧改过的长名字：放不下就不写，不叠字
+        }
     }
 
     /** 标题金色，物品栏字样浅灰（原版的深灰字在深色卡片上看不见）。 */

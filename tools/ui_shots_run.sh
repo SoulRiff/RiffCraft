@@ -6,7 +6,7 @@
 #
 # 流程（仿照 tools/mp_latency_run.sh）：run-mac.sh 编译并导出运行类路径 → 在 run/ 启动服务器（EULA 已由用户为本地开发服务器同意，
 # online-mode=false；世界放在 <输出目录>/universe，不碰 run/world）→ 启动客户端 RcShots（-Driffcraft.test.role=sender
-# -Driffcraft.test.shots=true，窗口 1280 × 720（环境变量 SHOT_W、SHOT_H 可改，如 854 × 480 看最小界面），游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
+# -Driffcraft.test.shots=true，窗口 1280 × 720（环境变量 SHOT_W、SHOT_H 可改，高分屏上 427 × 240 是最小界面；SHOT_LANG=en_us 拍英文），游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
 # → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 60"。
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -80,9 +80,9 @@ if [ -f "$OPTS" ]; then
     sed -e 's/^pauseOnLostFocus:.*/pauseOnLostFocus:false/' -e 's/^renderDistance:.*/renderDistance:4/' \
         -e 's/^maxFps:.*/maxFps:60/' -e 's/^soundCategory_master:.*/soundCategory_master:0.0/' \
         -e 's/^tutorialStep:.*/tutorialStep:none/' -e 's/^skipMultiplayerWarning:.*/skipMultiplayerWarning:true/' \
-        -e 's/^lang:.*/lang:zh_cn/' -e 's/^hideGui:.*/hideGui:false/' "$OPTS" > "$DIR/options.txt"
+        -e "s/^lang:.*/lang:${SHOT_LANG:-zh_cn}/" -e 's/^hideGui:.*/hideGui:false/' "$OPTS" > "$DIR/options.txt"
 else
-    printf 'pauseOnLostFocus:false\nrenderDistance:4\nmaxFps:60\nsoundCategory_master:0.0\ntutorialStep:none\nskipMultiplayerWarning:true\nlang:zh_cn\nonboardAccessibility:false\n' > "$DIR/options.txt"
+    printf 'pauseOnLostFocus:false\nrenderDistance:4\nmaxFps:60\nsoundCategory_master:0.0\ntutorialStep:none\nskipMultiplayerWarning:true\nlang:%s\nonboardAccessibility:false\n' "${SHOT_LANG:-zh_cn}" > "$DIR/options.txt"
 fi
 (cd "$DIR" && exec "$JAVA" -Xmx1200m -XstartOnFirstThread "${ARCH[@]}" -Dfabric.dli.env=client \
     -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient \

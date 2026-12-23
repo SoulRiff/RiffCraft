@@ -1,4 +1,4 @@
-texture riffcraft:item/gear/gen/742f70ad5172
+texture riffcraft:item/gear/gen/a3d17434ff6d
 crop 0 0 64 104
 switch 0 56 64 104
 led 30 30.4 34 34.4

@@ -1,4 +1,4 @@
-texture riffcraft:item/gear/gen/65eb3fbb5cd3
+texture riffcraft:item/gear/gen/c1b1e494a640
 crop 0 0 128 52
 knob 44 20 4 0 volume 121214 f4f4f0 f4f4f0
 knob 56 20 4 3 treble 121214 f4f4f0 f4f4f0

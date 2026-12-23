@@ -1,4 +1,4 @@
-texture riffcraft:item/gear/gen/abe400501beb
+texture riffcraft:item/gear/gen/a9c078e28670
 crop 0 0 120 56
 knob 28 44 4 4 presence cea856 1e1a12 1e1a12
 knob 40 44 4 1 bass cea856 1e1a12 1e1a12

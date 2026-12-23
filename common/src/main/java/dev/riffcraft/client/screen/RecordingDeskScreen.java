@@ -790,11 +790,23 @@ public class RecordingDeskScreen extends Screen {
                 };
             }
         }
-        g.drawString(font, fit(text.getString(), w.w() - 6), w.x() + 3, w.y() + 2, ink, false);
+        drawLcdLine(g, text.getString(), w, ink);
         if (progress >= 0) {
             int x0 = w.x() + 1, x1 = w.right() - 1, y1 = w.bottom() - 1;
             g.fill(x0, y1 - 1, x0 + Math.round((x1 - x0) * progress), y1, 0xFF000000 | LCD_INK);
         }
+    }
+
+    /** 状态行：放得下就静止；放不下（名字长、别的语言）就来回慢慢滚，后半句也看得到。 */
+    private void drawLcdLine(GuiGraphics g, String s, Rect w, int ink) {
+        int room = w.w() - 6, over = font.width(s) - room;
+        if (over <= 0) {
+            g.drawString(font, s, w.x() + 3, w.y() + 2, ink, false);
+            return;
+        }
+        g.enableScissor(w.x() + 3, w.y(), w.right() - 3, w.bottom());
+        g.drawString(font, s, w.x() + 3 - LcdScroll.offset(over, net.minecraft.Util.getMillis()), w.y() + 2, ink, false);
+        g.disableScissor();
     }
 
     private static Component phaseLine(String key, DeskStatus d) {
