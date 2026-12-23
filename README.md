@@ -9,9 +9,13 @@
 
 中文 · [English](README.en.md)
 
-| 箱头 + 4×12 箱体 | 效果器板 | 吉他 |
-|:---:|:---:|:---:|
-| ![全堆音箱](docs/preview/full_stack.png) | ![效果器板](docs/preview/pedalboard.png) | ![吉他](docs/acoustic_preview.png) |
+![舞台：木吉他、一体音箱、两套箱头加 4×12 箱体、效果器板](docs/images/stage.jpg)
+
+| 吉他 | 效果器板 |
+|:---:|:---:|
+| ![墙上挂着的 14 把吉他](docs/images/guitars.jpg) | ![大号效果器板，插着 10 个效果器](docs/images/pedalboard.jpg) |
+
+<sub>0.1.1 的模型，游戏内截图，原版光照。</sub>
 
 ---
 

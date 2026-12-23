@@ -9,9 +9,13 @@
 
 [中文](README.md) · English
 
-| Head + 4x12 cabinets | Pedalboard | Guitars |
-|:---:|:---:|:---:|
-| ![Full stack](docs/preview/full_stack.png) | ![Pedalboard](docs/preview/pedalboard.png) | ![Guitars](docs/acoustic_preview.png) |
+![A stage with guitars, combo amps, two heads on 4x12 cabinets and a pedalboard](docs/images/stage.jpg)
+
+| Guitars | Pedalboard |
+|:---:|:---:|
+| ![Fourteen guitars on wall hangers](docs/images/guitars.jpg) | ![Large pedalboard with ten pedals](docs/images/pedalboard.jpg) |
+
+<sub>0.1.1 models, in-game screenshots with vanilla lighting.</sub>
 
 ---
 
