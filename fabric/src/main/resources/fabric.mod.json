@@ -16,7 +16,7 @@
     "main": ["dev.riffcraft.fabric.RiffCraftFabric"],
     "client": ["dev.riffcraft.fabric.RiffCraftFabricClient"]
   },
-  "mixins": ["riffcraft.mixins.json"],
+  "mixins": ["riffcraft.mixins.json", "riffcraft-common.mixins.json"],
   "accessWidener": "riffcraft.accesswidener",
   "depends": {
     "fabricloader": ">=0.16.14",

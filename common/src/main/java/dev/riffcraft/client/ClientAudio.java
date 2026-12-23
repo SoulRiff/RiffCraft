@@ -34,6 +34,15 @@ public final class ClientAudio {
         ENGINE.setWasapiExclusive(ClientConfig.WASAPI_EXCLUSIVE::get);
         // WASAPI 渲染不在 Minecraft 自己的输出设备上独占（否则游戏声音会被挤掉）
         ENGINE.setMinecraftOutputDevice(() -> net.minecraft.client.Minecraft.getInstance().options.soundDevice().get());
+        // 默认播放设备挪到吉他独占的设备上时 Minecraft 的声音会启动失败且不再自己重试：引擎改成共享后替它重启一次
+        ENGINE.setMinecraftSound(new AudioEngine.MinecraftSound() {
+            @Override public boolean loaded() {
+                var sm = (dev.riffcraft.mixin.SoundManagerAccessor) Minecraft.getInstance().getSoundManager();
+                return ((dev.riffcraft.mixin.SoundEngineAccessor) sm.riffcraft$soundEngine()).riffcraft$loaded();
+            }
+            @Override public void reload() { Minecraft.getInstance().getSoundManager().reload(); }
+            @Override public void onClientThread(Runnable r) { Minecraft.getInstance().execute(r); }
+        });
     }
     private static boolean playing;
     private static ChainConfig lastConfig = ChainConfig.DRY;

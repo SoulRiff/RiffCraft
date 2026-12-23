@@ -109,6 +109,11 @@ public final class RemoteMixOutput {
         FatalOutputException(String m) { super(m); }
     }
 
+    /** 设备暂时被占用（比如吉他引擎独占着它）：不算失败、不退避，{@link #REOPEN_NANOS} 后再试。 */
+    static final class RetrySoonException extends RuntimeException {
+        RetrySoonException(String m) { super(m); }
+    }
+
     /** "重试 WASAPI"：清掉远程输出的 WASAPI 回退 / 崩溃禁用；正在播放就立刻重开（用 WASAPI 再试）。 */
     public synchronized void retryWasapi() {
         if (!(devices instanceof RemoteOutputSelector sel)) return;
@@ -128,7 +133,7 @@ public final class RemoteMixOutput {
     /** 远程输出的 WASAPI 回退过 / 被崩溃保护禁用了（K 菜单显示"重试 WASAPI"）。 */
     public boolean wasapiNeedsRetry() { return devices instanceof RemoteOutputSelector sel && sel.needsRetry(); }
 
-    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
+    /** 当前状态（OK / RETRYING / WAITING / GAVE_UP + 原因），任意线程可读。 */
     public OutputStatus status() { return status; }
 
     public boolean running() { return thread != null; }
@@ -203,6 +208,9 @@ public final class RemoteMixOutput {
                 playUntilStoppedOrDisconnected(me);
                 failures = 0;          // 正常结束、设备断开或换设备：很快重开
                 wait = REOPEN_NANOS;
+            } catch (RetrySoonException e) {
+                wait = REOPEN_NANOS;   // 原因由设备记（只记第一次）；failures 不变，退避不增长
+                synchronized (this) { if (thread == me) status.waiting(e.getMessage()); }   // K 菜单：等设备，不是"打不开"
             } catch (FatalOutputException e) {
                 synchronized (this) {
                     // 只有设备没换过、也没被 stop/重启替换时才放弃；否则这次失败作废，接着用新设备试
