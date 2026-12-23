@@ -65,7 +65,7 @@ public final class ScreenShots {
     private static long t0;
     private static Path songsDir;
 
-    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "desk-move", "hud-armed"};
+    static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "desk-move", "desk-empty", "hud-armed"};
     static final String[] PLAYER = {"player-panel"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
     static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
@@ -74,7 +74,7 @@ public final class ScreenShots {
     static final String[] GEAR = {"pedal-on", "pedal-off", "pedal-tuner", "amp-head-brit", "amp-head-recto", "amp-head-rockvault", "amp-combo-twin",
             "amp-combo-ac", "board-small", "board-large"};
 
-    /** 30 个界面 × GUI 缩放 2、3 = 60 张。 */
+    /** 31 个界面 × GUI 缩放 2、3 = 62 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -183,6 +183,7 @@ public final class ScreenShots {
         return switch (name) {
             case "desk-recording", "desk-recording-other" -> 5;
             case "desk-no-input" -> 2;
+            case "desk-empty" -> 0;
             case "desk-move" -> 7;   // 两页：翻页数字也在底栏，看站位键有没有压到它
             default -> 3;
         };

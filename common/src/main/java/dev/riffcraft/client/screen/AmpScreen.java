@@ -100,10 +100,12 @@ public class AmpScreen extends Screen {
         PanelView.card(g, strip);
         int pitch = knobs.size() < 2 ? strip.w() : Math.round(Math.abs(knobs.get(1).knob().u() - knobs.get(0).knob().u()) * scale);
         boolean tight = knobs.stream().anyMatch(k -> font.width(k.label()) > pitch - 2);   // 窗口太小：名字会挤在一起，只写鼠标停着的那个
+        PanelKnob named = null;           // 挤的时候只写一个名字：鼠标停着的优先，其次是刚调过的（否则两个相邻的名字会连在一起）
+        for (PanelKnob k : knobs) if (k.isHovered() || named == null && k.isFocused()) named = k;
         for (PanelKnob k : knobs) {       // 名字、读数、读数条，对着上面的旋钮
             int cx = px + Math.round(k.knob().u() * scale), w = 22;
             boolean hot = k.isHoveredOrFocused();
-            if (!tight || hot) g.drawCenteredString(font, k.label(), cx, strip.y() + 5, hot ? 0xFFFFFF : PanelView.INK);
+            if (!tight || k == named) g.drawCenteredString(font, k.label(), cx, strip.y() + 5, hot ? 0xFFFFFF : PanelView.INK);
             g.drawCenteredString(font, dev.riffcraft.ui.KnobMath.dial(k.value()), cx, strip.y() + 15, hot ? 0xFFE9A0 : PanelView.GOLD);
             PanelView.bar(g, cx - w / 2, strip.y() + 25, w, k.value(), hot ? 0xF2D27A : 0xB8964A);
         }

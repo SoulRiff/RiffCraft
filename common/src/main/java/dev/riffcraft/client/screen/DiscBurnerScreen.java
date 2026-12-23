@@ -60,6 +60,8 @@ public class DiscBurnerScreen extends Screen {
 
     private List<RiffSongLibrary.Entry> files = List.of();
     private boolean scanned;
+    /** 列目录时最近一次导出的结果：变了就说明又存好一个文件，要重新列。 */
+    private DiscDownloads.Result listedAfter;
     private int scroll;
     private int selected = -1;
     /** 选中文件的读取 + 解析在后台线程做（不卡界面）；generation 防止旧的结果盖掉新的选择。 */
@@ -143,12 +145,33 @@ public class DiscBurnerScreen extends Screen {
     private void rescan() {
         if (minecraft == null) return;
         scanned = true;
+        listedAfter = DiscDownloads.last();
         Path dir = fixture != null ? fixture.songsDir() : minecraft.gameDirectory.toPath().resolve("riffcraft").resolve("songs");
         files = RiffSongLibrary.list(dir, maxFileBytes());   // 只列目录、读文件大小，不读内容
         scroll = 0;
         selected = -1;
         loaded = null;
         if (fixture != null && fixture.select() >= 0 && fixture.select() < files.size()) select(fixture.select());
+    }
+
+    /** 界面开着时导出完成：重新列目录，保留滚动位置和正选中的文件（它的预检结果也不用重做）。 */
+    private void rescanAfterExport() {
+        DiscDownloads.Result last = DiscDownloads.last();
+        if (fixture != null || last == listedAfter) return;
+        Path keep = selected >= 0 && selected < files.size() ? files.get(selected).file() : null;
+        Loaded was = loaded;
+        int at = scroll;
+        rescan();
+        for (int i = 0; keep != null && i < files.size(); i++) {
+            if (!files.get(i).file().equals(keep)) continue;
+            if (was == null) select(i);          // 还在后台读：重新选一次，免得盖掉刚读完的结果
+            else {
+                selected = i;
+                loaded = was;
+            }
+            break;
+        }
+        scroll = Math.max(0, Math.min(files.size() - layout.rows(), at));
     }
 
     /** 选中一个文件：在后台线程读进内存（不超过上限）、严格解析、按服务器上限预检（Task 12 的 M7：不在界面线程解析）。 */
@@ -275,6 +298,7 @@ public class DiscBurnerScreen extends Screen {
             onClose();
             return;
         }
+        rescanAfterExport();
         refresh();
     }
 
@@ -319,7 +343,10 @@ public class DiscBurnerScreen extends Screen {
         int ink = LCD_INK;
         if (uploading()) status = tr("importing_bg", Math.round(uploadProgress() * 100));
         else if (pe >= 0) status = tr("exporting", Math.round(pe * 100));
-        else if (lastImport != null && lastImport.ok()) status = tr("import_done", SongService.sanitize(lastImport.arg(), 48));
+        else if (lastImport != null && lastImport.ok()) {
+            String name = SongService.sanitize(lastImport.arg(), 48);
+            status = tr("import_done", name.isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled") : name);
+        }
         else if (lastImport != null) {
             status = tr("import_failed", Component.translatable(lastImport.key(), SongService.sanitize(lastImport.arg(), 48)));
             ink = RED;
@@ -401,8 +428,8 @@ public class DiscBurnerScreen extends Screen {
         if (ins.song() != null) {
             String name = ins.song().name().isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled").getString() : ins.song().name();
             g.drawString(font, fit(name, info.w() - 6), info.x() + 3, info.y() + 2, WHITE, false);
-            g.drawString(font, fit(tr("info", ins.song().bpm(), ins.song().bars(), ins.song().tracks().size()).getString(), info.w() - 6),
-                    info.x() + 3, info.y() + 12, DIM, false);
+            LcdScroll.draw(g, font, tr("info", ins.song().bpm(), ins.song().bars(), ins.song().tracks().size()).getString(),
+                    info.x() + 3, info.y() + 12, info.w() - 6, DIM);
         } else {
             g.drawString(font, fit(files.get(selected).fileName(), info.w() - 6), info.x() + 3, info.y() + 2, DIM, false);
         }
@@ -411,18 +438,26 @@ public class DiscBurnerScreen extends Screen {
             g.drawString(font, fit(tr("import_ready").getString(), pr.w() - 6), pr.x() + 3, pr.y() + 2, LCD_INK, false);
             return;
         }
-        int shown = Math.min(lines, ins.problems().size());
-        for (int i = 0; i < shown; i++) {
+        // 原因写不下就换行（不截断）；放不完的合成一行"还有 N 个问题"
+        List<net.minecraft.util.FormattedCharSequence> out = new java.util.ArrayList<>();
+        int total = ins.problems().size();
+        for (int i = 0; i < total; i++) {
             RiffSongFile.Problem p = ins.problems().get(i);
-            Component text = i == lines - 1 && ins.problems().size() > shown
-                    ? tr("more_problems", ins.problems().size() - shown + 1)
-                    : Component.translatable(p.langKey(), SongService.sanitize(p.arg(), 48));
-            g.drawString(font, fit(text.getString(), pr.w() - 6), pr.x() + 3, pr.y() + 2 + i * DiscBurnerLayout.LINE_H, AMBER, false);
+            var wrapped = font.split(Component.translatable(p.langKey(), SongService.sanitize(p.arg(), 48)), pr.w() - 6);
+            int room = Math.max(0, lines - (i < total - 1 ? 1 : 0));          // 后面还有问题：留一行
+            if (i > 0 && out.size() + wrapped.size() > room) {
+                out.add(tr("more_problems", total - i).getVisualOrderText());
+                break;
+            }
+            out.addAll(wrapped.subList(0, Math.min(wrapped.size(), room)));
+        }
+        for (int i = 0; i < Math.min(lines, out.size()); i++) {
+            g.drawString(font, out.get(i), pr.x() + 3, pr.y() + 2 + i * DiscBurnerLayout.LINE_H, AMBER, false);
         }
     }
 
     private void lcd(GuiGraphics g, Rect w, String text, int rgb, int left) {
-        g.drawString(font, fit(text, w.w() - left - 3), w.x() + left, w.y() + (w.h() - 8) / 2 + 1, rgb, false);
+        LcdScroll.draw(g, font, text, w.x() + left, w.y() + (w.h() - 8) / 2 + 1, w.w() - left - 3, rgb);
     }
 
     private String fit(String s, int maxW) {

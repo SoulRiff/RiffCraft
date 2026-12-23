@@ -31,7 +31,7 @@
  "knob.riffcraft.master": "总音量",
  "tooltip.riffcraft.on": "● 开启",
  "tooltip.riffcraft.off": "○ 关闭",
- "tooltip.riffcraft.pedal_hint": "右键调节旋钮；装到效果器板上后空手右键可踩开关",
+ "tooltip.riffcraft.pedal_hint": "拿在手里：右键调旋钮；放下后：右键踩开关，潜行 + 右键调旋钮",
  "tooltip.riffcraft.board": "效果器板：%s",
  "tooltip.riffcraft.amp": "箱头：%s",
  "tooltip.riffcraft.guitar_hint": "左手拿吉他、右手拿拨片右键演奏 · 用乐器线连到效果器或箱头 · 手持吉他右键无线接收器配对",

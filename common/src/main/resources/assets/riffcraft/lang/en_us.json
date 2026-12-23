@@ -31,7 +31,7 @@
  "knob.riffcraft.master": "Master",
  "tooltip.riffcraft.on": "● On",
  "tooltip.riffcraft.off": "○ Off",
- "tooltip.riffcraft.pedal_hint": "Right-click to adjust · on a pedalboard: right-click to stomp, sneak + right-click to adjust",
+ "tooltip.riffcraft.pedal_hint": "In hand: right-click to adjust · placed: right-click to stomp, sneak + right-click to adjust",
  "tooltip.riffcraft.board": "Pedalboard: %s",
  "tooltip.riffcraft.amp": "Amp: %s",
  "tooltip.riffcraft.guitar_hint": "Guitar in your off hand, pick in your main hand, right-click to play · run a cable to a pedal or amp, or pair a wireless receiver",

@@ -797,16 +797,8 @@ public class RecordingDeskScreen extends Screen {
         }
     }
 
-    /** 状态行：放得下就静止；放不下（名字长、别的语言）就来回慢慢滚，后半句也看得到。 */
     private void drawLcdLine(GuiGraphics g, String s, Rect w, int ink) {
-        int room = w.w() - 6, over = font.width(s) - room;
-        if (over <= 0) {
-            g.drawString(font, s, w.x() + 3, w.y() + 2, ink, false);
-            return;
-        }
-        g.enableScissor(w.x() + 3, w.y(), w.right() - 3, w.bottom());
-        g.drawString(font, s, w.x() + 3 - LcdScroll.offset(over, net.minecraft.Util.getMillis()), w.y() + 2, ink, false);
-        g.disableScissor();
+        LcdScroll.draw(g, font, s, w.x() + 3, w.y() + 2, w.w() - 6, ink);
     }
 
     private static Component phaseLine(String key, DeskStatus d) {
@@ -868,8 +860,12 @@ public class RecordingDeskScreen extends Screen {
         }
         if (song.tracks().isEmpty() && !drawerOpen && sheet == Sheet.NONE) {
             Rect rows = layout.get("rows");
-            String hint = fit(tr("no_tracks").getString(), rows.w() - 8);
-            g.drawCenteredString(font, hint, rows.x() + rows.w() / 2, rows.y() + RecordingDeskLayout.ROW_H * 2 + 3, INK_DIM);
+            var lines = font.split(tr("no_tracks"), rows.w() - 48);         // 单独一张深色卡片：直接写在空行上会和行号、键叠在一起
+            int h = lines.size() * 10 + 8, y = rows.y() + (rows.h() - h) / 2;
+            PanelView.card(g, new Rect(rows.x() + 16, y, rows.w() - 32, h));
+            for (int k = 0; k < lines.size(); k++) {
+                g.drawString(font, lines.get(k), rows.x() + (rows.w() - font.width(lines.get(k))) / 2, y + 5 + k * 10, INK, false);
+            }
         }
     }
 
