@@ -1,53 +1,58 @@
 {
  "parent": "minecraft:block/block",
  "textures": {
-  "metal": "minecraft:block/black_concrete",
-  "pad": "minecraft:block/black_wool",
-  "particle": "minecraft:block/black_concrete"
+  "chrome": "riffcraft:block/chrome",
+  "chrome_tube": "riffcraft:block/display/chrome_tube",
+  "foam": "riffcraft:block/display/foam",
+  "metal": "riffcraft:block/display/metal",
+  "rubber": "riffcraft:block/display/rubber",
+  "tube": "riffcraft:block/display/tube_v",
+  "tube_h": "riffcraft:block/display/tube_h",
+  "particle": "riffcraft:block/display/metal"
  },
  "elements": [
   {
    "from": [
-    7,
+    7.625,
     0,
-    8
+    7.625
    ],
    "to": [
-    9,
+    8.375,
+    8.5,
+    8.375
+   ],
+   "faces": {
+    "north": {
+     "texture": "#chrome_tube"
+    },
+    "south": {
+     "texture": "#chrome_tube"
+    },
+    "east": {
+     "texture": "#chrome_tube"
+    },
+    "west": {
+     "texture": "#chrome_tube"
+    },
+    "up": {
+     "texture": "#chrome_tube"
+    },
+    "down": {
+     "texture": "#chrome_tube"
+    }
+   }
+  },
+  {
+   "from": [
+    7.25,
     8,
-    10
-   ],
-   "faces": {
-    "north": {
-     "texture": "#metal"
-    },
-    "south": {
-     "texture": "#metal"
-    },
-    "east": {
-     "texture": "#metal"
-    },
-    "west": {
-     "texture": "#metal"
-    },
-    "up": {
-     "texture": "#metal"
-    },
-    "down": {
-     "texture": "#metal"
-    }
-   }
-  },
-  {
-   "from": [
-    7,
-    6.5,
-    6
+    7.25
    ],
    "to": [
-    9,
-    9,
-    10
+    8.75,
+    9.25,
+    8.75
    ],
    "faces": {
     "north": {
@@ -72,97 +77,161 @@
   },
   {
    "from": [
-    5,
+    6,
     8,
-    5
+    6.75
    ],
    "to": [
-    11,
-    9.5,
-    7
+    10,
+    9,
+    7.5
    ],
    "faces": {
     "north": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     },
     "south": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     },
     "east": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     },
     "west": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     },
     "up": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     },
     "down": {
-     "texture": "#metal"
+     "texture": "#tube_h"
     }
    }
   },
   {
    "from": [
-    5,
-    9.5,
-    5
+    5.25,
+    7.75,
+    4.25
    ],
    "to": [
     6.5,
-    12,
-    7
+    9.25,
+    7.5
    ],
    "faces": {
     "north": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "south": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "east": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "west": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "up": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "down": {
-     "texture": "#pad"
+     "texture": "#foam"
     }
    }
   },
   {
    "from": [
     9.5,
-    9.5,
-    5
+    7.75,
+    4.25
    ],
    "to": [
-    11,
-    12,
-    7
+    10.75,
+    9.25,
+    7.5
    ],
    "faces": {
     "north": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "south": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "east": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "west": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "up": {
-     "texture": "#pad"
+     "texture": "#foam"
     },
     "down": {
-     "texture": "#pad"
+     "texture": "#foam"
+    }
+   }
+  },
+  {
+   "from": [
+    5.25,
+    9.25,
+    4.25
+   ],
+   "to": [
+    6.5,
+    10.25,
+    5.25
+   ],
+   "faces": {
+    "north": {
+     "texture": "#foam"
+    },
+    "south": {
+     "texture": "#foam"
+    },
+    "east": {
+     "texture": "#foam"
+    },
+    "west": {
+     "texture": "#foam"
+    },
+    "up": {
+     "texture": "#foam"
+    },
+    "down": {
+     "texture": "#foam"
+    }
+   }
+  },
+  {
+   "from": [
+    9.5,
+    9.25,
+    4.25
+   ],
+   "to": [
+    10.75,
+    10.25,
+    5.25
+   ],
+   "faces": {
+    "north": {
+     "texture": "#foam"
+    },
+    "south": {
+     "texture": "#foam"
+    },
+    "east": {
+     "texture": "#foam"
+    },
+    "west": {
+     "texture": "#foam"
+    },
+    "up": {
+     "texture": "#foam"
+    },
+    "down": {
+     "texture": "#foam"
     }
    }
   }

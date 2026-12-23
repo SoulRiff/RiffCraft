@@ -146,7 +146,7 @@ def collect_faces(model, transform, dark=False):
             img = load_tex(ref)
             uv = f.get("uv", [0, 0, 16, 16])
             W, H = img.size
-            u0, v0, u1, v1 = [c * W / 16 if i % 2 == 0 else c * H / 16 for i, c in enumerate(uv)]
+            u0, v0, u1, v1 = [round(c * (W if i % 2 == 0 else H) / 16, 3) for i, c in enumerate(uv)]      # 去掉小数舍入误差，免得多裁一行透明像素
             l, r = sorted((u0, u1)); t, btm = sorted((v0, v1))
             crop = img.crop((int(l), int(t), max(int(l) + 1, int(math.ceil(r))), max(int(t) + 1, int(math.ceil(btm)))))
             if u1 < u0: crop = crop.transpose(Image.FLIP_LEFT_RIGHT)

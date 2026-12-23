@@ -4,14 +4,11 @@
 用法：python3 tools/gen_straps.py
 """
 import json
-import math
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from PIL import Image  # noqa: E402
-from models import pbr as PBR  # noqa: E402
 
 ASSETS = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
 # 原版 16 色（与 DyeColor 顺序、名称一致），颜色取羊毛主色
@@ -25,49 +22,13 @@ COLORS = [
     ("brown", "棕色", "Brown", (114, 71, 40)), ("green", "绿色", "Green", (84, 109, 27)),
     ("red", "红色", "Red", (161, 39, 34)), ("black", "黑色", "Black", (20, 21, 25)),
 ]
-METAL = (200, 202, 208)
-
-
-def shade(rgb, k):
-    return tuple(max(0, min(255, int(v * k))) for v in rgb)
-
-
-def icon(rgb):
-    """16×16：卷成一圈的背带（外圈亮、内圈暗），右下角一个金属扣。"""
-    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
-    cv = PBR.PbrCanvas((16, 16), "cloth", 128)
-    px = img.load()
-    cx, cy = 7.5, 7.0
-    for y in range(16):
-        for x in range(16):
-            r = math.hypot(x - cx, y - cy)
-            if 2.6 <= r < 6.6:
-                band = int(r - 2.6) % 2           # 两层带子之间一圈暗线
-                col = rgb if band == 0 else shade(rgb, 0.78)
-                if r >= 5.6:
-                    col = shade(rgb, 0.62)        # 最外圈边缘
-                px[x, y] = col + (255,)
-                cv.set(x, y, "cloth", 140 if band == 0 else 116)
-    for x, y in ((11, 11), (12, 11), (11, 12), (12, 12), (13, 12), (12, 13)):
-        px[x, y] = (METAL if (x + y) % 2 else shade(METAL, 0.75)) + (255,)
-        cv.set(x, y, "chrome", 170)
-    return img, cv
 
 
 def main():
-    tex_dir = os.path.join(ASSETS, "textures", "item", "strap")
-    os.makedirs(tex_dir, exist_ok=True)
+    import gen_small_refined                # 图标、光影贴图和物品模型
+    gen_small_refined.straps()
     zh, en = {}, {}
-    for cid, zname, ename, rgb in COLORS:
-        img, cv = icon(rgb)
-        base = os.path.join(tex_dir, cid)
-        img.save(base + ".png")
-        n_img, s_img = PBR.maps(img, cv)
-        n_img.save(base + "_n.png")
-        s_img.save(base + "_s.png")
-        model = {"parent": "minecraft:item/generated", "textures": {"layer0": f"riffcraft:item/strap/{cid}"}}
-        with open(os.path.join(ASSETS, "models", "item", f"strap_{cid}.json"), "w", encoding="utf-8") as f:
-            json.dump(model, f, indent=1)
+    for cid, zname, ename, _ in COLORS:
         zh[f"item.riffcraft.strap_{cid}"] = f"背带 · {zname}"
         en[f"item.riffcraft.strap_{cid}"] = f"{ename} Guitar Strap"
     zh["tooltip.riffcraft.strap"] = "背带：%s"

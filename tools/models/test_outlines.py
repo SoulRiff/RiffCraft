@@ -33,6 +33,9 @@ def is_simple(poly):
     return True
 
 
+WAISTS = [("es_semi", 0.57, 0.72), ("falcon", 0.61, 0.74), ("rick", 0.69, 0.81), ("d_type", 0.69, 0.71), ("jumbo", 0.62, 0.74), ("ga_cut", 0.62, 0.72)]     # 腰宽、上琴身宽 ÷ 下琴身宽
+
+
 class OutlinesTest(unittest.TestCase):
     FIRST = ["s_type", "t_type", "lp"]
 
@@ -47,6 +50,43 @@ class OutlinesTest(unittest.TestCase):
         s = area(O.body("s_type"))
         self.assertTrue(0.9 <= area(O.body("lp")) / s <= 1.12, area(O.body("lp")) / s)
         self.assertTrue(0.9 <= area(O.body("t_type")) / s <= 1.12)
+
+    @staticmethod
+    def span(name, y):
+        """某一高度上琴身的左右边（毫米）。"""
+        p = [tuple(q[:2]) for q in O.body(name)]
+        xs = [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) for a, b in zip(p, p[1:] + p[:1]) if (a[1] <= y < b[1]) or (b[1] <= y < a[1])]
+        return sorted(xs)
+
+    def test_single_cut_waist_and_cutaway(self):
+        """单缺角两把：腰宽约为下琴身的 55–59%（厂家正面照逐行量），缺角开口宽、琴角低于琴颈根部。"""
+        for name, neck, floor in (("lp", 433, 361), ("ecl", 443, 371)):
+            w = {y: self.span(name, y)[-1] - self.span(name, y)[0] for y in range(60, 350, 5)}
+            low, waist = max(w[y] for y in w if y < 200), min(w[y] for y in w if 240 < y < 330)
+            self.assertTrue(0.53 <= waist / low <= 0.60, (name, waist / low))
+            xs = self.span(name, floor + 10)                       # 缺角里：琴身、琴颈边、琴角内侧、琴角外侧
+            self.assertEqual(4, len(xs), (name, xs))
+            self.assertGreater(xs[2] - xs[1], 40, name)
+            self.assertLess(max(y for x, y in (q[:2] for q in O.body(name)) if x > 60), neck - 30, name)
+
+    def test_double_horns_are_tall(self):
+        """双尖角那把：两只角比缺角底高出 50 mm 以上。"""
+        p = [q[:2] for q in O.body("sg")]
+        for side in (-1, 1):
+            tip = max(y for x, y in p if x * side > 60)
+            floor = min(y for x, y in p if 45 < x * side < 75 and y > 300)
+            self.assertGreater(tip - floor, 50, side)
+
+    def test_hollow_and_acoustic_waists(self):
+        """空心琴和木吉他：腰宽、上琴身宽相对下琴身的比例（厂家正面照逐行量）。"""
+        for name, waist, upper in WAISTS:
+            end = max(q[1] for q in O.body(name))
+            w = {y: self.span(name, y)[-1] - self.span(name, y)[0] for y in range(40, int(end) - 24, 4)}
+            low = max(w[y] for y in w if y < 200)
+            at, mid = min((w[y], y) for y in w if 220 < y < end - 90)[::-1]
+            self.assertAlmostEqual(mid / low, waist, delta=0.03, msg=(name, "waist", mid / low))
+            top = max(w[y] for y in w if y > at)
+            self.assertAlmostEqual(top / low, upper, delta=0.03, msg=(name, "upper", top / low))
 
     def test_headstocks(self):
         for h in ["fendrix_s", "fendrix_t", "gibsen_open_book"]:

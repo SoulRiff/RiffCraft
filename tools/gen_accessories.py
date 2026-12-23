@@ -65,14 +65,6 @@ def _pick_model(tex):
     }
 
 
-def gen_pick():
-    G.save(tex_pick(), "item/accessory/pick")
-    G.write_json("models/item/pick", _pick_model("item/accessory/pick"))
-    for gid, label, color in PICK_GAUGES:
-        G.save(tex_pick(color, label), f"item/accessory/pick_{gid}")
-        G.write_json(f"models/item/pick_{gid}", _pick_model(f"item/accessory/pick_{gid}"))
-
-
 # 线卷：(id, 线的颜色, 标签颜色, 线粗)
 CABLES = [
     ("instrument_cable_3m", (28, 28, 30), (230, 230, 230), 1.0),
@@ -138,24 +130,9 @@ def gen_receiver():
     G.write_json("models/item/wireless_receiver", {"parent": f"{MOD}:block/wireless_receiver"})
 
 
-def tex_strings():
-    """吉他琴弦（一套 6 根）：一圈圈盘起来的银色钢弦，两端露出弦尾的小球；不印牌子。32×32，物品图标用。"""
-    s = 32
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cols = [(120, 118, 112), (150, 148, 140), (176, 174, 168), (200, 200, 196), (216, 216, 212), (232, 232, 228)]
-    for k, c in enumerate(cols):                      # 由外到内 6 圈，外圈低音弦（缠绕、偏暗）
-        r = 13 - k * 1.6
-        d.ellipse([16 - r, 16 - r * 0.82, 16 + r, 16 + r * 0.82], outline=c + (255,), width=1)
-    d.line([(26, 9), (30, 4)], fill=(200, 200, 196, 255), width=1)       # 弦尾
-    d.rectangle([29, 3, 30, 4], fill=(150, 120, 60, 255))               # 弦尾小球（黄铜）
-    d.line([(6, 24), (2, 29)], fill=(150, 148, 140, 255), width=1)
-    d.rectangle([1, 29, 2, 30], fill=(150, 120, 60, 255))
-    return img
-
-
 def gen_strings():
-    G.save(tex_strings(), "item/accessory/guitar_strings")
+    import gen_small_refined
+    gen_small_refined.string_pack()
     G.write_json("models/item/guitar_strings", {"parent": "minecraft:item/generated",
                                                  "textures": {"layer0": f"{MOD}:item/accessory/guitar_strings"}})
 
@@ -325,11 +302,15 @@ def disc_items():
     G.write_json("models/item/master_disc", {"parent": "minecraft:item/generated",
                                              "textures": {"layer0": f"{MOD}:item/disc/master_disc",
                                                           "layer1": f"{MOD}:item/disc/master_disc_label"}})
+    import gen_small_refined                # 光影贴图按材质分开：黑胶亮、纸标签哑、金边是金属
+    gen_small_refined.disc_maps()
+
 
 def main():
     # 线材与无线接收器的模型已由 gen_gear.py（第 4b-2 期新风格）接管，这里只生成效果器方块占位和拨片
     gen_pedal_block()
-    gen_pick()
+    import gen_small_refined
+    gen_small_refined.picks()
     gen_strings()
     disc_items()
     print("accessory assets written to", os.path.normpath(G.ROOT))

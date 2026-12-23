@@ -126,6 +126,12 @@ def write_texture(img):
     return f"{MOD}:item/gear/gen/{h}"
 
 
+def held(scale=0.44, up=4.2):
+    """方块物品的父模型 + 第一人称手持位置：抬高、面板朝自己（原版默认是背面朝自己，矮机器还会掉出画面）。左手由原版自动镜像。"""
+    d = {"rotation": [20, 160, 0], "translation": [0, up, 0], "scale": [scale] * 3}
+    return {"parent": "minecraft:block/block", "display": {"firstperson_righthand": d, "firstperson_lefthand": d}}
+
+
 def write_model(rel, elements, textures, extra=None):
     """rel：相对 models/ 的路径（不带 .json）；textures：{key: Image}（已写好的贴图 id 字符串也行）。"""
     refs = {k: v if isinstance(v, str) else write_texture(v) for k, v in textures.items()}

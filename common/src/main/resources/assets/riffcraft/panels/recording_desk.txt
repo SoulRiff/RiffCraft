@@ -1,6 +1,6 @@
 texture riffcraft:gui/panels/recording_desk
-texsize 224 142
-crop 0 0 224 142
+texsize 248 169
+crop 12 17 224 142
 rect rew 4 9 16 21
 rect play 17 9 29 21
 rect rec 30 9 42 21
@@ -60,3 +60,4 @@ rect delete5 206 110 218 122
 rect add_track 4 126 100 138
 rect prev 194 126 206 138
 rect next 207 126 219 138
+gui riffcraft:gui/panels/recording_desk 248 169 248 169 12 17 -1

@@ -1,6 +1,6 @@
 texture riffcraft:gui/panels/disc_burner
-texsize 248 150
-crop 0 0 248 150
+texsize 276 175
+crop 14 17 248 150
 rect done 232 2 244 14
 rect status 4 17 244 29
 rect list 4 32 124 124
@@ -27,3 +27,4 @@ rect progress 4 130 96 142
 rect percent 99 130 123 142
 rect export 140 129 190 145
 rect import 194 129 244 145
+gui riffcraft:gui/panels/disc_burner 276 175 276 175 14 17 -1

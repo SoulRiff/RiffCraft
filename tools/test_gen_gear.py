@@ -35,10 +35,21 @@ def tex_path(ref):
     return os.path.join(A, "textures", path + ".png")
 
 
+_generated = False
+
+
+def generate_once():
+    """整套模型每次测试运行只生成一遍：各个测试类都只读产物，不改它。"""
+    global _generated
+    if not _generated:
+        gen_gear.main()
+        _generated = True
+
+
 class GenGearPedalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_pedal_envelope(self):
         for p in PEDALS:
@@ -130,7 +141,7 @@ class GenGearPedalTest(unittest.TestCase):
 class GenGearAmpTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_amp_models_inside_block(self):
         for rel in ("block/amp_head_brit", "block/cabinet_brit_412"):
@@ -159,7 +170,7 @@ class GenGearBatch1Test(unittest.TestCase):
     """第 4c 期第 1 批：压缩、合唱、调音表、Twin 式二合一。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_new_pedals_envelope_and_jacks(self):
         for p in NEW_PEDALS:
@@ -186,8 +197,18 @@ class GenGearBatch1Test(unittest.TestCase):
     def test_tuner_screen_glows_only_when_on(self):
         def glow(rel):
             return [e for e in load(rel)["elements"] if e.get("name") == "led" and e.get("neoforge_data", {}).get("block_light") == 15]
-        self.assertEqual(len(glow("item/pedal_truenote_tu_on")), 2)   # 指示灯 + 显示窗
-        self.assertEqual(len(glow("item/pedal_truenote_tu")), 0)
+        lit, layout = glow("item/pedal_truenote_tu_on"), panel("pedal_truenote_tu")
+
+        def box(name):           # 面板矩形（贴图像素，u 向左 = 模型 −x）→ 模型 x0, z0, x1, z1
+            u0, v0, u1, v1 = [float(c) / 8 for c in layout[name]]
+            return gen_gear.X1 - u1, gen_gear.Z1 - v1, gen_gear.X1 - u0, gen_gear.Z1 - v0
+        sx0, sz0, sx1, sz1 = box("screen")
+        self.assertTrue(any(e["from"][0] <= sx0 + 0.01 and e["to"][0] >= sx1 - 0.01 and e["from"][2] <= sz0 + 0.01
+                            and e["to"][2] >= sz1 - 0.01 for e in lit), "显示窗整块亮")
+        lx0, lz0, lx1, lz1 = box("led")
+        self.assertTrue(any(set(e["faces"]) >= {"up", "north"} and lx0 <= (e["from"][0] + e["to"][0]) / 2 <= lx1
+                            and lz0 <= (e["from"][2] + e["to"][2]) / 2 <= lz1 for e in lit), "灯珠亮在指示灯的位置")
+        self.assertEqual(len(glow("item/pedal_truenote_tu")), 0)       # 关着一处都不亮
 
     def test_combo_inside_block_and_branded(self):
         m = load("block/amp_combo_twin")
@@ -220,7 +241,7 @@ class GenGearBatch2Test(unittest.TestCase):
     """第 4c 期第 2 批：相位、自动哇音、AC30 式二合一。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_pedals(self):
         for p, ink in (("pedal_orbit_ph", (20, 16, 12)), ("pedal_funkline_aw", (240, 232, 250))):
@@ -244,7 +265,7 @@ class GenGearBatch2Test(unittest.TestCase):
         f = Image.open(tex_path(m["textures"][front["faces"]["north"]["texture"][1:]])).convert("RGB")
         self.assertGreaterEqual(sum(1 for c in f.getdata() if c == gen_gear.PIPING), 60)   # Voxley + 滚边
         t = Image.open(tex_path(m["textures"][front["faces"]["up"]["texture"][1:]])).convert("RGB")
-        self.assertGreaterEqual(sum(1 for c in t.getdata() if c == gen_gear.AC_INK), 40)   # AV-30 TOP BOOST
+        self.assertGreaterEqual(sum(1 for c in t.getdata() if c == gen_gear.AC_PRINT), 40)   # AV-30 TOP BOOST
         with open(os.path.join(A, "blockstates", "amp_combo_ac.json"), encoding="utf-8") as fh:
             self.assertEqual(len(json.load(fh)["variants"]), 4)
 
@@ -266,7 +287,7 @@ class GenGearBatch3Test(unittest.TestCase):
     """第 4c 期第 3 批：失真、法兹、降噪、高增益箱头 + 箱体。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_pedals(self):
         for p, ink in (("pedal_gnawer_ds", (242, 242, 242)), ("pedal_grizzly_fz", (176, 28, 30)), ("pedal_quietus_ng", (30, 30, 38))):
@@ -308,7 +329,7 @@ class GenGearBatch3Test(unittest.TestCase):
 class GenGearBatch4Test(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_rockvault(self):
         m = load("block/amp_head_rockvault")
@@ -343,7 +364,7 @@ class GenGearPanelTest(unittest.TestCase):
     """第 5 期：界面面板布局与模型一致（同一张贴图、旋钮在同一位置、参数下标齐全）。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def _centres(self, rel, axis):
         return sorted(((e["from"][0] + e["to"][0]) / 2, (e["from"][axis] + e["to"][axis]) / 2)
@@ -380,7 +401,7 @@ class GenGearPanelTest(unittest.TestCase):
 class GenGearRestTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_board_inside_block(self):
         for e in load("block/pedalboard_small")["elements"]:
@@ -416,7 +437,7 @@ class GenDeskTest(unittest.TestCase):
     """设备改版：录音台只剩 1 格主机（TAPEWELL 4 轨机原样坐在底面 + 后面短杆撑着 REC / PLAY 灯箱），音箱是另外的方块。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_host_cell_in_range_and_pbr(self):
         m = load("block/recording_desk_cell0")
@@ -431,12 +452,16 @@ class GenDeskTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(A, "models", "block", "recording_desk_cell1.json")), "no furniture cells")
 
     def test_host_is_the_four_track_on_the_floor(self):
-        import gen_desk
         import gen_compact
         els = load("block/recording_desk_cell0")["elements"]
-        j2 = gen_desk.four_track_elements()
-        for e in j2:                                                  # 4 轨机逐元素原样（已在格内坐标）
-            self.assertIn(e, els, e.get("name"))
+        names = [e.get("name") for e in els]
+        for n, c in (("fader", 5), ("transport_key", 5), ("jack", 2), ("counter", 1)):
+            self.assertEqual(names.count(n), c, n)                    # 4 轨 + 总推子、5 个走带键
+        knobs = {tuple(round(e["from"][i] + e["to"][i], 3) for i in (0, 2)) for e in els if e.get("name") == "knob"}
+        self.assertEqual(len(knobs), 12, "12 knobs (each is two crossed boxes with one centre)")
+        self.assertIn("cassette_door", names)
+        body = [e for e in els if not e.get("name", "").startswith("sign")]
+        self.assertLessEqual(max(e["to"][1] for e in body), 4.51, "stays inside the 4.5 hit box")
         self.assertEqual(min(e["from"][1] for e in els), 0, "on the floor")
         self.assertLessEqual(max(e["to"][1] for e in els), 12, "the sign tops out at 12")
         self.assertFalse([e for e in els if e.get("name", "").startswith(("table", "speaker"))], "no table, no speakers")
@@ -604,7 +629,7 @@ class GenTurntableTest(unittest.TestCase):
     """设备改版：唱机只剩 1 格唱机本体（直驱黑胶唱机放大到正好 1 格宽，减震脚落在底面），不带 Hi-Fi 柜。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_cell_in_range_and_pbr(self):
         m = load("block/record_player_cell0")
@@ -762,7 +787,7 @@ class GenLatheTest(unittest.TestCase):
     """设备改版：刻录机 2 宽 × 1 高，不带机柜；左格电子机架、右格刻纹车床，只留 1 单位厚的台面板垫在底下。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_cells_in_range_and_pbr(self):
         for i in range(2):
@@ -895,7 +920,7 @@ class NoSpikeAssetsTest(unittest.TestCase):
     """预览阶段的 id（record_player_deck 等）不留产物；老整套摆设的专用部件不再生成。"""
     @classmethod
     def setUpClass(cls):
-        gen_gear.main()
+        generate_once()
 
     def test_no_spike_named_outputs(self):
         for b in ("record_player_deck", "disc_burner_compact", "recording_desk_host"):

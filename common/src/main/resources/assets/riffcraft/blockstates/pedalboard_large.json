@@ -1,18 +1,48 @@
 {
  "variants": {
-  "facing=north": {
-   "model": "riffcraft:block/pedalboard_small"
+  "facing=north,part=0": {
+   "model": "riffcraft:block/pedalboard_end_r"
   },
-  "facing=east": {
-   "model": "riffcraft:block/pedalboard_small",
+  "facing=north,part=1": {
+   "model": "riffcraft:block/pedalboard_mid"
+  },
+  "facing=north,part=2": {
+   "model": "riffcraft:block/pedalboard_end_l"
+  },
+  "facing=east,part=0": {
+   "model": "riffcraft:block/pedalboard_end_r",
    "y": 90
   },
-  "facing=south": {
-   "model": "riffcraft:block/pedalboard_small",
+  "facing=east,part=1": {
+   "model": "riffcraft:block/pedalboard_mid",
+   "y": 90
+  },
+  "facing=east,part=2": {
+   "model": "riffcraft:block/pedalboard_end_l",
+   "y": 90
+  },
+  "facing=south,part=0": {
+   "model": "riffcraft:block/pedalboard_end_r",
    "y": 180
   },
-  "facing=west": {
-   "model": "riffcraft:block/pedalboard_small",
+  "facing=south,part=1": {
+   "model": "riffcraft:block/pedalboard_mid",
+   "y": 180
+  },
+  "facing=south,part=2": {
+   "model": "riffcraft:block/pedalboard_end_l",
+   "y": 180
+  },
+  "facing=west,part=0": {
+   "model": "riffcraft:block/pedalboard_end_r",
+   "y": 270
+  },
+  "facing=west,part=1": {
+   "model": "riffcraft:block/pedalboard_mid",
+   "y": 270
+  },
+  "facing=west,part=2": {
+   "model": "riffcraft:block/pedalboard_end_l",
    "y": 270
   }
  }

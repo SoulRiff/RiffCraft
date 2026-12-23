@@ -1,4 +1,4 @@
-texture riffcraft:item/gear/gen/921b7e957758
+texture riffcraft:item/gear/gen/71613114fca8
 crop 0 0 128 28
 knob 44 16 4 0 volume e8dec4 20160e 20160e
 knob 56 16 4 3 treble e8dec4 20160e 20160e
@@ -6,3 +6,5 @@ knob 68 16 4 1 bass e8dec4 20160e 20160e
 knob 80 16 4 2 middle e8dec4 20160e 20160e
 knob 92 16 4 4 cut e8dec4 20160e 20160e
 knob 104 16 4 5 master e8dec4 20160e 20160e
+gui riffcraft:gui/panels/amp_combo_ac 336 136 132 64 2 4 -1
+frames 0 64 24 14 41 2

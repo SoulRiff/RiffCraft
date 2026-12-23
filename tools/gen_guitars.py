@@ -7,12 +7,13 @@ RiffCraft 吉他模型生成器（第 4b 期）。读取 tools/catalog/guitars.j
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_catalog  # noqa: E402
-from models import guitar as G, outlines as O, preview as P  # noqa: E402
+from models import guitar as G, luthier as L, outlines as O, preview as P, surface as S  # noqa: E402
 
 ASSETS = gen_catalog.ASSETS
 TEX_DIR = os.path.join(ASSETS, "textures", "item", "guitar", "gen")
@@ -42,6 +43,37 @@ def write_texture(img):
     return f"{G.MOD}:item/guitar/gen/{h}"
 
 
+def generate_model(m, preview=False):
+    """一个型号的全部配色：写贴图和 4 个物品模型。返回 (把数, 预览图)。各型号互不依赖，可以分进程跑；贴图按内容命名，撞上也是写同样的字节。"""
+    done, images = 0, []
+    for c in m["colors"]:
+        refined = L.has(m, c)                       # 精修版（试点）：自带 LabPBR 画布
+        model, tex = L.build(m, c) if refined else G.build(m, c)
+        strings_els, strap_els = model.pop("_strings"), model.pop("_strap")
+        refs = {k: S.write(img, TEX_DIR, f"{G.MOD}:item/guitar/gen") if refined else write_texture(img) for k, img in tex.items()}
+        refs["particle"] = refs["body"]
+        model["textures"] = refs
+        item_id = gen_catalog.item_id(m, c)
+        # 4 个物品模型：没上弦/上弦 × 没背带/有背带；基础模型用 overrides 按物品状态切换（Java 注册 riffcraft:strung / riffcraft:strap）
+        for suffix, extra in (("", []), ("_strung", strings_els), ("_strap", strap_els), ("_strung_strap", strings_els + strap_els)):
+            variant = dict(model, elements=model["elements"] + extra)
+            if suffix == "":
+                # 物品属性由 RiffCraft 注册，名字固定在 riffcraft 命名空间（附属模组生成时模型路径用自己的命名空间）
+                variant["overrides"] = [
+                    {"predicate": {"riffcraft:strung": 1}, "model": f"{G.MOD}:item/{item_id}_strung"},
+                    {"predicate": {"riffcraft:strap": 1}, "model": f"{G.MOD}:item/{item_id}_strap"},
+                    {"predicate": {"riffcraft:strung": 1, "riffcraft:strap": 1}, "model": f"{G.MOD}:item/{item_id}_strung_strap"}]
+            errs = G.validate(variant)
+            if errs:
+                raise ValueError(f"{m['id']}/{c['id']}{suffix}: {errs[:3]}")
+            with open(os.path.join(ASSETS, "models", "item", item_id + suffix + ".json"), "w", encoding="utf-8") as f:
+                json.dump(variant, f, separators=(",", ":"))
+        done += 1
+        if preview and not refined:
+            images.append(P.render(model, tex, True))
+    return done, images
+
+
 def generate(preview=False):
     os.makedirs(TEX_DIR, exist_ok=True)
     os.makedirs(os.path.join(ASSETS, "models", "item"), exist_ok=True)   # 附属模组的新命名空间
@@ -49,34 +81,13 @@ def generate(preview=False):
     for f in os.listdir(TEX_DIR):
         if f.endswith(".png"):
             os.remove(os.path.join(TEX_DIR, f))
-    done, images = 0, {}
-    for m in gen_catalog.load_catalog():
-        if not supported(m):
-            continue
-        for c in m["colors"]:
-            model, tex = G.build(m, c)
-            strings_els, strap_els = model.pop("_strings"), model.pop("_strap")
-            refs = {k: write_texture(img) for k, img in tex.items()}
-            refs["particle"] = refs["body"]
-            model["textures"] = refs
-            item_id = gen_catalog.item_id(m, c)
-            # 4 个物品模型：没上弦/上弦 × 没背带/有背带；基础模型用 overrides 按物品状态切换（Java 注册 riffcraft:strung / riffcraft:strap）
-            for suffix, extra in (("", []), ("_strung", strings_els), ("_strap", strap_els), ("_strung_strap", strings_els + strap_els)):
-                variant = dict(model, elements=model["elements"] + extra)
-                if suffix == "":
-                    # 物品属性由 RiffCraft 注册，名字固定在 riffcraft 命名空间（附属模组生成时模型路径用自己的命名空间）
-                    variant["overrides"] = [
-                        {"predicate": {"riffcraft:strung": 1}, "model": f"{G.MOD}:item/{item_id}_strung"},
-                        {"predicate": {"riffcraft:strap": 1}, "model": f"{G.MOD}:item/{item_id}_strap"},
-                        {"predicate": {"riffcraft:strung": 1, "riffcraft:strap": 1}, "model": f"{G.MOD}:item/{item_id}_strung_strap"}]
-                errs = G.validate(variant)
-                if errs:
-                    raise ValueError(f"{m['id']}/{c['id']}{suffix}: {errs[:3]}")
-                with open(os.path.join(ASSETS, "models", "item", item_id + suffix + ".json"), "w", encoding="utf-8") as f:
-                    json.dump(variant, f, separators=(",", ":"))
-            done += 1
-            if preview:
-                images.setdefault(m["brand"]["en_us"], []).append(P.render(model, tex, True))
+    models = [m for m in gen_catalog.load_catalog() if supported(m)]
+    # fork：子进程沿用这里已经读好的目录和被测试改过的路径；最多 4 个，不占满机器
+    with multiprocessing.get_context("fork").Pool(min(4, os.cpu_count() or 1)) as pool:
+        results = pool.starmap(generate_model, [(m, preview) for m in models], chunksize=1)
+    done, images = sum(n for n, _ in results), {}
+    for m, (_, ims) in zip(models, results):
+        images.setdefault(m["brand"]["en_us"], []).extend(ims)
     if preview:
         os.makedirs(PREVIEW, exist_ok=True)
         allimgs = [im for brand in images for im in images[brand]]
