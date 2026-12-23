@@ -17,6 +17,8 @@ import java.util.function.LongSupplier;
  * 动手时刻和 sync 用同一个时钟（默认 DeskClient.nowMs，本机单调毫秒）。
  */
 public class PanelFader extends AbstractWidget {
+    /** 横推子帽的宽（贴图像素）。 */
+    private static final int H_CAP = 8;
     private final int s;
     private final Consumer<Float> onChange;
     private final LongSupplier clock;
@@ -54,7 +56,7 @@ public class PanelFader extends AbstractWidget {
 
     /** 推子帽中心能走的范围：两头各留半个帽长。 */
     private float fromMouse(double mx, double my) {
-        int cap = 3 * s;
+        int cap = horizontal() ? H_CAP * s : 3 * s;
         if (horizontal()) {
             int left = getX() + cap / 2, span = width - cap;
             return (float) ((mx - left) / Math.max(1, span));
@@ -92,16 +94,20 @@ public class PanelFader extends AbstractWidget {
         if (active && isHovered()) g.renderOutline(x0 - 1, cy - 1, capW + 2, cap + 2, 0xA0FFFFFF);
     }
 
-    /** 横推子帽：3 像素宽、比槽上下各多出 1 像素，中间一道指示线；不可用时变灰。 */
+    /** 横推子帽：6 像素宽，上下各多出 2 像素；两侧手指槽、中间一道白线，右下有影子；不可用时变灰。 */
     private void renderHorizontal(GuiGraphics g) {
-        int cap = 3 * s;
+        int cap = H_CAP * s;
         int cx = getX() + Math.round(value * (width - cap));
-        int y0 = getY() - s, y1 = getY() + height + s;
-        int body = active ? 0xFFE8E8E2 : 0xFF7A7A76, line = active ? 0xFF202020 : 0xFF3A3A3A;
-        g.fill(cx, y0, cx + cap, y1, body);
-        g.fill(cx + cap - s, y0, cx + cap, y1, 0xFF000000 | ((body & 0xFEFEFE) >> 1));   // 右沿阴影
-        g.fill(cx + s, y0 + s, cx + 2 * s, y1 - s, line);
-        if (active && isHovered()) g.renderOutline(cx - 1, y0 - 1, cap + 2, y1 - y0 + 2, 0xA0FFFFFF);
+        int y0 = getY() - 2 * s, y1 = getY() + height + 2 * s;
+        g.fill(cx + s, y0 + s, cx + cap + s, y1 + s, 0x70000000);                 // 影子
+        g.fill(cx, y0, cx + cap, y1, 0xFF0A0A0C);
+        int body = active ? 0xB4B7BE : 0x5C5E64;
+        g.fillGradient(cx + s, y0 + s, cx + cap - s, y1 - s, 0xFF000000 | PanelView.shade(body, 1.15f), 0xFF000000 | PanelView.shade(body, 0.7f));
+        g.fill(cx + s, y0 + s, cx + 2 * s, y1 - s, 0xFF000000 | PanelView.shade(body, 1.35f));
+        g.fill(cx + cap - 2 * s, y0 + s, cx + cap - s, y1 - s, 0xFF000000 | PanelView.shade(body, 0.55f));
+        g.fill(cx + cap / 2 - s, y0 + s, cx + cap / 2, y1 - s, 0xFF26282E);       // 指示线：暗槽 + 白线
+        g.fill(cx + cap / 2, y0 + s, cx + cap / 2 + s, y1 - s, active ? 0xFFFFFFFF : 0xFF8A8C92);
+        if (active && isHovered()) g.renderOutline(cx - 1, y0 - 1, cap + 2, y1 - y0 + 2, 0xFF000000 | PanelView.GOLD);
     }
 
     @Override

@@ -70,13 +70,18 @@ public final class ScreenShots {
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
     static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
-    /** 20 个界面 × GUI 缩放 2、3 = 40 张。 */
+    /** 设备面板：效果器（开 / 关 / 调音表）、三台箱头、两台一体音箱、大小两块效果器板。 */
+    static final String[] GEAR = {"pedal-on", "pedal-off", "pedal-tuner", "amp-head-brit", "amp-head-recto", "amp-head-rockvault", "amp-combo-twin",
+            "amp-combo-ac", "board-small", "board-large"};
+
+    /** 30 个界面 × GUI 缩放 2、3 = 60 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
             for (String n : DESK) out.add(new Shot(n, k, () -> deskScreen(n)));
             for (String n : PLAYER) out.add(new Shot(n, k, () -> playerScreen()));
             for (String n : BURNER) out.add(new Shot(n, k, () -> burnerScreen(n)));
+            for (String n : GEAR) out.add(new Shot(n, k, () -> gearScreen(n)));
             for (String n : WIZARD) out.add(new Shot(n, k, () -> wizardScreen(n)));
         }
         return out;
@@ -136,6 +141,35 @@ public final class ScreenShots {
         var st = new SongPayloads.SongState(deskPos, song, null, RecPhase.IDLE, -1, dev.riffcraft.jam.song.SongLimits.DEFAULTS,
                 dev.riffcraft.api.SongSource.PLAYER, 0);
         return new dev.riffcraft.client.screen.RecordPlayerScreen(deskPos, new dev.riffcraft.client.screen.RecordPlayerScreen.Fixture(st, 1));
+    }
+
+    /** 设备面板夹具：效果器拿在主手上；音箱、效果器板只在客户端世界里放一块（头顶 6 格），不发给服务器。 */
+    private static Screen gearScreen(String name) {
+        Minecraft mc = Minecraft.getInstance();
+        var inv = mc.player.getInventory();
+        BlockPos at = burnerPos.above(6);
+        if (name.startsWith("pedal")) {
+            ItemStack st = pedal(name.equals("pedal-tuner") ? "pedal_truenote_tu" : "pedal_halo_rv", !name.equals("pedal-off"));
+            inv.setItem(inv.selected, st);
+            return new dev.riffcraft.client.screen.PedalScreen(net.minecraft.world.InteractionHand.MAIN_HAND);
+        }
+        if (name.startsWith("amp")) {
+            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(dev.riffcraft.RiffCraft.id(name.replace('-', '_')));
+            mc.level.setBlock(at, block.defaultBlockState(), 0);
+            return new dev.riffcraft.client.screen.AmpScreen(at);
+        }
+        mc.level.setBlock(at, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 0);
+        boolean large = name.equals("board-large");
+        var menu = new dev.riffcraft.menu.PedalboardMenu(0, inv, at, large ? dev.riffcraft.signal.BoardSize.LARGE.slotCount() : dev.riffcraft.signal.BoardSize.SMALL.slotCount());
+        String[] ids = {"pedal_truenote_tu", "pedal_halo_rv"};
+        for (int i = 0; i < menu.boardSlots() - 1; i++) menu.getSlot(i).set(pedal(ids[Math.min(i, 1)], i % 3 != 2));
+        return new dev.riffcraft.client.screen.PedalboardScreen(menu, inv, ModRegistry.PEDALBOARD_SMALL.get().getName());
+    }
+
+    private static ItemStack pedal(String id, boolean on) {
+        ItemStack st = new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.get(dev.riffcraft.RiffCraft.id(id)));
+        st.set(ModRegistry.PEDAL_SETTINGS.get(), dev.riffcraft.item.PedalItem.settings(st).withOn(on));
+        return st;
     }
 
     private static Screen burnerScreen(String name) {

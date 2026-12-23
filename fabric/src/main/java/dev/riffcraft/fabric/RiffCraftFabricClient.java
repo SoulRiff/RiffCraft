@@ -37,6 +37,13 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         ClientHooks.registerItemProperties(ItemProperties::register);
         // RegisterMenuScreensEvent
         ClientHooks.registerScreens(MenuScreens::register);
+        // Fabric 不读模型 JSON 里的 render_type：不登记的话展示柜玻璃会按实心画，挡住里面的吉他
+        net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlock(
+                dev.riffcraft.ModRegistry.GUITAR_DISPLAY_CASE.get(), net.minecraft.client.renderer.RenderType.translucent());
+        // 唱机、刻录机的贴图有镂空（圆盘的角、灯照在台面上的光）：不登记的话透明像素会画成黑块
+        for (var block : new net.minecraft.world.level.block.Block[]{dev.riffcraft.ModRegistry.RECORD_PLAYER.get(), dev.riffcraft.ModRegistry.DISC_BURNER.get()}) {
+            net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlock(block, net.minecraft.client.renderer.RenderType.cutout());
+        }
         // EntityRenderersEvent.RegisterRenderers
         ClientHooks.registerRenderers(new ClientHooks.RendererSink() {
             @Override public <T extends net.minecraft.world.level.block.entity.BlockEntity> void blockEntity(

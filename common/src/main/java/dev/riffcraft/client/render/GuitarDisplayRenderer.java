@@ -5,12 +5,10 @@ import com.mojang.math.Axis;
 import dev.riffcraft.block.GuitarDisplayBlockEntity;
 import dev.riffcraft.block.GuitarStandBlock;
 import dev.riffcraft.block.GuitarWallHangerBlock;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.Direction;
-import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -43,8 +41,7 @@ public class GuitarDisplayRenderer implements BlockEntityRenderer<GuitarDisplayB
         }
         pose.scale(s, s, s);
         pose.translate(0, 0.5, 0);                                    // 物品渲染会居中，抬回让琴尾（模型 y=0）落在原点
-        Minecraft.getInstance().getItemRenderer().renderStatic(guitar, ItemDisplayContext.NONE, light, overlay, pose, buffers,
-                be.getLevel(), (int) be.getBlockPos().asLong());
+        CulledItemModel.render(guitar, be.getLevel(), (int) be.getBlockPos().asLong(), pose, buffers, light, overlay);
         pose.popPose();
     }
 

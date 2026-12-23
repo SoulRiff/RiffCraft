@@ -54,11 +54,11 @@ public final class MoveKeys {
     /** 盖一个亮的键帽（和 tools/models/guipanel.py 的 key 同样的形状：1 像素暗缝内是键帽，上亮下暗，中间印符号）。 */
     static void drawCap(GuiGraphics g, Rect r, int face, int hi, int lo, String[] glyph, int gx, int ink) {
         int x0 = r.x() + 1, y0 = r.y() + 1, x1 = r.right() - 1, y1 = r.bottom() - 1;
-        g.fill(x0, y0, x1, y1, face);
-        g.fill(x0, y0, x1, y0 + 1, hi);
-        g.fill(x0, y0, x0 + 1, y1, hi);
-        g.fill(x0, y1 - 1, x1, y1, lo);
-        g.fill(x1 - 1, y0, x1, y1, lo);
+        g.fill(r.x() + 1, r.y(), r.right() - 1, r.bottom(), 0xFF08080A);          // 键座
+        g.fill(r.x(), r.y() + 1, r.right(), r.bottom() - 1, 0xFF08080A);
+        g.fillGradient(x0, y0 + 1, x1, y1 - 1, 0xFF000000 | PanelView.shade(face & 0xFFFFFF, 1.1f), 0xFF000000 | PanelView.shade(face & 0xFFFFFF, 0.86f));
+        g.fill(x0 + 1, y0, x1 - 1, y0 + 1, hi);
+        g.fill(x0 + 1, y1 - 1, x1 - 1, y1, lo);
         for (int j = 0; j < glyph.length; j++) {
             for (int i = 0; i < glyph[j].length(); i++) {
                 if (glyph[j].charAt(i) == '1') g.fill(r.x() + gx + i, r.y() + 3 + j, r.x() + gx + i + 1, r.y() + 4 + j, ink);

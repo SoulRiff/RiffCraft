@@ -30,7 +30,8 @@ import java.util.function.Function;
 public final class PartModels {
     private PartModels() {}
 
-    private static final String DIR = "models/part";
+    /** part：方块实体画的部件；icon：物品栏图标（{@link ItemIcons}）。 */
+    private static final List<String> DIRS = List.of("models/part", "models/icon");
     private static volatile Function<ResourceLocation, BakedModel> lookup = id -> null;
 
     /** 资源文件 &lt;ns&gt;:models/part/x.json → 模型 id &lt;ns&gt;:part/x。 */
@@ -50,9 +51,14 @@ public final class PartModels {
         return out;
     }
 
-    /** 本模组的 models/part/**.json。模型重载时由加载器调用（资源管理器已经是新的那份）。 */
+    /** 本模组的 models/part/**.json 和 models/icon/**.json。模型重载时由加载器调用（资源管理器已经是新的那份）。 */
     public static List<ResourceLocation> ids(ResourceManager rm) {
-        return ids(rm.listResources(DIR, f -> f.getNamespace().equals(RiffCraft.MODID) && f.getPath().endsWith(".json")).keySet());
+        List<ResourceLocation> files = new ArrayList<>();
+        for (String dir : DIRS)
+            files.addAll(rm.listResources(dir, f -> f.getNamespace().equals(RiffCraft.MODID) && f.getPath().endsWith(".json")).keySet());
+        List<ResourceLocation> ids = ids(files);
+        ItemIcons.setKnown(ids);
+        return ids;
     }
 
     /** 列出所有部件模型 id 交给加载器的注册器。 */

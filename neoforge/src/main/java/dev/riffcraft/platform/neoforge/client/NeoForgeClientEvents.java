@@ -13,7 +13,6 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RegisterColorHandlersEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
-import net.neoforged.neoforge.client.event.RegisterItemDecorationsEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
@@ -90,11 +89,6 @@ public final class NeoForgeClientEvents {
         }
 
         @SubscribeEvent
-        public static void itemDecorations(RegisterItemDecorationsEvent e) {
-            for (var g : ClientHooks.guitars()) e.register(g, ClientHooks::decorate);
-        }
-
-        @SubscribeEvent
         public static void guiLayers(RegisterGuiLayersEvent e) {
             e.registerAboveAll(RiffCraft.id("tuner"), ClientHooks::renderTunerHud);
             e.registerAboveAll(RiffCraft.id("record_hud"), ClientHooks::renderRecordHud);
@@ -113,6 +107,12 @@ public final class NeoForgeClientEvents {
 
     @EventBusSubscriber(modid = RiffCraft.MODID, value = Dist.CLIENT)
     public static final class GameBus {
+        @SubscribeEvent
+        public static void emptyHand(net.neoforged.neoforge.client.event.RenderHandEvent e) {
+            var player = net.minecraft.client.Minecraft.getInstance().player;
+            if (player != null && dev.riffcraft.client.render.GuitarArmPoses.hidesEmptyHand(player, e.getHand(), e.getItemStack())) e.setCanceled(true);
+        }
+
         @SubscribeEvent
         public static void tick(ClientTickEvent.Post e) {
             ClientHooks.onClientTick();

@@ -669,8 +669,8 @@ public class RecordingDeskScreen extends Screen {
         if (layout == null) return;
         SongState st = state();
         Component title = st != null && !st.song().name().isEmpty() ? Component.literal(st.song().name()) : this.title;
-        g.drawCenteredString(font, fit(title.getString(), layout.frame().w()), width / 2, layout.titleY(), 0xE8C66A);
         PanelView.drawPanel(g, panel, layout.panelX(), layout.panelY(), 1);
+        g.drawCenteredString(font, fit(title.getString(), layout.frame().w() - 28), width / 2, layout.titleY(), 0xE8C66A);
 
         boolean synced = ClockClient.SYNC.synced();
         long serverNow = synced ? ClockClient.SYNC.serverNowMs(System.nanoTime()) : 0;
@@ -746,7 +746,7 @@ public class RecordingDeskScreen extends Screen {
         Rect lamp = layout.get("lamp_input");
         if (lamp.contains(mouseX, mouseY)) {
             InputStatus in = input();
-            g.renderTooltip(font, in.device() ? tr("input_on_hint") : Component.translatable(InputStatus.HINT), mouseX, mouseY);
+            g.renderTooltip(font, in.device() ? tr("input_on_hint") : Component.translatable(InputStatus.HINT, dev.riffcraft.client.KeyHints.audioSettings()), mouseX, mouseY);
         }
     }
 

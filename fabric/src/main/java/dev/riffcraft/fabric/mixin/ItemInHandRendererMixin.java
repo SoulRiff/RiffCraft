@@ -29,6 +29,10 @@ public abstract class ItemInHandRendererMixin {
     private void riffcraft$guitarHandTransform(AbstractClientPlayer player, float partialTicks, float pitch, InteractionHand hand,
                                                float swingProgress, ItemStack stack, float equippedProgress, PoseStack pose,
                                                MultiBufferSource buffer, int light, CallbackInfo ci) {
+        if (GuitarArmPoses.hidesEmptyHand(player, hand, stack)) {
+            ci.cancel();
+            return;
+        }
         boolean guitar = stack.getItem() instanceof GuitarItem;
         if (!(guitar || stack.getItem() instanceof PickItem) || player.isScoping()) return;
         var local = Minecraft.getInstance().player;

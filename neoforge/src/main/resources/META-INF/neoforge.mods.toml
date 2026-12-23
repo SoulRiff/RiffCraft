@@ -13,6 +13,9 @@ description='''
 Plug your audio interface into Minecraft: guitars, amp stacks, pedals and pedalboards.
 '''
 
+[[mixins]]
+config="riffcraft.neoforge.mixins.json"
+
 [[dependencies.riffcraft]]
 modId="neoforge"
 type="required"

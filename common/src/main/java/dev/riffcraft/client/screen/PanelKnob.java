@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 
 /** 面板上的旋钮：上下拖动转动、滚轮微调、双击恢复缺省；悬停显示 0–10 读数。 */
 public class PanelKnob extends AbstractWidget {
+    private final PanelLayout layout;
     private final PanelLayout.Knob knob;
     private final int px, py, s;
     private final float def;
@@ -20,9 +21,10 @@ public class PanelKnob extends AbstractWidget {
     private float value;
     private long lastClick;
 
-    public PanelKnob(PanelLayout.Knob knob, int panelX, int panelY, int scale, Component label, float value, float def, Consumer<Float> onChange) {
+    public PanelKnob(PanelLayout layout, PanelLayout.Knob knob, int panelX, int panelY, int scale, Component label, float value, float def, Consumer<Float> onChange) {
         super(panelX + (int) ((knob.u() - knob.r() - 1) * scale), panelY + (int) ((knob.v() - knob.r() - 1) * scale),
                 (int) ((knob.r() + 1) * 2 * scale), (int) ((knob.r() + 1) * 2 * scale), label);
+        this.layout = layout;
         this.knob = knob;
         this.px = panelX;
         this.py = panelY;
@@ -64,7 +66,7 @@ public class PanelKnob extends AbstractWidget {
 
     @Override
     protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float pt) {
-        PanelView.drawKnob(g, knob, value, px, py, s, isHoveredOrFocused());
+        PanelView.drawKnob(g, layout, knob, value, px, py, s, isHoveredOrFocused());
         if (isHovered()) {
             g.renderTooltip(net.minecraft.client.Minecraft.getInstance().font,
                     label.copy().append(": " + KnobMath.dial(value)), mouseX, mouseY);

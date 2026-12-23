@@ -108,7 +108,8 @@ public class SetupWizardScreen extends Screen {
             case DONE -> {
                 rows = new ArrayList<>();
                 for (int i = 0; i < 3; i++) {
-                    rows.add(font.split(Component.translatable("gui.riffcraft.wizard.done.row" + i), W - SetupWizardLayout.ICON_W));
+                    rows.add(font.split(Component.translatable("gui.riffcraft.wizard.done.row" + i,
+                            dev.riffcraft.client.KeyHints.advancements()), W - SetupWizardLayout.ICON_W));
                 }
             }
             default -> { }

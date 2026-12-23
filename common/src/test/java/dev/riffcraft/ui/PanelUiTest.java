@@ -40,6 +40,36 @@ class PanelUiTest {
     }
 
     @Test
+    void guiArtIsOptional() {
+        PanelLayout old = PanelLayout.parse(SAMPLE);
+        assertNull(old.gui(), "addon panels without art keep the old look");
+        assertEquals(120, old.viewW());
+        assertEquals(0, old.viewX());
+        PanelLayout p = PanelLayout.parse(SAMPLE + "gui riffcraft:gui/panels/x 392 200 132 76 6 12 -1\nframes 0 76 28 14 41 2\n");
+        assertEquals("riffcraft:gui/panels/x", p.gui().texture());
+        assertEquals(132, p.viewW());
+        assertEquals(76, p.viewH());
+        assertEquals(6, p.viewX());
+        assertEquals(12, p.viewY());
+        assertEquals(-1, p.gui().onX());
+        assertEquals(28, p.gui().side());
+        assertEquals(41, p.gui().count());
+        assertEquals(2, p.gui().density());
+        assertEquals(0, PanelLayout.parse(SAMPLE + "gui a:b 10 10 8 8 0 0 -1\n").gui().count(), "no knobs, no frames");
+        assertNull(PanelLayout.parse(SAMPLE + "gui a:b 0 10 8 8 0 0 -1\n"));
+        assertNull(PanelLayout.parse(SAMPLE + "gui a:b 10 10 8 8 0 0 -1\nframes 0 0 0 0 0 0\n"));
+    }
+
+    @Test
+    void knobFrames() {
+        assertEquals(0, KnobMath.frame(0f, 41));
+        assertEquals(20, KnobMath.frame(0.5f, 41));
+        assertEquals(40, KnobMath.frame(1f, 41));
+        assertEquals(40, KnobMath.frame(9f, 41));
+        assertEquals(0, KnobMath.frame(Float.NaN, 41));
+    }
+
+    @Test
     void badInputGivesNull() {
         assertNull(PanelLayout.parse(""));
         assertNull(PanelLayout.parse("crop 0 0 10 10\n"));           // 没有贴图

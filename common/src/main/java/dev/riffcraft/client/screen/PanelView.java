@@ -3,6 +3,7 @@ package dev.riffcraft.client.screen;
 import dev.riffcraft.RiffCraft;
 import dev.riffcraft.ui.KnobMath;
 import dev.riffcraft.ui.PanelLayout;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
@@ -48,9 +49,96 @@ public final class PanelView {
         return ResourceLocation.fromNamespaceAndPath(id.getNamespace(), "textures/" + id.getPath() + ".png");
     }
 
-    public static void drawPanel(GuiGraphics g, PanelLayout p, int x, int y, int s) {
-        g.fill(x - s, y - s, x + (p.cropW() + 1) * s, y + (p.cropH() + 1) * s, 0xFF0A0A0A);   // 一圈暗边
-        g.blit(textureOf(p), x, y, p.cropW() * s, p.cropH() * s, p.cropX(), p.cropY(), p.cropW(), p.cropH(), p.texW(), p.texH());
+    /** 界面共用的几种颜色：卡片底、金色标题、正文、次要文字、窗口玻璃。 */
+    public static final int CARD = 0x1B1D22, GOLD = 0xE8C66A, INK = 0xE6E6E0, INK_DIM = 0x8E9098, GLASS = 0x0C0E12;
+
+    private static ResourceLocation texture(String ref) {
+        ResourceLocation id = ResourceLocation.parse(ref);
+        return ResourceLocation.fromNamespaceAndPath(id.getNamespace(), "textures/" + id.getPath() + ".png");
+    }
+
+    public static void drawPanel(GuiGraphics g, PanelLayout p, int x, int y, int s) { drawPanel(g, p, x, y, s, false); }
+
+    /** 面板原点画在 (x, y)。有实物底图时画整台机身（连同它的投影），on = 用"开灯"那一版；没有时画面板贴图加一圈暗边。 */
+    public static void drawPanel(GuiGraphics g, PanelLayout p, int x, int y, int s, boolean on) {
+        PanelLayout.Gui a = p.gui();
+        if (a == null) {
+            g.fill(x - s, y - s, x + (p.cropW() + 1) * s, y + (p.cropH() + 1) * s, 0xFF0A0A0A);   // 一圈暗边
+            g.blit(textureOf(p), x, y, p.cropW() * s, p.cropH() * s, p.cropX(), p.cropY(), p.cropW(), p.cropH(), p.texW(), p.texH());
+            return;
+        }
+        int x0 = x - a.ox() * s, y0 = y - a.oy() * s, u = on && a.onX() >= 0 ? a.onX() : 0;
+        ResourceLocation tex = texture(a.texture());
+        RenderSystem.enableBlend();
+        for (int k = 2; k >= 1; k--) {       // 投影：同一个轮廓涂黑，往右下错开两层
+            g.setColor(0f, 0f, 0f, 0.28f);
+            g.blit(tex, x0 + k * s, y0 + (k + 1) * s, a.w() * s, a.h() * s, u, 0, a.w(), a.h(), a.texW(), a.texH());
+        }
+        g.setColor(1f, 1f, 1f, 1f);
+        g.blit(tex, x0, y0, a.w() * s, a.h() * s, u, 0, a.w(), a.h(), a.texW(), a.texH());
+        RenderSystem.disableBlend();
+    }
+
+    /** 旋钮：有渲染好的帧就按读数取一帧（指针转、高光不转）；悬停时外圈的刻度点亮到当前读数。 */
+    public static void drawKnob(GuiGraphics g, PanelLayout p, PanelLayout.Knob k, float value, int x, int y, int s, boolean hover) {
+        PanelLayout.Gui a = p == null ? null : p.gui();
+        if (a == null || a.count() == 0) {
+            drawKnob(g, k, value, x, y, s, hover);
+            return;
+        }
+        int n = KnobMath.frame(value, a.count());
+        float size = a.side() * s / (float) a.density();
+        int x0 = Math.round(x + k.u() * s - size / 2), y0 = Math.round(y + k.v() * s - size / 2);
+        RenderSystem.enableBlend();
+        g.blit(texture(a.texture()), x0, y0, Math.round(size), Math.round(size), a.frameX() + n % a.cols() * a.side(),
+                a.frameY() + n / a.cols() * a.side(), a.side(), a.side(), a.texW(), a.texH());
+        RenderSystem.disableBlend();
+        if (!hover) return;
+        int lit = Math.round(KnobMath.sanitize(value) * 10);
+        for (int i = 0; i <= 10; i++) {
+            double b = Math.toRadians(-135 + 27 * i);
+            int cx = Math.round((float) (x + (k.u() + Math.sin(b) * (k.r() + 1.6f)) * s)), cy = Math.round((float) (y + (k.v() - Math.cos(b) * (k.r() + 1.6f)) * s));
+            int h = Math.max(1, s / 2);
+            g.fill(cx - h, cy - h, cx + h, cy + h, i <= lit ? 0xFF000000 | GOLD : 0xC0303238);
+        }
+    }
+
+    /** 参数卡 / 铭牌条：深色金属底，上沿亮、下沿暗，四角缺一像素，下面一层影子。 */
+    public static void card(GuiGraphics g, RecordingDeskLayout.Rect r) {
+        g.fill(r.x() + 2, r.y() + 3, r.right() + 2, r.bottom() + 3, 0x48000000);
+        g.fill(r.x() + 1, r.y(), r.right() - 1, r.bottom(), 0xFF08080A);
+        g.fill(r.x(), r.y() + 1, r.right(), r.bottom() - 1, 0xFF08080A);
+        g.fillGradient(r.x() + 1, r.y() + 1, r.right() - 1, r.bottom() - 1, 0xFF000000 | shade(CARD, 1.25f), 0xFF000000 | shade(CARD, 0.85f));
+        g.fill(r.x() + 2, r.y() + 1, r.right() - 2, r.y() + 2, 0xFF000000 | shade(CARD, 2f));
+        g.fill(r.x() + 1, r.y() + 2, r.x() + 2, r.bottom() - 2, 0xFF000000 | shade(CARD, 1.6f));
+    }
+
+    /** 读数条：凹槽 + 亮到 value 的一段（0..1），右端一格更亮。 */
+    public static void bar(GuiGraphics g, int x, int y, int w, float value, int rgb) {
+        g.fill(x, y, x + w, y + 3, 0xFF08090B);
+        g.fill(x, y + 3, x + w, y + 4, 0xFF000000 | shade(CARD, 1.8f));
+        int on = Math.round((w - 2) * KnobMath.sanitize(value));
+        if (on <= 0) return;
+        g.fill(x + 1, y + 1, x + 1 + on, y + 2, 0xFF000000 | rgb);
+        g.fill(x + on, y, x + 1 + on, y + 3, 0xFF000000 | shade(rgb, 1.35f));
+    }
+
+    /** 键帽：一圈暗缝里凸起的一块，上半略亮，上沿高光、下沿阴影，四角缺一像素。 */
+    public static void keyCap(GuiGraphics g, RecordingDeskLayout.Rect r, int rgb) {
+        int x0 = r.x(), y0 = r.y(), x1 = r.right(), y1 = r.bottom();
+        g.fill(x0 + 1, y0, x1 - 1, y1, 0xFF08080A);
+        g.fill(x0, y0 + 1, x1, y1 - 1, 0xFF08080A);
+        g.fillGradient(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 0xFF000000 | shade(rgb, 1.12f), 0xFF000000 | shade(rgb, 0.85f));
+        g.fill(x0 + 2, y0 + 1, x1 - 2, y0 + 2, 0xFF000000 | shade(rgb, 1.55f));
+        g.fill(x0 + 1, y1 - 2, x1 - 1, y1 - 1, 0xFF000000 | shade(rgb, 0.55f));
+    }
+
+    /** 物品格：凹进去的一格（18 × 18，物品画在里面 16 × 16）。 */
+    public static void slot(GuiGraphics g, int x, int y) {
+        g.fill(x, y, x + 18, y + 18, 0xFF0A0B0D);
+        g.fill(x + 1, y + 17, x + 18, y + 18, 0xFF000000 | shade(CARD, 2.1f));
+        g.fill(x + 17, y + 1, x + 18, y + 18, 0xFF000000 | shade(CARD, 2.1f));
+        g.fillGradient(x + 1, y + 1, x + 17, y + 17, 0xFF101216, 0xFF1D2026);
     }
 
     /** 旋钮：像素圆盘（外圈略暗）+ 指针 + 11 个刻度点。 */
@@ -179,19 +267,22 @@ public final class PanelView {
     /** 指示灯（GUI 矩形）：亮时填亮色并加一圈半透明光晕；灭时什么都不画（灯座的暗色在面板贴图里）。 */
     public static void lamp(GuiGraphics g, RecordingDeskLayout.Rect r, boolean on, int argb) {
         if (!on) return;
-        g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0x50000000 | (argb & 0xFFFFFF));
+        int halo = argb & 0xFFFFFF;                                  // 光晕两层：里浓外淡，不要角
+        g.fill(r.x() - 1, r.y() - 1, r.right() + 1, r.bottom() + 1, 0x60000000 | halo);
+        g.fill(r.x() - 2, r.y(), r.right() + 2, r.bottom(), 0x28000000 | halo);
+        g.fill(r.x(), r.y() - 2, r.right(), r.bottom() + 2, 0x28000000 | halo);
         g.fill(r.x(), r.y(), r.right(), r.bottom(), argb);
         g.fill(r.x(), r.y(), r.x() + 1, r.y() + 1, 0xFFFFFFFF);     // 一点高光
     }
 
-    /** 凸起的像素块（抽屉项、菜单项的底）：填色 + 上左亮、下右暗的 1 像素倒角。 */
+    /** 凸起的像素块（抽屉项、菜单项的底）：上半略亮、下半略暗，上沿高光、下沿阴影，四角缺一像素。 */
     public static void bevel(GuiGraphics g, RecordingDeskLayout.Rect r, int rgb) {
-        g.fill(r.x(), r.y(), r.right(), r.bottom(), 0xFF000000 | rgb);
-        int hi = 0xFF000000 | shade(rgb, 1.3f), lo = 0xFF000000 | shade(rgb, 0.6f);
-        g.fill(r.x(), r.y(), r.right(), r.y() + 1, hi);
-        g.fill(r.x(), r.y(), r.x() + 1, r.bottom(), hi);
-        g.fill(r.x(), r.bottom() - 1, r.right(), r.bottom(), lo);
-        g.fill(r.right() - 1, r.y(), r.right(), r.bottom(), lo);
+        int x0 = r.x(), y0 = r.y(), x1 = r.right(), y1 = r.bottom();
+        g.fillGradient(x0, y0 + 1, x1, y1 - 1, 0xFF000000 | shade(rgb, 1.1f), 0xFF000000 | shade(rgb, 0.86f));
+        g.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0xFF000000 | shade(rgb, 1.5f));
+        g.fill(x0, y0 + 1, x0 + 1, y1 - 1, 0xFF000000 | shade(rgb, 1.2f));
+        g.fill(x1 - 1, y0 + 1, x1, y1 - 1, 0xFF000000 | shade(rgb, 0.65f));
+        g.fill(x0 + 1, y1 - 1, x1 - 1, y1, 0xFF000000 | shade(rgb, 0.5f));
     }
 
     /** 凹进去的显示窗（输入框、列表）：深色玻璃 + 上左暗、下右亮的 1 像素边。 */

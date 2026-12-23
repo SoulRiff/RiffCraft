@@ -66,6 +66,7 @@ public final class TestHooks {
         if (finished || mc.player == null || mc.getConnection() == null) return;
         ticks++;
         if (CFG.sender()) senderTick(mc);
+        if (ModelShots.ENABLED) ModelShots.tick(mc);
         boolean deskDone = CFG.deskSmoke() && DeskSmoke.tick(mc);
         boolean shotsDone = CFG.shotsSmoke() && ScreenShots.tick(mc);
         logBackends(mc);

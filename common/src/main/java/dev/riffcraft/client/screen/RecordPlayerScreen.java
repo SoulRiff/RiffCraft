@@ -32,7 +32,7 @@ public class RecordPlayerScreen extends Screen {
     /** 截图夹具（{@code test/ScreenShots}）：固定的唱片状态和选中的音轨。平时为 null。 */
     public record Fixture(SongState state, int selectedTrack) {}
 
-    static final int W = 200, H = 128, ROWS = 6, ROW_H = 14, HEAD_H = 18, BAR_H = 12;
+    static final int W = 200, H = 128, ROWS = 6, ROW_H = 14, HEAD_H = 19, BAR_H = 12;   // 和 tools/gen_gui_devices.py 的 player() 一致
     private static final int INK = 0xE2E2DC, INK_DIM = 0x8A8C92, GOLD = 0xE8C66A, GLASS = 0x0C1014, FACE = 0x2A2B30;
 
     private final BlockPos pos;
@@ -42,6 +42,7 @@ public class RecordPlayerScreen extends Screen {
     private UUID selected;
     private boolean selectedFromFixture;
     private Rect panel, list;
+    private dev.riffcraft.ui.PanelLayout art;
     private final Map<String, PanelKey> moveKeys = new LinkedHashMap<>();
     private PanelKey reset, eject;
 
@@ -72,9 +73,10 @@ public class RecordPlayerScreen extends Screen {
     @Override
     protected void init() {
         int x0 = (width - W) / 2, y0 = (height - H + RecordingDeskLayout.TITLE_H) / 2;
+        art = PanelView.load("record_player");
         panel = new Rect(x0, y0, W, H);
-        list = new Rect(x0 + 6, y0 + HEAD_H, W - 12, ROWS * ROW_H);
-        int barY = list.bottom() + 4;
+        list = new Rect(x0 + 6, y0 + HEAD_H, W - 12, ROWS * ROW_H + 2);
+        int barY = list.bottom() + 5;
         moveKeys.clear();
         for (var e : MoveKeys.row(x0 + 6, barY, BAR_H).entrySet()) {
             int[] d = MoveKeys.MOVES.get(e.getKey());
@@ -141,12 +143,14 @@ public class RecordPlayerScreen extends Screen {
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float pt) {
         renderTransparentBackground(g);
         if (panel == null) return;
-        g.drawCenteredString(font, title, width / 2, panel.y() - RecordingDeskLayout.TITLE_H, GOLD);
-        g.fill(panel.x() - 1, panel.y() - 1, panel.right() + 1, panel.bottom() + 1, 0xFF0A0A0A);
-        g.fill(panel.x(), panel.y(), panel.right(), panel.bottom(), 0xFF000000 | FACE);
+        if (art != null) PanelView.drawPanel(g, art, panel.x(), panel.y(), 1);
+        else {
+            g.fill(panel.x(), panel.y(), panel.right(), panel.bottom(), 0xFF000000 | FACE);      // 底图缺了也能用
+            PanelView.well(g, list, GLASS, FACE);
+        }
+        g.drawCenteredString(font, title, width / 2, panel.y() - RecordingDeskLayout.TITLE_H - 1, GOLD);
         SongState st = state();
         drawHead(g, st);
-        PanelView.well(g, list, GLASS, FACE);
         if (st == null) {
             g.drawCenteredString(font, tr(holdsDisc() ? "disc_unreadable" : "no_disc"), list.x() + list.w() / 2, list.y() + list.h() / 2 - 4, INK_DIM);
         } else {
@@ -163,8 +167,8 @@ public class RecordPlayerScreen extends Screen {
         int pages = Math.max(1, (song.tracks().size() + ROWS - 1) / ROWS);
         String tracks = tr("tracks", song.tracks().size()).getString() + (pages > 1 ? "  " + (page + 1) + "/" + pages : "");
         String name = song.name().isEmpty() ? Component.translatable("tooltip.riffcraft.master_disc.untitled").getString() : song.name();
-        g.drawString(font, fit(name, W - 12 - font.width(tracks) - 6), panel.x() + 6, panel.y() + 5, INK, false);
-        g.drawString(font, tracks, panel.right() - 6 - font.width(tracks), panel.y() + 5, INK_DIM, false);
+        g.drawString(font, fit(name, W - 22 - font.width(tracks) - 6), panel.x() + 11, panel.y() + 6, GOLD, false);
+        g.drawString(font, tracks, panel.right() - 11 - font.width(tracks), panel.y() + 6, INK_DIM, false);
     }
 
     private void drawRows(GuiGraphics g, SongState st, int mouseX, int mouseY) {
@@ -173,15 +177,19 @@ public class RecordPlayerScreen extends Screen {
             int idx = page * ROWS + i;
             Rect row = rowRect(i);
             if (idx >= song.tracks().size()) {
-                g.drawString(font, Integer.toString(idx + 1), row.x() + 4, row.y() + 3, 0x5A5C62, false);
+                g.drawString(font, Integer.toString(idx + 1), row.x() + 6, row.y() + 3, 0x44464C, false);
                 continue;
             }
             TrackMeta t = song.tracks().get(idx);
-            if (t.id().equals(selected)) g.renderOutline(row.x(), row.y(), row.w(), row.h(), 0xFF000000 | GOLD);
-            PlayerFaceRenderer.draw(g, skin(t.recorder()), row.x() + 3, row.y() + 3, 8);
+            if (i % 2 == 1) g.fill(row.x(), row.y(), row.right(), row.bottom(), 0x10FFFFFF);
+            if (t.id().equals(selected)) {
+                g.fill(row.x(), row.y(), row.right(), row.bottom(), 0x30E8C66A);
+                g.fill(row.x(), row.y(), row.x() + 2, row.bottom(), 0xFF000000 | GOLD);
+            } else if (row.contains(mouseX, mouseY)) g.fill(row.x(), row.y(), row.right(), row.bottom(), 0x18FFFFFF);
+            PlayerFaceRenderer.draw(g, skin(t.recorder()), row.x() + 5, row.y() + 3, 8);
             String who = DeskStatus.nameOf(song, t.recorder(), this::onlineName);
             boolean moved = PlayerOffsetsClient.get(pos).containsKey(t.id());
-            g.drawString(font, fit(who, row.w() - 30), row.x() + 14, row.y() + 3, INK, false);
+            g.drawString(font, fit(who, row.w() - 30), row.x() + 17, row.y() + 3, INK, false);
             if (moved) g.drawString(font, "*", row.right() - 8, row.y() + 3, GOLD, false);
         }
     }
@@ -191,7 +199,7 @@ public class RecordPlayerScreen extends Screen {
     private void drawTextKey(GuiGraphics g, PanelKey k) {
         if (!k.visible) return;
         Rect r = new Rect(k.getX(), k.getY(), k.getWidth(), k.getHeight());
-        PanelView.bevel(g, r, 0x5A5C64);
+        PanelView.keyCap(g, r, k == eject ? 0x8A3A34 : 0x565962);
         String text = fit(k.getMessage().getString(), r.w() - 4);
         g.drawString(font, text, r.x() + (r.w() - font.width(text)) / 2, r.y() + 2, INK, false);
     }

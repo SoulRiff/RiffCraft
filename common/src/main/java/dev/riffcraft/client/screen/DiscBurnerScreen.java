@@ -114,7 +114,7 @@ public class DiscBurnerScreen extends Screen {
     private void pressExport() {
         if (!canExport()) return;
         DiscDownloads d = DiscDownloads.client();
-        if (d != null) d.expect();   // 只接收这次请求换来的传输
+        if (d != null) d.expect(maxFileBytes());   // 只接收这次请求换来的传输
         send(new DiscPayloads.DiscExportRequest(pos));
     }
 
@@ -295,8 +295,8 @@ public class DiscBurnerScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float pt) {
         renderBackground(g, mouseX, mouseY, pt);
         if (layout == null) return;
-        g.drawCenteredString(font, title, width / 2, layout.titleY(), 0xE8C66A);
         PanelView.drawPanel(g, panel, layout.panelX(), layout.panelY(), 1);
+        g.drawCenteredString(font, title, width / 2, layout.titleY(), 0xE8C66A);
         drawStatus(g);
         drawList(g);
         drawDisc(g);
