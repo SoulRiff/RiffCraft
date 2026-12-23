@@ -155,7 +155,6 @@ Windows 默认走原生 WASAPI（"后端：自动"）。USB 声卡 + 独占模�
 | [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | 技术架构、音频引擎、移植到其他版本 / 加载器的清单、踩过的坑 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献的规则和测试命令 |
 | [CREDITS.md](CREDITS.md) | 素材来源和许可证 |
-| `docs/superpowers/` | 各期设计文档和实施计划 |
 
 ## 许可证
 
