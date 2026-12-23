@@ -291,11 +291,9 @@ class Surf:
     def images(self):
         w, h = self.w, self.h
         c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        n = Image.new("RGBA", (w, h), (128, 128, 255, 0))
+        n = Image.new("RGBA", (w, h), (128, 128, 255, 255))        # alpha 是高度，一律 255（表面），见 pbr.py
         s = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         cp, np_, sp = c.load(), n.load(), s.load()
-        live = [z for z, r in zip(self.z, self.rgb) if r]
-        top = max(live) if live else 0
 
         def H(x, y, d):
             if 0 <= x < w and 0 <= y < h and self.rgb[y * w + x]:
@@ -313,7 +311,7 @@ class Surf:
                 ln = math.sqrt(gx * gx + gy * gy + 1)
                 cp[x, y] = self.rgb[i] + (255,)
                 np_[x, y] = (_clamp((-gx / ln * 0.5 + 0.5) * 255), _clamp((-gy / ln * 0.5 + 0.5) * 255),
-                             self.ao[i], max(1, _clamp(255 - (top - z) * 14)))
+                             self.ao[i], 255)
                 sp[x, y] = self.spec[i]
         return c, n, s
 

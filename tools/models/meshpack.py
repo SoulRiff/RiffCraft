@@ -57,7 +57,7 @@ class Sheet:
         self.size, self.parts = size, parts                          # size：(宽, 高)；parts：[(Surf, 源矩形, 目标左上角)]
 
     def images(self):
-        out = [Image.new("RGBA", self.size, c) for c in ((0, 0, 0, 0), (128, 128, 255, 0), (0, 0, 0, 0))]
+        out = [Image.new("RGBA", self.size, c) for c in ((0, 0, 0, 0), (128, 128, 255, 255), (0, 0, 0, 0))]
         for surf, box, at in self.parts:
             for o, im in zip(out, surf.images()):
                 o.paste(im.crop(box), at)

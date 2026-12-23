@@ -62,6 +62,15 @@ class EveryModel(unittest.TestCase):
     def setUpClass(cls):
         cls.models = dict(models())
 
+    def test_no_parallax_depth(self):
+        """法线图的 alpha 是高度：任何一处小于 255，开视差的光影就会把那块拉成墙。凹凸由真实几何和法线表现。"""
+        root, deep = os.path.join(A, "textures"), []
+        for d, _, files in os.walk(root):
+            for name in files:
+                if name.endswith("_n.png") and Image.open(os.path.join(d, name)).convert("RGBA").getchannel("A").getextrema() != (255, 255):
+                    deep.append(os.path.relpath(os.path.join(d, name), root))
+        self.assertEqual(deep, [])
+
     def test_every_texture_has_light_maps(self):
         self.assertGreater(len(self.models), 400)
         bad = {(k, r) for k, m in self.models.items() for r in refs(m) if not maps(r)[0]}

@@ -23,15 +23,16 @@ class PbrModuleTest(unittest.TestCase):
         self.assertEqual(b, 255)
         self.assertEqual(a, 255)        # LabPBR：255 = 表面不下陷（POM）
 
-    def test_height_top_is_surface(self):
+    def test_height_is_always_the_surface(self):
+        """视差（POM）按 alpha 往里凹：高低差和透明像素都不能写进去，否则琴弦、唱片标签会被拉成墙。"""
         img = solid(8, 8)
+        img.putpixel((2, 2), (0, 0, 0, 0))
         cv = pbr.PbrCanvas(img.size)
         for y in range(8):
             for x in range(8):
                 cv.set(x, y, "gloss", 64 if x < 4 else 192)
         n, _ = pbr.maps(img, cv)
-        self.assertEqual(n.getpixel((7, 4))[3], 255)
-        self.assertEqual(n.getpixel((0, 4))[3], 127)
+        self.assertEqual(n.getchannel("A").getextrema(), (255, 255))
 
     def test_step_makes_bevel(self):
         img = solid(8, 8)
@@ -59,7 +60,7 @@ class PbrModuleTest(unittest.TestCase):
         cv.fill("gloss")
         n, s = pbr.maps(img, cv)
         self.assertEqual(s.getpixel((0, 0))[3], 0)
-        self.assertEqual(n.getpixel((0, 0))[3], 0)
+        self.assertEqual(n.getpixel((0, 0))[3], 255)     # 高度：透明处也是表面
 
     def test_sizes_and_modes(self):
         img = solid(5, 3)
