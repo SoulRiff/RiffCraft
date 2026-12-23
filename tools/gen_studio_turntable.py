@@ -600,6 +600,8 @@ def lamp_elements(on, plate):
 
     if on:
         # 频闪灯打在台面上的光、打在唱盘侧面上的频闪点
+        # (半径比例, 染色, 明暗)：整片按满亮度画，所以越往外要暗一点、但保持橙色，夜里才像光慢慢散掉
+        HALO = ((0.26, 1.0, 1.0), (0.40, 0.92, 0.97), (0.54, 0.84, 0.92), (0.68, 0.78, 0.86), (0.82, 0.74, 0.78))
         def halo(s, x, y, cx, cz, r, col, strength):
             u, v = _q(cx, cz)
             R = int(r * 8)
@@ -607,15 +609,17 @@ def lamp_elements(on, plate):
                 for i in range(2 * R):
                     pu, pv = u - R + i, v - R + j
                     d = math.hypot(i + 0.5 - R, j + 0.5 - R)
-                    if d >= R or not (0 <= pu < 128 and 0 <= pv < 128) or plate.rgb[pv * 128 + pu] is None:
+                    if d >= R * HALO[-1][0] or not (0 <= pu < 128 and 0 <= pv < 128) or plate.rgb[pv * 128 + pu] is None:
                         continue
                     if math.hypot((16 - (pu + 0.5) / 8) - CX, (ZB - (pv + 0.5) / 8) - CZ) < PR:     # 唱盘底下不照
                         continue
+                    if d >= R * 0.68 and (i + j) % 2:      # 最外一圈隔点画，露出下面的台面
+                        continue
                     a, b = pv * 128 + pu, (y + j) * s.w + x + i
-                    f = strength * (1.0 if d < R * 0.45 else 0.62 if d < R * 0.72 else 0.3)
-                    s.rgb[b] = S.mix(plate.rgb[a], col, f)
+                    f, dim = next((strength * v, m) for t, v, m in HALO if d < R * t)
+                    s.rgb[b] = S.mix((0, 0, 0), S.mix(plate.rgb[a], col, f), dim)
                     s.z[b], s.slope[b], s.ao[b] = plate.z[a], plate.slope[a], plate.ao[a]
-                    s.spec[b] = (plate.spec[a][0], 12, 0, int(120 * f))
+                    s.spec[b] = (plate.spec[a][0], 12, 0, int(60 * f * dim))
         spill = K.Kit(128, "spill")
         spots = (("strobe_spill", LAMP, 1.6, ORANGE, 0.72), ("target_spill", (tx + 0.25, tz + 0.25), 1.0, AMBER, 0.6))
         for n, (name, (cx, cz), r, col, f) in enumerate(spots):

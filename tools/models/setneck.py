@@ -117,7 +117,7 @@ def finish(body, color, face):
         lit, low = S.mix(base, (255, 214, 200), 0.13), S.mix(base, (40, 6, 26), 0.26)
         if G._lum(base) > 200:                                       # 白漆：暗部是暖灰，不往红里走；亮部已经到顶
             lit, low = S.mix(base, (255, 254, 248), 0.5), S.mix(base, (112, 98, 80), 0.20)
-    f0 = 24 if opt["top"] == "gold" else 20 if opt["top"] == "candy" else 4 if dark else 11
+    f0 = 24 if opt["top"] == "gold" else 20 if opt["top"] == "candy" else 11     # 漆的反射率与颜色无关：黑漆也是 11（约 4%），压低了光影下就不像亮漆
     m_ = S.Mat(None, 238, f0, colors=[low, low, low, base, lit, lit, lit])
     out = {"mats": [m_], "bright": [S.Mat(lit if dark else lifted(base), 238, f0)], "edge": w_mat or m_, "neck": w_mat or m_, "quiet": 0, "grain": False}
     if w_mat:                                                        # 只喷面板：侧面、背面、琴颈是桃花心木

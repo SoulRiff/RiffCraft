@@ -480,7 +480,7 @@ SPECS.update({
 })
 # 样品以外的配色：只写和样品不一样的地方。形状一律不变，换的是漆、木头和随漆色搭配的塑料件
 _GLOSS, _BROWN = {"top": "gloss"}, (112, 62, 38)
-_BLACK_LACQUER = S.Mat((26, 26, 30), 238, 4)
+_BLACK_LACQUER = S.Mat((26, 26, 30), 238, 11)
 _GUARD_DARK = {"guard_part": {"rgb": (30, 30, 34), "ply": [(_IVORY, 1)]}}                    # 白琴配黑护板：边上露一线白
 VARIANTS = {
     "lespole_std": {"honey_burst": {"finish": {"top": "burst_flame", "back": _BROWN, "rim": (84, 36, 12)}},
@@ -955,7 +955,7 @@ class Body:
             second, mid = G._rgb(color["second"]), self.spec["burst"]["mid"]
             cols = [S.mix(second, (110, 64, 58), 0.16), S.mix(second, mid, 0.42), S.mix(mid, base, 0.12), S.mix(mid, base, 0.52),
                     base, S.mix(base, (255, 214, 120), 0.42)]
-            mats = [S.Mat(c, 236, 11 if k > 1 else 4, 0, ash if k > 1 else S.p_flat, 0.85 if k > 1 else 1.1) for k, c in enumerate(cols)]   # 最外两环漆不透明，看不见木纹
+            mats = [S.Mat(c, 236, 11, 0, ash if k > 1 else S.p_flat, 0.85 if k > 1 else 1.1) for k, c in enumerate(cols)]   # 最外两环漆不透明，看不见木纹
             # 外两环是不透明的黑漆：台阶立面不提亮，不然会描出一道道棕边
             return {"mats": mats, "bright": [m_ if k < 2 else warm(m_) for k, m_ in enumerate(mats)], "edge": mats[0], "quiet": 2, "grain": True}
         if color["id"] == "natural":                                 # 目录：缎面原木
@@ -968,7 +968,7 @@ class Body:
         base = S.mix(base, (92, 88, 104), 0.05) if G._lum(base) < 40 else base       # 黑漆只抬一点点，和五金的黑分得开
         step = lambda t: S.mix(base, (235, 236, 246) if t > 0 else (30, 24, 44), abs(t))                  # 三级平涂：背光的边、平面、切角坡面
         cols = [step(t) for t in ((0, 0, 0, 0, 0.022, 0.022, 0.022) if dark else (-0.09, -0.09, -0.09, 0, 0.065, 0.065, 0.065))]
-        m_ = S.Mat(None, 236, 4 if dark else 11, 0, S.p_pearl if "pearl" in color["id"] else S.p_flat, colors=cols)
+        m_ = S.Mat(None, 236, 11, 0, S.p_pearl if "pearl" in color["id"] else S.p_flat, colors=cols)
         lift = S.Mat(step(0.03 if dark else 0.10), 236, m_.f0)
         return {"mats": [m_], "bright": [lift], "edge": m_, "quiet": 1 if dark else 0, "grain": False}
 
