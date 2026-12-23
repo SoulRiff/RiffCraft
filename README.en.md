@@ -9,9 +9,17 @@
 
 [中文](README.md) · English
 
-| Head + 4x12 cabinets | Pedalboard | Guitars |
+![A stage with guitars, combo amps, two heads on 4x12 cabinets and a pedalboard](docs/images/stage.jpg)
+
+| Pedalboard | Guitars | Recording desk, record player, disc burner |
 |:---:|:---:|:---:|
-| ![Full stack](docs/preview/full_stack.png) | ![Pedalboard](docs/preview/pedalboard.png) | ![Guitars](docs/acoustic_preview.png) |
+| ![Large pedalboard with ten pedals](docs/images/pedalboard.jpg) | ![Fourteen guitars on wall hangers](docs/images/guitars.jpg) | ![Recording desk, monitor speakers, record player and disc burner](docs/images/studio.jpg) |
+
+| Amp panel | Pedal panel | Desk panel |
+|:---:|:---:|:---:|
+| ![Combo amp screen](docs/images/ui-amp-en.png) | ![Pedal screen](docs/images/ui-pedal-en.png) | ![Recording desk screen](docs/images/ui-desk-en.png) |
+
+<sub>In-game screenshots with vanilla lighting, no shaders.</sub>
 
 ---
 
@@ -35,7 +43,7 @@
 **Instruments**
 - **77 guitars** (23 models in their factory finishes), electric and acoustic. Every brand and model is a tribute name, and the shapes are measured from real photos and openly licensed outlines. Hover for a summary, hold Shift for the full spec sheet.
 - Playing poses and strumming in first and third person; six pick gauges.
-- **Strings wear out**: a guitar needs strings to play, and they wear with use, so restring now and then. **Sixteen strap colours**, visible on the guitar.
+- **Strings wear out**: a guitar needs strings to play, and they wear with use, so restring now and then. An unstrung guitar shows its broken strings in the inventory. **Sixteen strap colours**, visible on the guitar.
 - **Pickup matching**: tell the game in the K menu what pickups your real guitar has, and each in-game model gets its own pickup character.
 - **Acoustic body simulation**: acoustic models add a voicing for their body shape (dreadnought, jumbo or cutaway GA), with air resonance, top resonance, high-end sparkle and short in-body reflections, so an electric DI sounds like an acoustic.
 
@@ -50,7 +58,7 @@
 - Survival recipes and block drops.
 
 **Graphics**
-- Every texture ships LabPBR normal and specular maps, so shader packs and vanilla-style PBR resource packs work.
+- Block, item and guitar textures ship LabPBR normal and specular maps and indicator lights glow, so shader packs and vanilla-style PBR resource packs work.
 
 **Multiplayer and addons**
 - **Live multiplayer audio**: hear nearby players' processed guitars in real time (see below).
@@ -63,7 +71,7 @@
 - **K** → "Other players": an on/off switch, volume (0–200%), per-player mute, and the output status.
 - **Privacy**: nearby players hear you too while you play. The first time your playing is sent on a server, chat tells you once. Turn off "Let nearby players hear me" and nothing is encoded or uploaded. A singleplayer world that isn't open to LAN never uploads.
 - **Server owners**: switch it off or tune it in `config/riffcraft-server.json` under `liveAudio` (`enabled`, `range` 8–48 blocks, `maxBytesPerSecond`). Each player hears at most the 8 nearest players at once.
-- **Versions**: 0.1.0 and 0.1.1 can join each other; live audio needs 0.1.1 on both sides.
+- **Versions**: 0.2.0 adds new blocks and items, so the server and every player need to update to 0.2.0.
 - **Bluetooth headsets**: don't use the headset's own microphone as the input. That switches it to hands-free "call mode", with poor sound and high latency. The K menu warns you when it spots this.
 
 ## Four-track recording desk
@@ -75,11 +83,11 @@ Gather around one desk and record a loop song together, one track each. Every tr
 - **Form a band**: whoever places the desk is the leader and can add players within 16 blocks as band members (op level 2 counts as leader). Everyone else can listen and watch.
 - **Set the groove**: BPM (40–240), bars (1–32, 4/4 only) and a metronome switch. Once the first track is down, tempo and length are locked; "Clear all" is the only way to change them.
 - **Connect to the desk**: get your signal into the desk in one of three ways.
-  - Wired: amp head SPEAKER_OUT to the desk's SPEAKER_IN with a speaker cable; the combo amp's new OUT jack to the desk's IN with an instrument cable. A guitar plugged straight into the desk's IN gives a **dry** signal (no amp sim, no panning).
+  - Wired: amp head SPEAKER_OUT to the desk's SPEAKER_IN with a speaker cable; the combo amp's OUT jack to the desk's IN with an instrument cable. A guitar plugged straight into the desk's IN gives a **dry** signal (no amp sim, no panning).
   - Wireless via a receiver: as before, the receiver feeds pedals/amp and the amp goes to the desk.
   - Wireless direct: **sneak + right-click the desk while holding the guitar** to pair. A plain right-click still opens the panel.
   - When the chain ends at the desk, your live playing sounds from the desk's own position and the cab/combo speaker stays silent; the monitor speakers carry only the desk's song playback.
-- **Record**: press "New track" in the panel's bottom bar to make a reservation (disabled until you are connected, with the status line "Connect your signal to the desk first (cable or wireless)"; it turns into "Cancel" afterwards; one reservation per player, dropped on logout). While you hold a reservation a HUD dot shows bottom-left: green = ready, blinking red = count-in, red = recording, grey = uploading, yellow = someone else is recording on that desk. Then **walk anywhere within 32 blocks and start playing (right-click)**: one bar of count-in, then one full loop; the projection stands where you recorded. One person records at a time, one track each; the metronome and the other tracks play only in your headphones. Unplugging, leaving 32 blocks, a lost heartbeat for 5 s or pressing Cancel mid-take voids the take and returns you to green.
+- **Record**: press "New track" in the panel's bottom bar to make a reservation (disabled until you are connected, with the status line "Plug in first (cable or wireless)"; it turns into "Cancel" afterwards; one reservation per player, dropped on logout). While you hold a reservation a HUD dot shows bottom-left: green = ready, blinking red = count-in, red = recording, grey = uploading, yellow = someone else is recording on that desk. Then **walk anywhere within 32 blocks and start playing (right-click)**: one bar of count-in, then one full loop; the projection stands where you recorded. One person records at a time, one track each; the metronome and the other tracks play only in your headphones. Unplugging, leaving 32 blocks, a lost heartbeat for 5 s or pressing Cancel mid-take voids the take and returns you to green.
 - **Move projections**: in the desk panel click a track's name to select it, then use the arrow keys and the turn keys (each press moves 0.5 block or turns 15 degrees; directions are from the viewpoint of a player standing in front of the desk facing it; offsets are capped at 34 blocks). Members can move only their own tracks; the leader can move all.
 - **Projected players**: each track leaves a translucent projection where the recorder stood, wearing their skin and holding the guitar they played, replaying their moves; its sound comes from where it stands. Your latency is measured and compensated automatically: the guitar's input latency plus the latency of the output the metronome plays through, so a note you played on the beat plays back on the beat. **Record with wired headphones**: Bluetooth output latency (100–250 ms) is not reported by the system, so takes recorded with Bluetooth headphones land late.
 - **Mixing**: mute, solo and volume per track. Members can change the volume of, and delete, only their own tracks; the leader can delete any track, clear the song, manage members and rename the song.
@@ -94,15 +102,15 @@ Turn a desk song into something you can share and replay.
 
 - **Burn**: press "Burn disc" on the recording desk (its tribute name is TAPEWELL TW-4) and use one **Blank Disc** from your inventory to copy the song onto a **Master Disc**. Later desk edits leave the disc unchanged — it stores a copy of that moment. The leader and band members can both burn.
 - **Record player (SPINWELL SW-12)**: one block. Put a Master Disc in and it plays the loop in the world (like a vanilla jukebox; anyone can use it, and redstone starts/stops it). An empty-hand right-click opens its panel, even with no disc: it shows the title and track list, the same move keys for each projection, "Reset" to remove the adjustments and "Eject disc". Adjustments are stored on the block and cleared when the disc changes or the block breaks. A disc whose recording isn't in this world can't be inserted.
-- **Disc burner (GROOVEWELL GL-70)**: 2 blocks wide, 1 high. **Export** the Master Disc in your main hand as a `.riffsong` file (saved to `riffcraft/songs`; click the file name in chat to open it), or **import** a shared `.riffsong` to burn a new Master Disc from a blank. **The label colour is chosen at the burner**, stored on the disc item and never in the snapshot. Imports are limited by the server: a cooldown (default 60 s), a daily cap (default 10) and a file size cap (derived from the server's `songs` limits). Older game versions reject `.riffsong` files with projection offsets above 18 blocks.
-- **Old worlds**: the extra cells of the old, larger record players, desks and burners vanish on load without drops; songs and discs stay, and each old full-size desk drops 2 monitor speakers once.
+- **Disc burner (GROOVEWELL GL-70)**: 2 blocks wide, 1 high. **Export** the Master Disc in your main hand as a `.riffsong` file (saved to `riffcraft/songs`; click the file name in chat to open it), or **import** a shared `.riffsong` to burn a new Master Disc from a blank. **The label colour is chosen at the burner**, stored on the disc item and never in the snapshot. Imports are limited by the server: a cooldown (default 60 s), a daily cap (default 10) and a file size cap (derived from the server's `songs` limits).
+- **Worlds from 0.2.0 test builds**: the extra cells of the larger record players, desks and burners in early test builds vanish on load without drops; songs and discs stay, and each old full-size desk drops 2 monitor speakers once.
 - **Snapshot disk use**: every burned disc stores an immutable copy under `<world folder>/data/riffcraft/discs/<disc id>/` (song.json plus the tracks). There is **no garbage collection yet**, so old discs you no longer need stay on disk.
 
 ## Low-latency audio on Windows (WASAPI)
 
 On Windows the native WASAPI backend is the default ("Backend: Auto"). With a USB interface in exclusive mode the round trip is about **22 ms**, against roughly 100 ms on the old OpenAL path.
 
-- **For exclusive mode**, pick your interface **explicitly as Output** in the K menu (leaving Output on Default never goes exclusive). Exclusive mode is only used when the guitar output is **not** the device Minecraft plays through, so game sound is never taken away. When they're the same device, output switches to shared low-latency (about a 10 ms period).
+- **For exclusive mode**, pick your interface **explicitly as Output** in the K menu (leaving Output on Default never goes exclusive). Exclusive mode is only used when the guitar output is **not** the device Minecraft plays through, so game sound is never taken away. When they're the same device, output switches to shared low-latency (about a 10 ms period). If you make the interface the Windows default playback device while it is held exclusively, the guitar gives up exclusive mode, moves to shared, and game sound comes back.
 - **Recommended setup**: a wired interface and headphones, with game sound on a different device (Options → Music & Sounds → Output Device).
 - **Failures never crash the game**: any failure falls back to OpenAL. After changing or replugging a device, press **Retry WASAPI** in the K menu instead of restarting.
 - If exclusive mode crackles constantly, this is detected in the first seconds of playing: that device switches to shared low-latency and is remembered until you press "Retry WASAPI". When exclusive capture starts, the input stays muted for about 0.8 s and then fades in, to skip the interface's start-up noise.
@@ -117,7 +125,7 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
 | High latency | On Windows, use a wired interface picked as Output for exclusive mode; avoid Bluetooth; the K menu shows a latency estimate |
 | Constant crackle | Raise the buffer in the K menu; on Windows it falls back to shared low-latency automatically, or press "Retry WASAPI" |
 | A projected player sounds early or late | Takes are compensated automatically for the guitar's input latency plus the latency of the output the metronome plays through; takes recorded on Bluetooth headphones land late (their 100–250 ms output latency isn't reported), so re-record with wired headphones, and re-record after changing device or buffer |
-| Can't hear other players | Both sides need 0.1.1; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
+| Can't hear other players | Make sure both sides run the same version; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
 
 ## Shaders and Fabric notes
 

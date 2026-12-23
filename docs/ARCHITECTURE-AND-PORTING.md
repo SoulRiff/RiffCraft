@@ -1,7 +1,7 @@
 # RiffCraft 技术总结与移植指南 / Architecture & Porting Notes
 
 > 目的：把这次制作里的技术细节集中记下来，以后把模组移植到**其他 Minecraft 版本**或**其他加载器（Fabric / Forge / Quilt）**时，照这份文档就能知道哪些可以原样搬、哪些要重写。
-> 当前目标：**Minecraft 1.21.1 / Java 21**，mod 版本 0.1.0；同一份代码出两个加载器的 jar：**NeoForge 21.1.77** 和 **Fabric（Loader 0.16.14 + Fabric API 0.116.18）**。
+> 当前目标：**Minecraft 1.21.1 / Java 21**，mod 版本 0.2.0；同一份代码出两个加载器的 jar：**NeoForge 21.1.77** 和 **Fabric（Loader 0.16.14 + Fabric API 0.116.18）**。
 
 ---
 
@@ -164,7 +164,7 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 
 数据通路：本地处理后的单声道（不含本地输出音量）→ Opus（Concentus，内置并重定位到 `dev.riffcraft.shaded.concentus`，48 kbps，20 ms 一帧，两帧一包）→ 服务器转发（范围 8–48 格、默认 48，限速，按 PlayRules 过滤，每个听者只转最近的 8 个活跃发送者）→ 听者抖动缓冲 → 独立 OpenAL 输出（距离衰减 + 声像）。
 包（两个加载器共用，走原版自定义载荷）：`riffcraft:live_audio_up`（客户端→服务器：seq u16、epoch u8、帧数 1–2、帧）、`riffcraft:live_audio_down`（服务器→客户端：同上加发送者实体 id）、`riffcraft:live_audio_config`（服务器→客户端，登录时发一次：enabled、range）。服务器设置 `config/riffcraft-server.json`（`liveAudio.enabled/range/maxBytesPerSecond`，启动时读取）。
-跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
+跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入（0.2.0 加了新方块和物品，注册表对不上，服务器和玩家要一起更新）。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
 
 ```
 CAPTURE
