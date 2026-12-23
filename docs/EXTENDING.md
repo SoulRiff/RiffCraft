@@ -52,7 +52,7 @@ RiffEvents.PLAY_STATE.register(e -> { /* 开始/停止、电平 */ });
 | 在信号链里插处理（Loop、录音、全局 EQ…） | `ChainStage` + `RiffCraftApi.registerChainStage` | 位置：`PRE_PEDALS` / `POST_PEDALS` / `POST_AMP`；引擎启动时在音频线程创建 |
 | 拿到处理后的声音（游戏内录音、乐队传输） | `AudioTap` + `RiffCraftApi.addOutputTap/removeOutputTap` | 每块一次（单声道 + 左右增益 + 采样率），随时可加减；异常会被吞掉 |
 | 自己的方块串进信号链 | 方块实现 `dev.riffcraft.block.JackHost`（节点 `PEDAL`），方块实体实现 `PedalHost` | `chainPedals()` 按信号顺序返回效果器物品 |
-| 新吉他 | `new GuitarItem(props, new GuitarEntry(...))` + 4 个模型变体（见 §2.4） | 演奏姿势、上弦/背带模型切换、背带染色、没上弦标记、耐久条对**所有** `GuitarItem` 自动生效；模型可用本仓库生成器生成到你的命名空间（§2.5） |
+| 新吉他 | `new GuitarItem(props, new GuitarEntry(...))` + 4 个模型变体（见 §2.4） | 演奏姿势、上弦/背带模型切换、背带染色、耐久条对**所有** `GuitarItem` 自动生效；模型可用本仓库生成器生成到你的命名空间（§2.5） |
 | 新拨片 | `new PickItem(props, 厚度mm)` | 拨弦姿势自动生效；厚度影响拨弦动作 |
 | 琴弦磨损规则 | 事件 `GuitarStringWearEvent`（`RiffEvents.STRING_WEAR.register(...)`，服务器） | 可取消、可改磨损量 |
 | 演奏状态联动（成就、机械动力…） | 事件 `GuitarPlayStateEvent`（`RiffEvents.PLAY_STATE.register(...)`，服务器） | 开始/停止、电平 0–15，已限速 |
@@ -325,7 +325,12 @@ public interface JackHost {
   switch <u0> <v0> <u1> <v1>        # 效果器：点这里 = 开/关
   led <u0> <v0> <u1> <v1>
   screen <u0> <v0> <u1> <v1>        # 调音表显示窗
+  gui <贴图> <图宽> <图高> <w> <h> <ox> <oy> <onX|-1>        # 可选：界面专用的整机图
+  frames <x> <y> <边长> <每行几张> <张数> <密度>              # 可选：旋钮转动的逐帧图（和 gui 同一张图里）
   ```
+- `gui`：界面画的不是模型贴图的裁片，而是打好光的整机正面图（`textures/gui/panels/<id>.png`，普通 PNG，不需要 `_n/_s`）。`w h` 是整机图的大小，`ox oy` 是面板 `crop` 的左上角落在整机图里的位置，所以旋钮、灯、开关的坐标都不用改；`onX` 是"开着"那张图在贴图里的 x（没有两种状态写 -1）。
+- `frames`：从 −135° 到 +135° 均分的旋钮小图，`密度` 是每个面板像素几个贴图像素。没有这两行的面板（附属模组的旧面板）照旧用 `texture` + `crop` 画。
+- 自带设备由 `tools/gen_gui_panels.py`（效果器、箱头、一体音箱：直接拍模型）和 `tools/gen_gui_devices.py`（录音台、刻录机、唱机：同一套材质画的面板 + 机身边框）生成，`gen_gear.py` 最后会调用它们。
 - Java：`ui/PanelLayout.parse`（纯逻辑、可测）、`client/screen/PanelView`（绘制）、`PanelKnob`（拖动/滚轮/双击；手感在 `ui/KnobMath`）。
 - 新设备只要生成器写出布局，界面就能直接用实物面板；没有布局时自动退回原版滑条。
 

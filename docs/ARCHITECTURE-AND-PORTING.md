@@ -76,7 +76,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 - **信号链**：连线是实体 `CableEntity`（两端：方块+插口，或玩家 UUID+吉他 id）；客户端每 tick `SignalScan` 收集附近连线建图，`SignalGraph.resolve` 走路径；断线时提示原因。
 - **琴弦**：物品组件 `strings`（剩余演奏秒数），服务器 `StringWear` 按 `PlayState`（真在出声）每秒 −1；没弦不能弹（`NEED_STRINGS`）。
 - **展示方块**：方块实体存一把吉他（`has_guitar` 总是写进同步标签，避免空标签不同步）；两格高方块拆上半格时把下半格当正常挖掉来掉落。
-- **界面**：实物面板 = 设备模型的同一张贴图放大 + 生成器导出的旋钮位置（`panels/*.txt`）。
+- **界面**：实物面板 = 用设备模型打光拍出来的正面图（`textures/gui/panels/*.png`）+ 生成器导出的旋钮位置（`panels/*.txt`，格式见 EXTENDING 第 7 节）。
 - **生存**：掉落表与配方由 `tools/gen_data.py` 生成；效果器板、地上的效果器、展示方块里的吉他由代码掉落（不能再加掉落表，否则掉两份）。
 
 ---
@@ -96,7 +96,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | 手臂姿势 | `enumextensions.json` 扩展 `ArmPose` + `IClientItemExtensions.getArmPose/applyForgeHandTransform` | 无枚举扩展：mixin `PlayerRenderer#getArmPose` / `HumanoidModel#setupAnim`、`ItemInHandRenderer` | 改动最大的一块 |
 | 物品属性（模型切换） | `ItemProperties.register(item, id, fn)` | `ModelPredicateProviderRegistry` | 1.21.4+ 改成 `assets/<ns>/items/*.json` 的 `condition/select` |
 | 物品染色（背带） | `RegisterColorHandlersEvent.Item` | `ColorProviderRegistry.ITEM` | 1.21.4+ 改成物品定义里的 tint source |
-| 物品栏图标装饰（没上弦标记） | `RegisterItemDecorationsEvent` | mixin `GuiGraphics#renderItemDecorations` | |
+| 物品栏图标（换成 `models/icon/`，上弦 / 没上弦、灯亮 / 灯灭各一张） | mixin `GuiGraphics#renderItem` | mixin `GuiGraphics#renderItem` | `ItemIcons.swap` |
 | HUD（调音） | `RegisterGuiLayersEvent.registerAboveAll` | `HudRenderCallback`（新版 `HudLayerRegistrationCallback`） | |
 | 渲染层（背上的琴） | `EntityRenderersEvent.AddLayers` | `LivingEntityFeatureRendererRegistrationCallback` | |
 | 方块实体渲染器 | `EntityRenderersEvent.RegisterRenderers` | `BlockEntityRendererFactories.register` | |
@@ -120,7 +120,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 catalog/guitars.json ─┬─ gen_catalog.py → GeneratedCatalog.java、语言、物品模型入口
                       ├─ gen_guitars.py → models/pixel.py（半像素建模） → 77 把 × 4 变体 + 贴图 + _n/_s
                       └─ gen_data.py   → 配方、掉落表
-gen_gear.py   → 效果器、箱头/箱体/二合一、效果器板、线材、接收器 + 面板布局 panels/*.txt
+gen_gear.py   → 效果器、箱头/箱体/二合一、效果器板、线材、接收器、录音台/唱机/刻录机/监听音箱 + 面板布局 panels/*.txt 和界面图
 gen_display.py、gen_straps.py、gen_accessories.py、gen_pbr_assets.py → 展示方块、背带、拨片、琴弦、LabPBR
 trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL 预览
 ```
