@@ -44,7 +44,7 @@
  "message.riffcraft.stop": "Stopped playing",
  "message.riffcraft.audio_error": "Audio device error: %1$s (press %2$s to check your audio settings)",
  "gui.riffcraft.default_device": "System default",
- "gui.riffcraft.amp_no_cab": "No cab: stack the head on a cabinet facing the same way, or run a speaker cable to one",
+ "gui.riffcraft.amp_no_cab": "No cab: stack one (same facing) or cable it",
  "gui.riffcraft.amp_cabs": "Driving %s cab(s)",
  "gui.riffcraft.input": "Input ◀",
  "gui.riffcraft.output": "◀ Output",

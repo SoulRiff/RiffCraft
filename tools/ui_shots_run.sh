@@ -6,7 +6,7 @@
 #
 # 流程（仿照 tools/mp_latency_run.sh）：run-mac.sh 编译并导出运行类路径 → 在 run/ 启动服务器（EULA 已由用户为本地开发服务器同意，
 # online-mode=false；世界放在 <输出目录>/universe，不碰 run/world）→ 启动客户端 RcShots（-Driffcraft.test.role=sender
-# -Driffcraft.test.shots=true，窗口 1280 × 720，游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
+# -Driffcraft.test.shots=true，窗口 1280 × 720（环境变量 SHOT_W、SHOT_H 可改，如 854 × 480 看最小界面），游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
 # → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 60"。
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -88,7 +88,7 @@ fi
     -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient \
     -Driffcraft.test.role=sender -Driffcraft.test.shots=true \
     -cp "$(cat "$OUT/fabric-runClient.cp")" dev.architectury.transformer.TransformerRuntime \
-    --username RcShots --gameDir "$DIR" --width 1280 --height 720 \
+    --username RcShots --gameDir "$DIR" --width "${SHOT_W:-1280}" --height "${SHOT_H:-720}" \
     --quickPlayMultiplayer "localhost:$PORT" > "$DIR/stdout.log" 2>&1) &
 CLIENT=$!; PIDS+=($CLIENT)
 log "client pid $CLIENT"

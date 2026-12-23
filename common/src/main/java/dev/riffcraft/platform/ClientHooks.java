@@ -29,6 +29,7 @@ import dev.riffcraft.net.StompRules;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.gui.screens.Screen;
@@ -167,6 +168,17 @@ public final class ClientHooks {
         if (tint != 0) return -1;
         var c = stack.get(ModRegistry.STRAP.get());
         return c == null ? -1 : 0xFF000000 | c.getTextureDiffuseColor();
+    }
+
+    /** 没有专门图标的吉他（附属模组）没上弦时，左上角画一个小标记；自带的吉他看图标里的断弦。返回是否画了。 */
+    public static boolean decorate(GuiGraphics gfx, Font font, ItemStack stack, int x, int y) {
+        if (GuitarItem.strung(stack) || dev.riffcraft.client.render.ItemIcons.has(stack)) return false;
+        gfx.pose().pushPose();
+        gfx.pose().translate(0, 0, 200);
+        gfx.fill(x + 1, y + 1, x + 6, y + 6, 0xC0202020);
+        for (int i = 0; i < 4; i++) gfx.fill(x + 1 + i, y + 1 + i, x + 2 + i, y + 2 + i, 0xFFE05050);   // 斜线：断弦
+        gfx.pose().popPose();
+        return true;
     }
 
     public static void renderTunerHud(GuiGraphics g, DeltaTracker dt) {

@@ -150,7 +150,7 @@ public final class GuitarArmPoses {
         pose.mulPose(Axis.ZP.rotationDegrees(-35f + strum * 20f));
         pose.mulPose(Axis.XP.rotationDegrees(75f));    // 尖端转向琴弦
         pose.scale(0.8f, 0.8f, 0.8f);
-        pose.translate(-1 / 16f, -3 / 16f, 0f);        // 抵消拨片模型自带的第一人称平移
+        pose.translate(arm == HumanoidArm.RIGHT ? -1 / 16f : 1 / 16f, -3 / 16f, 0f);   // 抵消拨片模型自带的第一人称平移（左手时原版把 x 取反）
         return true;
     }
 }

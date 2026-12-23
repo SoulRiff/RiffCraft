@@ -24,7 +24,7 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
         for (int i = 0; i < n; i++) {
             final int slot = i;
             int[] xy = PedalboardMenu.slotXY(n, i);
-            addRenderableWidget(new LabelKey(new RecordingDeskLayout.Rect(leftPos + xy[0] - 6, topPos + xy[1] + 17, 28, n > 6 ? 9 : 11), bindLabel(slot), isBound(slot) ? 0x2E6E3C : 0x4A4D55, () -> {
+            LabelKey key = addRenderableWidget(new LabelKey(new RecordingDeskLayout.Rect(leftPos + xy[0] - 6, topPos + xy[1] + 17, 28, n > 6 ? 9 : 11), bindLabel(slot), isBound(slot) ? 0x2E6E3C : 0x4A4D55, () -> {
                 var mc = net.minecraft.client.Minecraft.getInstance();
                 if (mc.player == null) return;
                 String dim = mc.player.level().dimension().location().toString();
@@ -33,6 +33,7 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
                 dev.riffcraft.ClientConfig.save();
                 rebuildWidgets();
             }));
+            if (isBound(slot)) key.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("gui.riffcraft.footswitch_bound")));
         }
         layoutTopView();
     }
@@ -47,7 +48,7 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
     }
 
     private Component bindLabel(int slot) {
-        return Component.translatable(isBound(slot) ? "gui.riffcraft.footswitch_bound" : "gui.riffcraft.bind_footswitch");
+        return isBound(slot) ? Component.literal("✔") : Component.translatable("gui.riffcraft.bind_footswitch");   // 键很窄，全文放在悬停提示里
     }
 
     @Override
@@ -88,9 +89,13 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
         }
         Component in = Component.translatable("gui.riffcraft.input");
         g.drawString(font, in, x + imageWidth - 8 - font.width(in), y + 6, PanelView.INK_DIM, false);
+        // 输出端：单排在板子左下；双排时信号从上排左端出去，左下是按键，写在标题右边
+        Component out = Component.translatable("gui.riffcraft.output");
+        if (n > 6) g.drawString(font, out, x + titleLabelX + font.width(title) + 8, y + 6, PanelView.INK_DIM, false);
+        else g.drawString(font, out, x + 9, y + 66, PanelView.INK_DIM, false);
     }
 
-    /** 标题金色，物品栏字样浅灰（原版的深灰字在深色卡片上看不见）；输出标在板子左下。 */
+    /** 标题金色，物品栏字样浅灰（原版的深灰字在深色卡片上看不见）。 */
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
         g.drawString(font, title, titleLabelX, titleLabelY, PanelView.GOLD, false);
@@ -102,17 +107,10 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
 
     private void layoutTopView() {
         int n = menu.boardSlots();
-        double gs = minecraft == null ? 1 : minecraft.getWindow().getGuiScale();
-        // 俯视图按物理像素整数倍画（一个贴图像素正好 k 个屏幕像素），缩小了也不会缺行
-        miniW = miniH = 0;
-        for (int k = (int) (Math.min(96, topPos - 12) * gs / ART_H); k >= 1; k--) {
-            int w = (int) Math.ceil(ART_W * k / gs);
-            if (n * w + (n - 1) * GAP > width - 16) continue;
-            miniScale = (float) (k / gs);
-            miniW = w;
-            miniH = (int) Math.ceil(ART_H * k / gs);
-            break;
-        }
+        BoardViewLayout at = BoardViewLayout.of(n, width, topPos, minecraft == null ? 1 : minecraft.getWindow().getGuiScale());
+        miniW = at.w();
+        miniH = at.h();
+        miniScale = at.scale();
         if (miniH == 0) { miniX = new int[0]; return; }              // 放不下就不画
         miniY = topPos - miniH - 7;
         miniX = new int[n];
@@ -120,8 +118,7 @@ public class PedalboardScreen extends AbstractContainerScreen<PedalboardMenu> {
         for (int i = 0; i < n; i++) miniX[i] = right - i * (miniW + GAP);       // 槽位 0 在右边（吉他输入在右）
     }
 
-    /** 效果器实物底图的尺寸（贴图像素）和两台之间的空隙（GUI 像素）。 */
-    private static final int ART_W = 76, ART_H = 116, GAP = 4;
+    private static final int ART_W = BoardViewLayout.ART_W, ART_H = BoardViewLayout.ART_H, GAP = BoardViewLayout.GAP;
     private float miniScale;
 
     private void renderTopView(GuiGraphics g, int mouseX, int mouseY) {

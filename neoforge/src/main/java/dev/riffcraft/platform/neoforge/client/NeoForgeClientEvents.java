@@ -89,6 +89,11 @@ public final class NeoForgeClientEvents {
         }
 
         @SubscribeEvent
+        public static void itemDecorations(net.neoforged.neoforge.client.event.RegisterItemDecorationsEvent e) {
+            for (var g : ClientHooks.guitars()) e.register(g, ClientHooks::decorate);
+        }
+
+        @SubscribeEvent
         public static void guiLayers(RegisterGuiLayersEvent e) {
             e.registerAboveAll(RiffCraft.id("tuner"), ClientHooks::renderTunerHud);
             e.registerAboveAll(RiffCraft.id("record_hud"), ClientHooks::renderRecordHud);

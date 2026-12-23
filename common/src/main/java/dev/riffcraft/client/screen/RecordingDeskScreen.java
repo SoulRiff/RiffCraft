@@ -776,7 +776,7 @@ public class RecordingDeskScreen extends Screen {
             if (d.phase() == RecPhase.IDLE && reservedHere() && !dev.riffcraft.jam.record.ArmClient.arm().busyByOther()) {
                 text = tr("armed");
             } else if (d.phase() == RecPhase.IDLE && !in.connected() && c.couldRecordButForInput()) {
-                text = Component.translatable(in.hintKey());
+                text = Component.translatable(in.hintKey(), dev.riffcraft.client.KeyHints.audioSettings());
                 ink = LCD_WARN;
             } else if (d.phase() == RecPhase.IDLE && !linkedHere() && !reservedHere() && c.couldRecordButForInput()) {
                 text = tr("connect_first");

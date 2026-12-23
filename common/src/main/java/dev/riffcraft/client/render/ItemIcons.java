@@ -44,6 +44,12 @@ public final class ItemIcons {
         return settings != null && settings.on() ? "_on" : null;
     }
 
+    /** 这件物品有没有专门的图标（附属模组的吉他没有，要靠角标看出没上弦）。 */
+    public static boolean has(ItemStack stack) {
+        ResourceLocation item = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return item.getNamespace().equals(RiffCraft.MODID) && pick(item, null, known::contains) != null;
+    }
+
     public static BakedModel swap(ItemStack stack, BakedModel original) {
         if (stack.isEmpty()) return original;
         ResourceLocation item = BuiltInRegistries.ITEM.getKey(stack.getItem());

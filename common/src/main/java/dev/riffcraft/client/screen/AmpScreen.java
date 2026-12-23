@@ -30,7 +30,6 @@ public class AmpScreen extends Screen {
 
     private dev.riffcraft.ui.PanelLayout layout;
     private int px, py, scale;
-    private static final int STRIP_H = 49;
     private RecordingDeskLayout.Rect view, strip;
     private final java.util.List<PanelKnob> knobs = new java.util.ArrayList<>();
 
@@ -49,20 +48,19 @@ public class AmpScreen extends Screen {
         layout = PanelView.load(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(lvl.getBlockState(pos).getBlock()));
         if (layout == null) { initSliders(amp); return; }
         // 整台机身正面（或顶面）整数倍放大居中，旋钮在模型旋钮的位置；下面一条铭牌写旋钮名和读数
-        scale = dev.riffcraft.ui.KnobMath.scale(layout.viewW(), layout.viewH(), width, height, 100);
-        int vw = layout.viewW() * scale, vh = layout.viewH() * scale;
-        int left = (width - vw) / 2, top = Math.max(18, (height - vh - STRIP_H - 34) / 2 + 9);
-        px = left + layout.viewX() * scale;
-        py = top + layout.viewY() * scale;
-        view = new RecordingDeskLayout.Rect(left, top, vw, vh);
-        strip = new RecordingDeskLayout.Rect(left, view.bottom() + 8, vw, STRIP_H);
+        AmpLayout at = AmpLayout.of(width, height, layout.viewW(), layout.viewH());
+        scale = at.scale();
+        view = at.view();
+        strip = at.strip();
+        px = view.x() + layout.viewX() * scale;
+        py = view.y() + layout.viewY() * scale;
         for (var k : layout.knobs()) {
             final int idx = k.param();
             Component name = knobName(k.name() != null ? k.name() : AmpHeadBlockEntity.KNOBS[idx]);
             knobs.add(addRenderableWidget(new PanelKnob(layout, k, px, py, scale, name, amp.param(idx), AmpHeadBlockEntity.DEFAULTS[idx],
                     v -> send(idx, v))));
         }
-        addRenderableWidget(new LabelKey(new RecordingDeskLayout.Rect(width / 2 - 40, strip.bottom() + 6, 80, 16),
+        addRenderableWidget(new LabelKey(at.done(),
                 Component.translatable("gui.done"), 0x4A4D55, this::onClose));
     }
 
