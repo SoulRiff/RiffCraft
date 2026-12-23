@@ -146,14 +146,9 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 
 | 想改什么 | 看这里 |
 |---|---|
-| 总体设计与分期 | `docs/superpowers/specs/2026-11-27-riffcraft-v2-design.md` |
-| 各期设计 | `docs/superpowers/specs/*.md`；实施计划 `docs/superpowers/plans/*.md` |
-| 吉他建模经验 | `docs/superpowers/notes/guitar-model-lessons.md` |
+| 吉他建模经验 | `docs/EXTENDING.md` §2.2 |
 | 扩展接口 | `docs/EXTENDING.md` |
 | 素材来源与许可证 | `CREDITS.md` |
-| 试玩清单 | `docs/test-checklist-2026-11-28.md` |
-
-开发过程台账（每期的决定与理由）在 `.superpowers/sdd/*/progress.md`（不进开源仓库，本地备份里有）。
 
 ---
 
@@ -195,7 +190,7 @@ PLAYBACK
 
 ## 9. Windows WASAPI 后端 / Windows audio backend
 
-Windows 上 `auto` = WASAPI，失败退回 OpenAL（再退 JavaSound）。代码在 `audio.io.wasapi`，纯逻辑（格式协商、周期选择、模式回退、延迟估算、样本转换、哨兵）都可在 Mac 上单元测试；原生部分只能在 Windows 上实测。设计见 `docs/superpowers/specs/2026-11-30-wasapi-backend-design.md`。无新依赖：通过 Minecraft 自带的 JNA 调系统 COM（`CREDITS.md`）。
+Windows 上 `auto` = WASAPI，失败退回 OpenAL（再退 JavaSound）。代码在 `audio.io.wasapi`，纯逻辑（格式协商、周期选择、模式回退、延迟估算、样本转换、哨兵）都可在 Mac 上单元测试；原生部分只能在 Windows 上实测。无新依赖：通过 Minecraft 自带的 JNA 调系统 COM（`CREDITS.md`）。
 
 **线程**：一个专用音频线程，加入 MTA（`CoInitializeEx`），MMCSS "Pro Audio" 提权；同时等采集事件和渲染事件。
 

@@ -98,7 +98,7 @@ Windows 默认走原生 WASAPI（"后端：自动"）。USB 声卡 + 独占模�
 
 ## 开发中
 
-下一版在做**录音台**：大家围着一台录音台一起录 loop 歌，每人一轨，每条音轨留下一个和声音同步的"投影乐手"。设计见 `docs/superpowers/specs/`。
+下一版在做**录音台**：大家围着一台录音台一起录 loop 歌，每人一轨，每条音轨留下一个和声音同步的"投影乐手"。
 
 ## 从源码构建
 
@@ -120,7 +120,6 @@ Windows 默认走原生 WASAPI（"后端：自动"）。USB 声卡 + 独占模�
 | [docs/ARCHITECTURE-AND-PORTING.md](docs/ARCHITECTURE-AND-PORTING.md) | 技术架构、音频引擎、移植到其他版本 / 加载器的清单、踩过的坑 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献的规则和测试命令 |
 | [CREDITS.md](CREDITS.md) | 素材来源和许可证 |
-| `docs/superpowers/` | 各期设计文档和实施计划 |
 
 ## 许可证
 

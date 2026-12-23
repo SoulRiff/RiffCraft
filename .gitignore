@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 audio-demos/
 .superpowers/
+docs/preview/
 # 参考图：第三方图片（来源与许可证见 CREDITS.md）、用户私人照片
 tools/ref_downloads/
 tools/ref_user/

@@ -98,7 +98,7 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
 
 ## In development
 
-The next version adds a **recording desk**: gather around one desk and record a loop song together, one track each. Every track leaves behind a "projected player" that replays the take in sync with its sound. The design is in `docs/superpowers/specs/`.
+The next version adds a **recording desk**: gather around one desk and record a loop song together, one track each. Every track leaves behind a "projected player" that replays the take in sync with its sound.
 
 ## Building from source
 
