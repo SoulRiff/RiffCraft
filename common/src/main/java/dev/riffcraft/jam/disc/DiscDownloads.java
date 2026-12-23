@@ -34,7 +34,7 @@ public final class DiscDownloads {
 
     /** 界面发出导出请求后，愿意接收 Begin 的时间窗（毫秒）。 */
     public static final long EXPECT_MS = 30_000;
-    /** 单次传输的总字节上限（约 8 MB，远大于歌曲上限），超过的 Begin 直接拒收。 */
+    /** 单次传输的总字节上限的下限（约 8 MB，远大于默认的歌曲上限）；服务器调高了歌曲上限时用 {@link #expect(int)} 放宽。 */
     public static final int MAX_BYTES = 8 * 1024 * 1024;
 
     private final Path dir;
@@ -46,6 +46,7 @@ public final class DiscDownloads {
     private final LongSupplier clockMs;
     /** 期望到什么时刻（clockMs 的毫秒）；0 = 没有在等。 */
     private long expectUntil;
+    private int maxBytes = MAX_BYTES;
 
     public DiscDownloads(Path dir, Executor background, Consumer<Result> done) {
         this(dir, background, done, System::currentTimeMillis);
@@ -59,7 +60,14 @@ public final class DiscDownloads {
     }
 
     /** 主线程：界面刚发出导出请求，接下来 {@link #EXPECT_MS} 内允许收一个 Begin（同时丢掉卡住的旧传输）。 */
-    public void expect() {
+    public void expect() { expect(MAX_BYTES); }
+
+    /**
+     * 同 {@link #expect()}，这一次最多收 serverMaxBytes 字节（这台服务器上一个合格文件的最大大小，
+     * 见 {@link RiffSongFile#maxFileBytes}）。不低于 {@link #MAX_BYTES}：上限调低之前刻的唱片也要能导出。
+     */
+    public void expect(int serverMaxBytes) {
+        maxBytes = Math.max(MAX_BYTES, serverMaxBytes);
         assembler = null;
         current = null;
         expectUntil = clockMs.getAsLong() + EXPECT_MS;
@@ -73,7 +81,7 @@ public final class DiscDownloads {
         }
         if (assembler != null) return;   // 同一时间只收一个
         expectUntil = 0;                 // 期望只用一次
-        if (m.totalBytes() > MAX_BYTES) {
+        if (m.totalBytes() > maxBytes) {
             RiffCraft.LOG.warn("Disc export rejected: {} bytes exceeds limit", m.totalBytes());
             done.accept(new Result(null, HASH_ERROR, "too large"));
             return;

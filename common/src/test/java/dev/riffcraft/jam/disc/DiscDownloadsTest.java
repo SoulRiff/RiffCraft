@@ -150,6 +150,20 @@ class DiscDownloadsTest {
         assertEquals(-1f, d.progress());
     }
 
+    /** 服务器把 maxBytesPerSong 调高之后，大唱片也要能导出：上限跟着这台服务器走，不是写死的 8 MiB。 */
+    @Test
+    void limitFollowsTheServer() {
+        int big = DiscDownloads.MAX_BYTES + 1;
+        DiscDownloads d = downloads();
+        d.expect(big);
+        d.onBegin(new DiscExportBegin(UUID.randomUUID(), big, (big + SongPayloads.CHUNK_BYTES - 1) / SongPayloads.CHUNK_BYTES, "0".repeat(64)));
+        assertEquals(0f, d.progress());
+        assertEquals(List.of(), results);
+        d.expect(1);   // 上限调低之前刻的唱片照样能导出：不会低于默认上限
+        begin(d, file("Old"));
+        assertEquals(0f, d.progress());
+    }
+
     @Test
     void oversizeRejected() throws IOException {
         DiscDownloads d = downloads();

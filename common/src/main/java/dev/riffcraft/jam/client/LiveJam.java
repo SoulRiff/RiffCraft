@@ -243,7 +243,8 @@ public final class LiveJam {
             var sd = mc.getCurrentServer();
             String key = LiveShareNotice.serverKey(sp != null, sp != null ? sp.getWorldData().getLevelName() : null, sd != null ? sd.ip : null);
             if (mc.player != null && LiveShareNotice.take(key, ClientConfig.LIVE_NOTICE_SERVERS::get, ClientConfig.LIVE_NOTICE_SERVERS::set)) {
-                mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.share_live_notice")
+                mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.share_live_notice",
+                                dev.riffcraft.client.KeyHints.audioSettings())
                         .withStyle(net.minecraft.ChatFormatting.GRAY), false);
             }
         } catch (Throwable t) {

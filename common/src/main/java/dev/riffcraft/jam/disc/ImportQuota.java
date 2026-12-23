@@ -33,6 +33,9 @@ public final class ImportQuota {
     public static final String COOLDOWN = "riffcraft.disc.import.cooldown";
     public static final String DAILY_CAP = "riffcraft.disc.import.daily_cap";
 
+    /** 配置里 importCooldownSeconds 的最大值（86400 秒）：比这更早的冷却记录对任何设置都没用了。 */
+    private static final long MAX_COOLDOWN_MS = 86_400_000L;
+
     private record Day(LocalDate date, int count) {}
 
     private final Path file;
@@ -58,7 +61,12 @@ public final class ImportQuota {
     }
 
     /** 服务器接受了这个玩家的导入请求：冷却从现在开始。 */
-    public void started(UUID player, long nowMs) { startedAt.put(player, nowMs); }
+    public void started(UUID player, long nowMs) {
+        startedAt.values().removeIf(t -> nowMs - t >= MAX_COOLDOWN_MS);   // 肯定过了冷却的旧记录
+        startedAt.put(player, nowMs);
+    }
+
+    int cooldownEntries() { return startedAt.size(); }
 
     /** 一次导入成功：今天的次数 +1 并存盘。 */
     public void succeeded(UUID player) {

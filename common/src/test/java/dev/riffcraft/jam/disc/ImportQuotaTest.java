@@ -50,6 +50,18 @@ class ImportQuotaTest {
         assertEquals(3, q.leftToday(P, CFG), "失败的尝试不占每日次数");
     }
 
+    /** 冷却记录过了配置允许的最长冷却就没用了：下次有人开始导入时清掉，长期开着的服务器不会越攒越多。 */
+    @Test
+    void oldCooldownEntriesArePruned() {
+        ImportQuota q = quota();
+        q.started(P, 0);
+        q.started(Q, 1_000);
+        assertEquals(2, q.cooldownEntries());
+        q.started(Q, 86_400_000L);
+        assertEquals(1, q.cooldownEntries(), "只剩 Q");
+        assertEquals(60_000, q.cooldownLeftMs(Q, 86_400_000L, CFG));
+    }
+
     @Test
     void zeroCooldownNeverBlocks() {
         ImportQuota q = quota();

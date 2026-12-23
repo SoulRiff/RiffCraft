@@ -162,7 +162,7 @@ public final class ClientAudio {
         if (unstable != null)   // 看门狗：某设备独占一直爆音，重开成功后按实际结果提示（共享低延迟 / 共享 / OpenAL；K 菜单"重试 WASAPI"解除）
             player.displayClientMessage(Component.translatable(unstable.messageKey(), unstable.device()).withStyle(ChatFormatting.YELLOW), false);
         if (player != null && GUIDE.shouldHint(player.getOffhandItem().getItem() instanceof GuitarItem, ClientConfig.wizardDone()))
-            player.displayClientMessage(Component.translatable("riffcraft.guide.press_k"), true);   // 新手：提示按 K 做首次设置
+            player.displayClientMessage(Component.translatable("riffcraft.guide.press_k", KeyHints.audioSettings()), true);   // 新手：提示按 K 做首次设置
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调
@@ -185,7 +185,7 @@ public final class ClientAudio {
 
         if (!ENGINE.isRunning()) {
             if (errorShownTicks++ % 100 == 0) {
-                player.displayClientMessage(Component.translatable("message.riffcraft.audio_error", text(ENGINE.status()))
+                player.displayClientMessage(Component.translatable("message.riffcraft.audio_error", text(ENGINE.status()), KeyHints.audioSettings())
                         .withStyle(ChatFormatting.RED), false);
             }
             stop();
@@ -207,10 +207,12 @@ public final class ClientAudio {
                 player.displayClientMessage(Component.translatable(bluetoothAdviceKey()).withStyle(ChatFormatting.YELLOW), false);
             }
         }
-        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 主音量出干声"（那就是木吉他的原声，理应有琴箱）
+        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 出干声"（那就是木吉他的原声，理应有琴箱）
         lastConfig = build(mc, player, guitar).withPickups(
                 dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar))
-                .withBody(bodyOf(guitar));
+                .withBody(bodyOf(guitar))
+                // 游戏音量只影响自己听到的：单独传，不混进信号链增益，否则主音量为 0 时录音和别人听到的也会变成静音
+                .withListenVolume(mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS));
         ENGINE.setConfig(lastConfig);
         reportMilestones(lastConfig);
     }
@@ -252,14 +254,13 @@ public final class ClientAudio {
 
     /** 按实际接线（SignalGraph）生成信号链；断线时按原因提示：电吉他静音、木吉他出干声。 */
     private static ChainConfig build(Minecraft mc, Player player, ItemStack guitar) {
-        float master = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
         SignalGraph.Result r = SignalScan.scan(player, guitar);
         if (r instanceof SignalGraph.Broken b) {
             if (signalHintTicks++ % 40 == 0) {
                 player.displayClientMessage(SignalScan.describe(player.level(), b).copy().withStyle(ChatFormatting.YELLOW), true);
             }
             boolean acoustic = guitar.getItem() instanceof GuitarItem g && g.isAcoustic();
-            float g = acoustic ? master : 0f;   // 木吉他没接线也能听到原声；电吉他没接音箱就没声音
+            float g = acoustic ? 1f : 0f;   // 木吉他没接线也能听到原声；电吉他没接音箱就没声音
             return new ChainConfig(new PedalDefinition[0], new boolean[0], new float[0][], false, new float[6], 0, g, g);
         }
         signalHintTicks = 0;
@@ -293,7 +294,7 @@ public final class ClientAudio {
         if (ampPos != null) {
             if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity a)) {
                 // 箱头所在区块没加载：沿用原来的兜底
-                return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+                return new ChainConfig(types, on, params, false, new float[6], 0, 1f, 1f);
             }
             amp = a;
         }
@@ -307,9 +308,9 @@ public final class ClientAudio {
         double yaw = Math.toRadians(player.getYRot());
         double rx = -Math.cos(yaw), rz = -Math.sin(yaw);
         float pan = dist < 1e-3 ? 0f : (float) ((d.x * rx + d.z * rz) / dist);
-        float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att * master;
-        float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att * master;
-        if (!end.ampSim()) return new ChainConfig(types, on, params, false, new float[6], 0, master, master);   // 干声：没有箱头，增益为 master
+        float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att;
+        float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att;
+        if (!end.ampSim()) return new ChainConfig(types, on, params, false, new float[6], 0, 1f, 1f);   // 干声：没有箱头，增益为 1
         return new ChainConfig(types, on, params, true, amp.params(), end.cabinets(), gl, gr, amp.model());
     }
 
