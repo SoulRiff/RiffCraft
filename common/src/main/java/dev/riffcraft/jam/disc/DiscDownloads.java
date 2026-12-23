@@ -168,6 +168,8 @@ public final class DiscDownloads {
         DiscClientSink.install(new DiscClientSink() {
             @Override public void onExportBegin(DiscExportBegin m) {
                 last = null;
+                DiscUploads u = DiscUploads.client();
+                if (u != null) u.clearResult();
                 d.onBegin(m);
             }
 

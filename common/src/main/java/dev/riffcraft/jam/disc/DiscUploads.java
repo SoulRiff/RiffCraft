@@ -90,6 +90,9 @@ public final class DiscUploads {
     /** 最近一次导入的结果（新的导入开始时清掉）。 */
     public Result lastResult() { return last; }
 
+    /** 开始导出时忘掉上一次导入的结果：刻录机的状态行只说最近做的那件事。 */
+    public void clearResult() { last = null; }
+
     // ───────────── 客户端接线 ─────────────
 
     private static volatile DiscUploads client;

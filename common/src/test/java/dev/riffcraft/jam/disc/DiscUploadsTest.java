@@ -92,6 +92,8 @@ class DiscUploadsTest {
         up.onResult(new DiscImportResult(b.uploadId(), true, DiscService.IMPORTED, "Song"));
         assertTrue(up.lastResult().ok());
         assertEquals("Song", up.lastResult().arg());
+        up.clearResult();
+        assertNull(up.lastResult(), "开始导出时清掉，状态行才会显示导出的结果");
     }
 
     @Test
