@@ -84,6 +84,10 @@ public final class AudioEngine implements Runnable {
     private AudioBackend parked;
     private String parkedKey = "", parkedFallback = "";
     private volatile boolean devicesKept;
+    /** 采集设备可能开着（界面的麦克风标志用）：开设备之前就置 true，设备暂停 / 关闭之后才置 false，宁可多亮一会儿。 */
+    private volatile boolean capturing;
+    /** 暂存的 OpenAL 设备采集没停（stallAfterResumeKeys 里的那几套）。只在音频线程里访问。 */
+    private boolean parkedCapturing;
     /** 最近一次 acquireBackend 拿到的是不是从暂存恢复的（只在音频线程里访问）。 */
     private boolean lastAcquireResumed;
     /** 本次游戏里"从暂存恢复后采集卡住过"的设备组合（backendKey）；只在音频线程里访问（音频线程之间由 runAfter 串行）。 */
@@ -360,6 +364,9 @@ public final class AudioEngine implements Runnable {
         launch(Mode.CLOSE, null);
     }
 
+    /** 采集设备是不是开着：演奏、测试输入、预热打开设备的那一下，以及停下后采集仍不停的那几套设备。 */
+    public boolean capturing() { return capturing; }
+
     /** 是否有暂存（已打开、已暂停）的设备可以直接恢复。 */
     public boolean devicesKept() { return devicesKept; }
 
@@ -471,7 +478,10 @@ public final class AudioEngine implements Runnable {
             gateDb = p.gateDb();
             if (mode == Mode.WARM) { warm(); return; }
         } finally {
-            if (mode != Mode.PLAY) owner.compareAndSet(me, null);
+            if (mode != Mode.PLAY) {
+                capturing = parkedCapturing;
+                owner.compareAndSet(me, null);
+            }
         }
         run();
     }
@@ -499,6 +509,7 @@ public final class AudioEngine implements Runnable {
         }
         if (parked != null && parkedKey.equals(backendKey())) return;   // 已经是这套设备
         try {
+            capturing = true;
             AudioBackend io = acquireBackend();
             park(io);
             LOG.info("Audio devices prewarmed: backend={} input='{}'", io.name(), deviceName.isEmpty() ? "default" : deviceName);
@@ -510,8 +521,11 @@ public final class AudioEngine implements Runnable {
 
     /** 暂停并暂存；不支持暂停的后端直接关闭。 */
     private void park(AudioBackend io) {
-        io.keepCaptureWhilePaused(stallAfterResumeKeys.contains(backendKey()));
+        boolean keep = stallAfterResumeKeys.contains(backendKey());
+        io.keepCaptureWhilePaused(keep);
         if (io.pause()) {
+            parkedCapturing = keep;
+            if (keep) LOG.info("Input capture stays open after stopping (it stalled once after a restart on this device); the microphone icon stays on");
             parked = io;
             parkedKey = backendKey();
             parkedFallback = fallbackReason;
@@ -526,6 +540,7 @@ public final class AudioEngine implements Runnable {
         parked = null;
         devicesKept = false;
         if (b != null) b.close();
+        parkedCapturing = false;
         closeParkedWasapi();
     }
 
@@ -534,6 +549,7 @@ public final class AudioEngine implements Runnable {
         parked = null;
         devicesKept = parkedWasapi != null;
         if (b != null) b.close();
+        parkedCapturing = false;
     }
 
     private void closeParkedWasapi() {
@@ -551,6 +567,7 @@ public final class AudioEngine implements Runnable {
             AudioBackend b = parked;
             boolean same = parkedKey.equals(backendKey());
             parked = null;
+            parkedCapturing = false;
             devicesKept = false;
             if (same) {
                 try {
@@ -959,6 +976,7 @@ public final class AudioEngine implements Runnable {
         boolean cleanStop = false;
         silence.reset();
         try {
+            capturing = true;
             fallbackReason = "";
             wasapiSummary = "";
             wasapiActive = null;
@@ -1071,6 +1089,7 @@ public final class AudioEngine implements Runnable {
                 warning = combinedWarning(io);
                 if (cleanStop) park(io); else io.close();
             }
+            capturing = parkedCapturing;
             // 只有拥有者线程才能把引擎标记为停止，避免旧线程收尾时误停新启动的线程
             owner.compareAndSet(Thread.currentThread(), null);
         }

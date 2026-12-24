@@ -68,13 +68,13 @@ public final class ScreenShots {
     static final String[] DESK = {"desk-idle", "desk-recording", "desk-recording-other", "desk-no-input", "desk-drawer", "desk-connect-first", "desk-armed", "desk-move", "desk-empty", "hud-armed"};
     static final String[] PLAYER = {"player-panel"};
     static final String[] BURNER = {"burner-export", "burner-import-problems", "burner-uploading"};
-    static final String[] WIZARD = {"wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
+    static final String[] WIZARD = {"wizard-consent", "wizard-input", "wizard-signal", "wizard-signal-silent", "wizard-listen", "wizard-latency", "wizard-done", "wizard-disconnected"};
 
     /** 设备面板：效果器（开 / 关 / 调音表）、三台箱头、两台一体音箱、大小两块效果器板。 */
     static final String[] GEAR = {"pedal-on", "pedal-off", "pedal-tuner", "amp-head-brit", "amp-head-recto", "amp-head-rockvault", "amp-combo-twin",
             "amp-combo-ac", "board-small", "board-large"};
 
-    /** 31 个界面 × GUI 缩放 2、3 = 62 张。 */
+    /** 32 个界面 × GUI 缩放 2、3 = 64 张。 */
     public static List<Shot> plan() {
         List<Shot> out = new ArrayList<>();
         for (int k : new int[]{2, 3}) {
@@ -82,7 +82,8 @@ public final class ScreenShots {
             for (String n : PLAYER) out.add(new Shot(n, k, () -> playerScreen()));
             for (String n : BURNER) out.add(new Shot(n, k, () -> burnerScreen(n)));
             for (String n : GEAR) out.add(new Shot(n, k, () -> gearScreen(n)));
-            for (String n : WIZARD) out.add(new Shot(n, k, () -> wizardScreen(n)));
+            for (String n : WIZARD) out.add(new Shot(n, k, () -> n.equals("wizard-consent")
+                    ? new dev.riffcraft.client.screen.MicConsentScreen(null, () -> { }, () -> { }) : wizardScreen(n)));
         }
         return out;
     }
@@ -209,6 +210,7 @@ public final class ScreenShots {
         if (doneTick >= 0) return ticks - doneTick >= FLUSH_TICKS;
         if (ticks > TIMEOUT_TICKS) return finish(mc, "FAILED timeout at shot " + index);
         if (ticks < WARMUP_TICKS) return false;
+        if (index < 0 && !ConsentSmoke.tick(mc)) return false;
         List<Shot> plan = plan();
         if (index < 0) {
             if (!setUp(mc)) return finish(mc, "FAILED fixtures");

@@ -55,6 +55,7 @@ public final class TestHooks {
 
     /** 进世界（在 ClientAudio.prewarm 之前调）。 */
     public static void onLogin() {
+        ClientConfig.MIC_CONSENT.set(true);   // 自动测试没人点"启用音频输入"
         if (CFG.sender()) ClientAudio.ENGINE.setBackendOverride(() -> new SyntheticClickBackend(CFG, TX));
         if (joinNanos == Long.MIN_VALUE) joinNanos = System.nanoTime();
         LOG.info("[rc-test] joined role={} t={}", CFG.role(), TestClock.epochMicros());
@@ -65,7 +66,7 @@ public final class TestHooks {
         Minecraft mc = Minecraft.getInstance();
         if (finished || mc.player == null || mc.getConnection() == null) return;
         ticks++;
-        if (CFG.sender()) senderTick(mc);
+        if (CFG.sender() && !CFG.shotsSmoke()) senderTick(mc);   // 截图冒烟自己管演奏（ConsentSmoke）
         if (ModelShots.ENABLED) ModelShots.tick(mc);
         boolean deskDone = CFG.deskSmoke() && DeskSmoke.tick(mc);
         boolean shotsDone = CFG.shotsSmoke() && ScreenShots.tick(mc);

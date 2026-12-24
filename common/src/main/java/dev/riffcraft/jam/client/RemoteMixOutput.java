@@ -4,8 +4,7 @@ import dev.riffcraft.audio.io.OpenAlBackend;
 import dev.riffcraft.audio.io.OutputQueuePolicy;
 import dev.riffcraft.audio.io.wasapi.NativeWasapiApi;
 import dev.riffcraft.audio.io.wasapi.WasapiBackend;
-import dev.riffcraft.test.TestConfig;
-import dev.riffcraft.test.TestHooks;
+import dev.riffcraft.platform.DevHooks;
 import org.lwjgl.openal.AL;
 import org.lwjgl.openal.ALC;
 import org.lwjgl.openal.ALCCapabilities;
@@ -247,7 +246,7 @@ public final class RemoteMixOutput {
         try {
             String opened = dev.open(deviceName);
             LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
-            if (TestConfig.ACTIVE) TestHooks.outputOpened(opened);
+            if (DevHooks.ACTIVE) DevHooks.INSTANCE.outputOpened(opened);
             synchronized (this) { if (thread == me) status.opened(); }
             bus.resetClock();   // 新打开的设备：共享时间线重新锚定，不从停之前的位置慢慢追
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
@@ -321,10 +320,10 @@ public final class RemoteMixOutput {
             playedFrames = lastPos = 0;
             playing = false;
             LOG.info("Remote player audio output: device frequency={} Hz refresh={} Hz -> queue {}", freq, refresh, sizer.describe());
-            if (TestConfig.ACTIVE) {
-                TestHooks.outputBackend("OpenAL-Soft", "shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS)",
+            if (DevHooks.ACTIVE) {
+                DevHooks.INSTANCE.outputBackend("OpenAL-Soft", "shared(OpenAL Soft default backend; WASAPI shared on Windows, CoreAudio on macOS)",
                         "queue ahead + AL_SOFT_source_latency");
-                TestHooks.outputQueue(sizer.describe());
+                DevHooks.INSTANCE.outputQueue(sizer.describe());
             }
             return name;
         }
@@ -365,12 +364,12 @@ public final class RemoteMixOutput {
                     sizer.onUnderrun((nowNanos - gapSince) * SR / 1_000_000_000L);
                     if (sizer.underruns() <= 5) LOG.info("Remote player audio output ran dry (gap since last pump {} ms) -> queue {}",
                             (nowNanos - gapSince) / 1_000_000, sizer.describe());   // 罕见事件，不在每块的路径上
-                    if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
+                    if (DevHooks.ACTIVE) DevHooks.INSTANCE.outputQueue(sizer.describe());
                 } else {
                     long pos = playedFrames + (queued > 0 ? alGetSourcei(source, org.lwjgl.openal.AL11.AL_SAMPLE_OFFSET) : 0);
                     if (sizer.onConsumed(pos - lastPos)) {
                         LOG.info("Remote player audio output: learned device period -> queue {}", sizer.describe());
-                        if (TestConfig.ACTIVE) TestHooks.outputQueue(sizer.describe());
+                        if (DevHooks.ACTIVE) DevHooks.INSTANCE.outputQueue(sizer.describe());
                     }
                     lastPos = pos;
                 }
@@ -383,7 +382,7 @@ public final class RemoteMixOutput {
                 // 节拍器只在对齐 / 重新对齐（偏差 > 100 ms）时取这个值，正常播放中碰到的概率很小。
                 long lead = aheadMicros + (long) queued * FRAMES * 1_000_000L / SR;
                 bus.setBlockLeadMicros(lead);   // 节拍器对齐时记下它（录音补偿用）
-                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, lead);
+                if (DevHooks.ACTIVE) DevHooks.INSTANCE.beginMixBlock(bus, lead);
                 bus.mix(mix, FRAMES);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
                 int b = free[--freeCount];

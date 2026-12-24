@@ -160,4 +160,60 @@ class AudioEngineLifecycleTest {
         waitFor(() -> ParkableFake.closes.get() == 1);
         assertFalse(e.devicesKept());
     }
+
+    // ---------------- 麦克风标志：采集开着就亮
+
+    @Test
+    void capturingFollowsTheDevice() throws Exception {
+        AudioEngine e = parkable();
+        assertFalse(e.capturing());
+        start(e);
+        waitFor(() -> "OK".equals(e.status()));
+        assertTrue(e.capturing());
+        e.stop();
+        waitFor(() -> !e.capturing());
+        assertTrue(e.devicesKept(), "parked with capture stopped: no indicator");
+        e.shutdown();
+    }
+
+    @Test
+    void capturingStaysOnWhenAParkedDeviceKeepsCapturing() throws Exception {
+        ParkableFake.reset();
+        var keep = new java.util.concurrent.atomic.AtomicBoolean();
+        var stall = new java.util.concurrent.atomic.AtomicBoolean();
+        AudioEngine e = new AudioEngine();
+        e.testBackendFactory = () -> new ParkableFake() {
+            @Override public void keepCaptureWhilePaused(boolean k) { keep.set(k); }
+            @Override public boolean stalled() { return true; }
+            @Override public boolean reopenCapture() { return true; }
+            @Override public boolean readBlock(int ch, float g, float[] out) throws Exception {
+                Thread.sleep(3);
+                return !stall.getAndSet(false);
+            }
+        };
+        start(e);
+        waitFor(() -> "OK".equals(e.status()));
+        e.stop();
+        waitFor(e::devicesKept);
+        stall.set(true);   // 恢复后采集卡住一次：之后停止演奏时采集不停
+        start(e);
+        waitFor(() -> "OK".equals(e.status()) && !stall.get());
+        e.stop();
+        waitFor(e::devicesKept);
+        assertTrue(keep.get());
+        assertTrue(e.capturing(), "the device is still capturing, so the indicator must stay on");
+        e.shutdown();
+        waitFor(() -> !e.capturing());
+    }
+
+    @Test
+    void capturingEndsWhenTheDeviceFails() throws Exception {
+        AudioEngine e = new AudioEngine();
+        e.testBackendFactory = () -> new ParkableFake() {
+            @Override public void open(String i, String o, int block) throws Exception { throw new IllegalStateException("no device"); }
+        };
+        start(e);
+        waitFor(() -> !e.isRunning());
+        assertFalse(e.capturing());
+    }
 }

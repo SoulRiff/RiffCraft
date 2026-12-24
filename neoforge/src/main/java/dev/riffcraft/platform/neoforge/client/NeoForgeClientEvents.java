@@ -97,6 +97,7 @@ public final class NeoForgeClientEvents {
         public static void guiLayers(RegisterGuiLayersEvent e) {
             e.registerAboveAll(RiffCraft.id("tuner"), ClientHooks::renderTunerHud);
             e.registerAboveAll(RiffCraft.id("record_hud"), ClientHooks::renderRecordHud);
+            e.registerAboveAll(RiffCraft.id("mic_hud"), ClientHooks::renderMicHud);
         }
 
         @SubscribeEvent
@@ -153,6 +154,7 @@ public final class NeoForgeClientEvents {
         @SubscribeEvent
         public static void creativeAfter(ScreenEvent.Render.Post e) {
             ClientHooks.creativeAfterRender(e.getScreen(), e.getGuiGraphics());
+            ClientHooks.afterScreenRender(e.getScreen(), e.getGuiGraphics());
         }
     }
 }

@@ -56,7 +56,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 - **后端**：
   - macOS：`CoreAudioBackend`（JNA 直接调 AudioUnit/HAL），延迟最低。
   - Windows/Linux：`OpenAlBackend`（LWJGL 的 OpenAL Soft：采集扩展 + 流式播放）。
-    坑：OpenAL Soft 打开/关闭设备时持有全局锁，MC 渲染线程每 tick 查设备会被卡住（Windows 上约 1 秒）→ 演奏停止时**暂停而不关闭**设备（`pause/resume`），进世界时预热（`prewarm`）。
+    坑：OpenAL Soft 打开/关闭设备时持有全局锁，MC 渲染线程每 tick 查设备会被卡住（Windows 上约 1 秒）→ 演奏停止时**暂停而不关闭**设备（`pause/resume`），进世界时预热（`prewarm`；玩家没点过"启用音频输入"时不预热，`startEngine` 也不开设备）。
   - `JavaSoundBackend` 兜底。
   - 输出队列策略 `OutputQueuePolicy`（积压时丢块/重启）、`JitterGate`、`RingTrim` 控制延迟漂移。
 - **DSP 要点**：
@@ -218,7 +218,7 @@ RiffCraft-WASAPI 线程（MTA，MMCSS Pro Audio）
 - 枚举：K 菜单列设备在 `RiffCraft-WASAPI-List` 线程上异步做，由 `config/riffcraft-wasapi-enum.lock` 保护（并发的输入/输出列表共用计数）；K 菜单（渲染线程）最多等 300 ms，没等到就先显示 OpenAL 的列表、枚举在后台继续；只有枚举超过 `wasapiEnumTimeoutMs`（3 秒）还没回来，锁才故意保持武装（线程可能卡在驱动里），本次游戏里不再起新的枚举。残留的枚举锁同样禁用 WASAPI。
 - 所有哨兵 I/O 错误都吞掉，返回安全默认值。
 
-**WasapiProbe 自检工具**：不需要游戏和吉他，只碰 JNA（+ slf4j-api），输出为零（处理器把每块清零，绝不出声）。用普通 `java` 在 Windows 上跑：
+**WasapiProbe 自检工具**：不需要游戏和吉他，只碰 JNA（+ slf4j-api），输出为零（处理器把每块清零，绝不出声）。发布的 jar 不带它，也不带 `dev.riffcraft.test` 开发钩子（正式代码只通过 `platform/DevHooks` 接触钩子，`ReleaseContentTest` 会查）；要用就加 `-PdevTools` 构建。用普通 `java` 在 Windows 上跑：
 
 ```
 java -cp "riffcraft-neoforge-1.21.1-0.2.0.jar;jna-5.14.0.jar;slf4j-api-2.0.9.jar" dev.riffcraft.audio.io.wasapi.WasapiProbe --list-only
@@ -237,4 +237,4 @@ jna 和 slf4j-api 的 jar 在 `.minecraft/libraries` 里。选项：`--list-only
 7. vtable 序号只能逐个对 Windows SDK 头文件核实；用回调式的假 vtable 测试验证 this 指针和参数。
 8. COM 在已经是 STA 的线程上会 `RPC_E_CHANGED_MODE` → 换一个新的工作线程（K 菜单枚举也一样）。
 9. JNA 5.14 给名为 "kernel32" 的库自建 `GetLastError` Function，并通过我们的 `SymbolProvider` 查它 → 拒绝非 vtable 名字会让 `NativeLibrary.getInstance` 在 Windows 上失败、热路径全部退回分配路径；`HotBinding.VtableSymbolProvider` 必须把不认识的名字交给 parent（见上文"GetLastError 的教训"）。
-10. 有些声卡暂停时停掉采集、恢复后采集就卡住 → 引擎记住这套设备，之后暂停时 `keepCaptureWhilePaused` 让采集一直开着（恢复时丢掉攒下的旧数据）；代价是暂停期间麦克风一直打开，Windows 的麦克风隐私指示也一直亮着。
+10. 有些声卡暂停时停掉采集、恢复后采集就卡住 → 引擎记住这套设备，之后暂停时 `keepCaptureWhilePaused` 让采集一直开着（恢复时丢掉攒下的旧数据）；代价是暂停期间麦克风一直打开，Windows 的麦克风隐私指示也一直亮着；游戏里的麦克风标志（`MicHud`，看 `AudioEngine.capturing()`）也照样亮着。

@@ -160,15 +160,26 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
 
     private volatile int epoch;
     private volatile Thread encoderThread;
+    /** 这个流已经交给网络层的包数（日志用）。 */
+    private final java.util.concurrent.atomic.AtomicInteger sentPackets = new java.util.concurrent.atomic.AtomicInteger();
 
     /** 主线程：PlayState(true) 已发出 → 新流（epoch+1）开始采集。 */
     public void streamStarted() {
         epoch = nextEpoch(epoch);
+        sentPackets.set(0);
         armed = true;
+        LOG.info("Live sharing: sending your playing to the server");
     }
 
     /** 主线程：停止弹奏（在发 PlayState(false) 之前调），之后不再发包。 */
-    public void streamStopped() { armed = false; }
+    public void streamStopped() {
+        if (!armed) return;
+        armed = false;
+        LOG.info("Live sharing: stopped, {} packets sent", sentPackets.get());
+    }
+
+    /** 这个流已经发出的包数。 */
+    public int sentPackets() { return sentPackets.get(); }
 
     public boolean encoderRunning() { return encoderThread != null; }
 
@@ -187,7 +198,7 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
     }
 
     public synchronized void stopEncoder() {
-        armed = false;
+        streamStopped();
         Thread t = encoderThread;
         encoderThread = null;
         if (t != null) {
@@ -206,7 +217,7 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
             return;
         }
         Packetizer pk = new Packetizer(encoder, p -> {
-            try { sender.accept(p); } catch (Throwable t) { LOG.debug("Live audio send failed", t); }
+            try { sender.accept(p); sentPackets.incrementAndGet(); } catch (Throwable t) { LOG.debug("Live audio send failed", t); }
         });
         float[] frame = new float[FRAME];
         int seenEpoch = -1;

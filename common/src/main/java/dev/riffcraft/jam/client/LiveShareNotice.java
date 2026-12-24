@@ -18,6 +18,11 @@ public final class LiveShareNotice {
 
     public static boolean validEntry(String s) { return s != null && !s.isEmpty() && s.length() <= MAX_KEY; }
 
+    /** 第一次联机弹琴、"让附近玩家听到我"关着（默认）、而打开就能送出声音时：告诉玩家一次怎么打开。 */
+    public static boolean offNoticeDue(boolean playing, boolean shareLive, boolean uploadPossible, boolean shown) {
+        return playing && !shareLive && uploadPossible && !shown;
+    }
+
     /** 服务器的键：多人服务器用地址（小写、去空格）；本机开的局域网世界用 "local:世界名"。 */
     public static String serverKey(boolean integrated, String levelName, String address) {
         String k = integrated ? "local:" + (levelName == null ? "" : levelName)

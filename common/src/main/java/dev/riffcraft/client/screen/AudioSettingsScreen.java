@@ -171,9 +171,18 @@ public class AudioSettingsScreen extends Screen {
 
         addRenderableWidget(Button.builder(testLabel(), b -> {
             if (ClientAudio.isPlaying()) return;
-            testing = !testing;
-            if (testing) ClientAudio.startEngine(); else ClientAudio.ENGINE.stop();
-            b.setMessage(testLabel());
+            if (testing) {
+                testing = false;
+                ClientAudio.ENGINE.stop();
+                b.setMessage(testLabel());
+                return;
+            }
+            // 没同意过读取声卡 / 麦克风：先问，点了"启用"回到这个界面再开始测试
+            MicConsentScreen.require(this, () -> {
+                testing = true;
+                ClientAudio.startEngine();
+                rebuildWidgets();
+            });
         }).bounds(left, y, 148, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(left + 152, y, 148, 20).build());
@@ -472,7 +481,7 @@ public class AudioSettingsScreen extends Screen {
         if (testing && !ClientAudio.isPlaying()) ClientAudio.ENGINE.stop();
         testing = false;
         ClientConfig.save();
-        minecraft.setScreen(new SetupWizardScreen(parent));
+        SetupWizardScreen.open(parent);
     }
 
     @Override

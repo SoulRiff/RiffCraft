@@ -76,6 +76,18 @@ public class SetupWizardScreen extends Screen {
         this.wizard = fixture != null ? fixture.wizard() : new SetupWizard();
     }
 
+    /** 打开向导。没同意过读取声卡 / 麦克风就先问；选"暂不启用"等于跳过向导，进入完整设置（只听别人弹也用得上）。 */
+    public static void open(Screen parent) {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        dev.riffcraft.client.MicConsent.run(ClientConfig.MIC_CONSENT::get,
+                accepted -> mc.setScreen(new MicConsentScreen(parent, accepted, () -> {
+                    ClientConfig.SETUP_WIZARD_DONE.set(true);
+                    mc.setScreen(new AudioSettingsScreen(parent));
+                })),
+                () -> ClientConfig.MIC_CONSENT.set(true),
+                () -> mc.setScreen(new SetupWizardScreen(parent)));
+    }
+
     // ---------------- 文本（每帧按当前状态折行）
 
     /** 本页要画的文字：说明、提示、完成页三行。 */
@@ -138,7 +150,7 @@ public class SetupWizardScreen extends Screen {
     @Override
     protected void init() {
         if (inputs == null) reloadDevices();   // 只在打开时枚举一次；翻页、改窗口大小不重新枚举
-        if (fixture == null && !startedEngine && !ClientAudio.isPlaying() && !ClientAudio.ENGINE.isRunning()) {
+        if (fixture == null && ClientConfig.MIC_CONSENT.get() && !startedEngine && !ClientAudio.isPlaying() && !ClientAudio.ENGINE.isRunning()) {
             ClientAudio.startEngine();   // 电平表要动、要能听到自己：和 K 菜单的"测试输入"一样
             startedEngine = true;
         }

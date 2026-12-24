@@ -273,6 +273,7 @@ class LiveCaptureRingTest {
             for (int i = 0; i < 4; i++) cap.onBlock(block, 960, 1f, 1f, 48000f);
             Thread.sleep(60);
             assertEquals(n, sent.size(), "no packets after disarm");
+            assertEquals(n, cap.sentPackets(), "the logged count matches what was sent");
 
             cap.streamStarted();
             cap.onBlock(block, 960, 1f, 1f, 48000f);
