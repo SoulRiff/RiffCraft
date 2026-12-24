@@ -81,7 +81,7 @@ public final class AmpSim implements dev.riffcraft.api.AmpProcessor {
                 t2 = tube(270, 100e3, 1500, 25e-6, 200e3);
                 power.set(.24, .07);
             }
-            case CHIME -> {                                   // 第一级负载 220k、500p 小耦合电容；功放接近甲类、没有负反馈，早早压缩
+            case CHIME -> {                                   // 第一级负载 220k；功放接近甲类、没有负反馈，早早压缩
                 t0 = tube(280, 220e3, 1500, 25e-6, 34e3);
                 t1 = tube(280, 100e3, 1500, 25e-6, 150e3);
                 power.set(.5, .2);
@@ -107,10 +107,10 @@ public final class AmpSim implements dev.riffcraft.api.AmpProcessor {
         }
         // 喇叭阻抗：共振点和高频处阻抗升高，负反馈越少，功放在那里推得越多
         switch (v) {
-            case BRIT -> { resonance.set(Biquad.PEAK, 105, 1.1, 3); impedance.set(Biquad.HIGHSHELF, 2600, .6, 2); }
+            case BRIT -> { resonance.set(Biquad.PEAK, 82, 1.3, 5); impedance.set(Biquad.HIGHSHELF, 2600, .6, 3.5); }
             case CLEAN_US -> { resonance.set(Biquad.PEAK, 95, 1.0, 2); impedance.set(Biquad.HIGHSHELF, 3000, .6, 1.5); }
-            case CHIME -> { resonance.set(Biquad.PEAK, 100, .9, 4); impedance.set(Biquad.HIGHSHELF, 2200, .6, 3.5); }
-            case HIGH_GAIN -> { resonance.set(Biquad.PEAK, 88, 1.0, 4.5); impedance.set(Biquad.HIGHSHELF, 2400, .6, 2.5); }
+            case CHIME -> { resonance.set(Biquad.PEAK, 88, 1.1, 5); impedance.set(Biquad.HIGHSHELF, 2200, .6, 4.5); }
+            case HIGH_GAIN -> { resonance.set(Biquad.PEAK, 82, 1.1, 6); impedance.set(Biquad.HIGHSHELF, 2400, .6, 2.5); }
             case THICK -> { resonance.set(Biquad.PEAK, 95, .9, 3.5); impedance.set(Biquad.HIGHSHELF, 2600, .6, 1); }
         }
         cab.set(CabinetIr.of(v, sr));
@@ -155,7 +155,7 @@ public final class AmpSim implements dev.riffcraft.api.AmpProcessor {
                 toneStack(p6, p6[3], 1.3e3, 470e-12, 33e3, 22e-9, 22e-9, 220e3, 1e6, 25e3);
                 presence.set(Biquad.HIGHSHELF, 3200, .6, fifth * 8 - 4);
                 drive = m * .22;
-                out = .27;
+                out = .225;
             }
             case CLEAN_US -> {
                 gainPot(g, 47e-9, 1e3, 1e6, 0);
@@ -166,25 +166,25 @@ public final class AmpSim implements dev.riffcraft.api.AmpProcessor {
                 reverbMix = fifth * fifth * .9;
             }
             case CHIME -> {
-                gainPot(g, 500e-12, 1e3, 500e3, 100e-12);
+                gainPot(g, 1e-9, 1e3, 500e3, 100e-12);       // 原电路 500p 太薄，按常见改装加大
                 toneStack(p6, p6[3], 1.3e3, 50e-12, 100e3, 22e-9, 22e-9, 1e6, 1e6, 22e3);
                 presence.set(Biquad.HIGHSHELF, 1900, .55, 1 - fifth * 17);
                 drive = m * .9;
-                out = .36;
+                out = .3;
             }
             case HIGH_GAIN -> {
                 gainPot(g, 4.7e-9, 330e3, 1e6, 500e-12);
                 toneStack(p6, p6[3], 1.3e3, 500e-12, 47e3, 22e-9, 22e-9, 250e3, 250e3, 25e3);
                 presence.set(Biquad.HIGHSHELF, 3000, .6, fifth * 9 - 5);
                 drive = m * .19;
-                out = .26;
+                out = .24;
             }
             case THICK -> {
                 gainPot(g, 3.3e-9, 220e3, 1e6, 0);
                 toneStack(p6, p6[3], 1.3e3, 560e-12, 39e3, 47e-9, 22e-9, 250e3, 500e3, 25e3);
                 presence.set(Biquad.HIGHSHELF, 3500, .6, -1);
                 drive = m * .24;
-                out = .31;
+                out = .25;
                 reverbMix = fifth * fifth * .8;
             }
         }
