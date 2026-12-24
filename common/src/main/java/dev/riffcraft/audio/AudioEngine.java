@@ -633,6 +633,7 @@ public final class AudioEngine implements Runnable {
     }
 
     private void resetDsp() {
+        AmpSim.warmUp(sampleRate);
         runner = new ChainRunner(sampleRate, dev.riffcraft.api.RiffCraftApi.chainStages());   // 附属模组的插入点在这时创建
         gate = new NoiseGate(sampleRate);
     }
