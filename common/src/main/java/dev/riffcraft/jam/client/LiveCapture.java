@@ -18,7 +18,7 @@ import java.util.function.Consumer;
  * </pre>
  * 只在"已开始演奏流"（{@link #setArmed}）时写环；没在弹时一个包都不发。
  * 发出去的是信号链处理后的单声道信号（不含本地输出音量/音箱方位）：信号链的两路增益都为 0（电吉他没接音箱）时发静音；
- * 本地"输出音量"只影响自己的监听，不影响别人听到的（经 {@link dev.riffcraft.audio.ChainTap} 拿不含输出音量的增益）。
+ * 本地"输出音量"和游戏音量（主音量 × 唱片机）只影响自己的监听，不影响别人听到的（经 {@link dev.riffcraft.audio.ChainTap} 拿不含这两者的增益）。
  */
 public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap {
     private static final Logger LOG = LoggerFactory.getLogger("RiffCraft");
@@ -29,7 +29,7 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
 
     private final PcmRing ring;
     private volatile boolean armed;
-    /** 测试钩子用：信号链增益为 0（比如主音量 0、电吉他没接音箱）时也照常送信号，而不是送静音。默认 false。 */
+    /** 测试钩子用：信号链增益为 0（比如电吉他没接音箱）时也照常送信号，而不是送静音。默认 false。 */
     private volatile boolean forceSend;
 
     // ---- 只在音频线程里用（重采样状态）
@@ -96,6 +96,9 @@ public final class LiveCapture implements AudioTap, dev.riffcraft.audio.ChainTap
     @FunctionalInterface
     public interface FrameEncoder {
         int encode(float[] pcm, byte[] out);
+
+        /** 编码器延迟（样本）：解码时要丢掉开头这么多个才和输入对齐。默认 0（假编码器）。 */
+        default int lookahead() { return 0; }
     }
 
     /**

@@ -1,0 +1,6 @@
+{
+ "parent": "minecraft:item/generated",
+ "textures": {
+  "layer0": "riffcraft:item/icon/guitar_modern_t_eco_matte_black_gold_strung"
+ }
+}

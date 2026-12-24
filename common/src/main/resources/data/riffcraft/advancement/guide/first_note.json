@@ -1,0 +1,26 @@
+{
+  "display": {
+    "icon": {
+      "id": "riffcraft:pick"
+    },
+    "title": {
+      "translate": "advancements.riffcraft.guide.first_note.title"
+    },
+    "description": {
+      "translate": "advancements.riffcraft.guide.first_note.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "parent": "riffcraft:guide/first_guitar",
+  "criteria": {
+    "done": {
+      "trigger": "riffcraft:milestone",
+      "conditions": {
+        "id": "first_note"
+      }
+    }
+  }
+}

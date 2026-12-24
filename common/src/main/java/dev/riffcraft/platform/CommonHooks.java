@@ -43,6 +43,24 @@ public final class CommonHooks {
 
     public static void onPlayerLogout(Player p) {
         StringWear.forget(p.getUUID());
+        dev.riffcraft.guide.Milestones.GATE.forget(p.getUUID());
         dev.riffcraft.jam.net.LiveAudioRelay.forget(p.getUUID());
+        var songs = dev.riffcraft.jam.song.SongService.get();
+        if (songs != null) songs.logout(p.getUUID());     // 他在录的那条立即作废
+        if (songs != null && songs.discService() != null) songs.discService().forget(p.getUUID());   // 他的导出作废
+    }
+
+    /** 服务器启动、载入世界之前：建录音台服务（方块实体载入时要向它登记）。 */
+    public static void onServerStarting(net.minecraft.server.MinecraftServer server) {
+        dev.riffcraft.jam.song.SongService.start(server);
+    }
+
+    /** 每个服务器 tick 末尾：推进录音台状态机。 */
+    public static void onServerTick(net.minecraft.server.MinecraftServer server) {
+        dev.riffcraft.jam.song.SongService.serverTick(server);
+    }
+
+    public static void onServerStopped(net.minecraft.server.MinecraftServer server) {
+        dev.riffcraft.jam.song.SongService.stop();
     }
 }

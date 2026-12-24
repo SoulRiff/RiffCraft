@@ -26,23 +26,29 @@ RECIPE_DIR = os.path.join(DATA, "recipe")
 
 # ------------------------------------------------------------------ 掉落表
 SIMPLE_DROP = ["amp_head_brit", "amp_head_recto", "amp_head_rockvault", "cabinet_brit_412", "cabinet_recto_412",
-               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger"]
+               "amp_combo_twin", "amp_combo_ac", "wireless_receiver", "guitar_wall_hanger", "monitor_speaker"]
 TALL_DROP = ["guitar_stand", "guitar_display_case"]      # 两格高：只有下半格掉
+MULTI_DROP = ["recording_desk", "record_player", "disc_burner"]        # 多方块（J3）：只有主格（cell=0）掉，整套恰好掉 1 个
 CODE_DROP = ["pedalboard_small", "pedalboard_medium", "pedalboard_large", "pedal"]   # 代码里自己掉
 
 
-def loot_self(block, lower_only=False):
+def loot_self(block, lower_only=False, main_only=False):
+    """掉自己。lower_only：两格高方块只有下半格掉；main_only：多方块只有主格（cell=0）掉，其余格由代码整体拆掉。"""
     entry = {"type": "minecraft:item", "name": f"{MOD}:{block}"}
     pool = {"rolls": 1, "entries": [entry], "conditions": [{"condition": "minecraft:survives_explosion"}]}
     if lower_only:
         pool["conditions"].append({"condition": "minecraft:block_state_property", "block": f"{MOD}:{block}",
                                    "properties": {"half": "lower"}})
+    if main_only:
+        pool["conditions"].append({"condition": "minecraft:block_state_property", "block": f"{MOD}:{block}",
+                                   "properties": {"cell": "0"}})
     return {"type": "minecraft:block", "pools": [pool], "random_sequence": f"{MOD}:blocks/{block}"}
 
 
 def loot_tables():
     out = {b: loot_self(b) for b in SIMPLE_DROP}
     out.update({b: loot_self(b, lower_only=True) for b in TALL_DROP})
+    out.update({b: loot_self(b, main_only=True) for b in MULTI_DROP})
     return out
 
 
@@ -163,6 +169,20 @@ def gear_recipes():
     r["patch_cable"] = shapeless("patch_cable", ["string", "copper_ingot", "iron_nugget"], count=2)
     r["speaker_cable"] = shapeless("speaker_cable", ["string", "string", "copper_ingot", "copper_ingot", "black_wool"])
     r["wireless_receiver"] = shaped("wireless_receiver", ["IEI", "IRI"], {"I": "iron_ingot", "E": "ender_pearl", "R": "redstone"})
+    # 录音台：铁锭机身 + 红石电路 + 音符盒（录放头）+ 黑色混凝土台面
+    r["recording_desk"] = shaped("recording_desk", ["CCC", "RNR", "III"],
+                                 {"C": "black_concrete", "R": "redstone", "N": "note_block", "I": "iron_ingot"})
+    # 监听音箱（J3）：铁锭箱壳 + 音符盒（喇叭）+ 红石（功放）+ 黑色羊毛（网罩），一次一只
+    r["monitor_speaker"] = shaped("monitor_speaker", ["IWI", "INI", "IRI"],
+                                  {"I": "iron_ingot", "W": "black_wool", "N": "note_block", "R": "redstone"})
+    # 空白唱片（J3）：两份黑色染料 + 蜜脾（蜡）+ 铁粒（轴孔），一次出 2 张；母带唱片只能刻录或导入得到
+    r["blank_disc"] = shapeless("blank_disc", ["black_dye", "black_dye", "honeycomb", "iron_nugget"], count=2)
+    # 唱机（J3）：平滑石半砖 + 铁锭（唱盘与唱臂）放在橡木板 + 唱片机（Hi-Fi 柜）上
+    r["record_player"] = shaped("record_player", ["SIS", "PJP"],
+                                {"S": "smooth_stone_slab", "I": "iron_ingot", "P": "oak_planks", "J": "jukebox"})
+    # 刻录机（J3）：钻石刻针（D）在铁做的车床上，红石（驱动）夹着唱片机（唱盘），底下一排铁机柜
+    r["disc_burner"] = shaped("disc_burner", ["IDI", "RJR", "III"],
+                              {"I": "iron_ingot", "D": "diamond", "R": "redstone", "J": "jukebox"})
     # 展示方块
     r["guitar_stand"] = shaped("guitar_stand", [" I ", " I ", "I I"], {"I": "iron_ingot"})
     r["guitar_wall_hanger"] = shaped("guitar_wall_hanger", ["I I", "PPP"], {"I": "iron_nugget", "P": "oak_planks"})

@@ -34,6 +34,15 @@ public final class ClientAudio {
         ENGINE.setWasapiExclusive(ClientConfig.WASAPI_EXCLUSIVE::get);
         // WASAPI 渲染不在 Minecraft 自己的输出设备上独占（否则游戏声音会被挤掉）
         ENGINE.setMinecraftOutputDevice(() -> net.minecraft.client.Minecraft.getInstance().options.soundDevice().get());
+        // 默认播放设备挪到吉他独占的设备上时 Minecraft 的声音会启动失败且不再自己重试：引擎改成共享后替它重启一次
+        ENGINE.setMinecraftSound(new AudioEngine.MinecraftSound() {
+            @Override public boolean loaded() {
+                var sm = (dev.riffcraft.mixin.SoundManagerAccessor) Minecraft.getInstance().getSoundManager();
+                return ((dev.riffcraft.mixin.SoundEngineAccessor) sm.riffcraft$soundEngine()).riffcraft$loaded();
+            }
+            @Override public void reload() { Minecraft.getInstance().getSoundManager().reload(); }
+            @Override public void onClientThread(Runnable r) { Minecraft.getInstance().execute(r); }
+        });
     }
     private static boolean playing;
     private static ChainConfig lastConfig = ChainConfig.DRY;
@@ -161,6 +170,8 @@ public final class ClientAudio {
         var unstable = player != null ? ENGINE.takeWasapiUnstableNotice() : null;
         if (unstable != null)   // 看门狗：某设备独占一直爆音，重开成功后按实际结果提示（共享低延迟 / 共享 / OpenAL；K 菜单"重试 WASAPI"解除）
             player.displayClientMessage(Component.translatable(unstable.messageKey(), unstable.device()).withStyle(ChatFormatting.YELLOW), false);
+        if (player != null && GUIDE.shouldHint(player.getOffhandItem().getItem() instanceof GuitarItem, ClientConfig.wizardDone()))
+            player.displayClientMessage(Component.translatable("riffcraft.guide.press_k", KeyHints.audioSettings()), true);   // 新手：提示按 K 做首次设置
         if (!playing) return;
         if (player == null || mc.level == null) { stop(); return; }
         // 暂停菜单（ESC）或打开了其他游戏界面：停止演奏。RiffCraft 自己的界面（调旋钮、声卡设置）里继续发声，方便边弹边调
@@ -183,7 +194,7 @@ public final class ClientAudio {
 
         if (!ENGINE.isRunning()) {
             if (errorShownTicks++ % 100 == 0) {
-                player.displayClientMessage(Component.translatable("message.riffcraft.audio_error", text(ENGINE.status()))
+                player.displayClientMessage(Component.translatable("message.riffcraft.audio_error", text(ENGINE.status()), KeyHints.audioSettings())
                         .withStyle(ChatFormatting.RED), false);
             }
             stop();
@@ -205,11 +216,34 @@ public final class ClientAudio {
                 player.displayClientMessage(Component.translatable(bluetoothAdviceKey()).withStyle(ChatFormatting.YELLOW), false);
             }
         }
-        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 主音量出干声"（那就是木吉他的原声，理应有琴箱）
+        // 拾音器换声与琴箱对所有路径都套上，包括"木吉他没接线 → 出干声"（那就是木吉他的原声，理应有琴箱）
         lastConfig = build(mc, player, guitar).withPickups(
                 dev.riffcraft.audio.dsp.PickupVoice.byId(dev.riffcraft.ClientConfig.REAL_PICKUP.get()), pickupOf(guitar))
-                .withBody(bodyOf(guitar));
+                .withBody(bodyOf(guitar))
+                // 游戏音量只影响自己听到的：单独传，不混进信号链增益，否则主音量为 0 时录音和别人听到的也会变成静音
+                .withListenVolume(mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS));
         ENGINE.setConfig(lastConfig);
+        reportMilestones(lastConfig);
+    }
+
+    /** 本世界的客户端里程碑状态；退出世界时清空。 */
+    private static final dev.riffcraft.guide.ClientGuideState GUIDE = new dev.riffcraft.guide.ClientGuideState();
+
+    public static void onWorldLeave() { GUIDE.resetWorld(); }
+
+    /** 用已解析的信号链上报：接上音箱且在出声 = amp_connected；链里有效果器 = pedal_in_chain。服务端没有这个频道（旧服）就不发。 */
+    private static void reportMilestones(ChainConfig c) {
+        if (!c.hasAmp() || localLevel() <= 0f) return;
+        sendMilestone(dev.riffcraft.guide.Milestones.AMP_CONNECTED);
+        for (PedalDefinition t : c.pedalTypes()) {
+            if (t != null) { sendMilestone(dev.riffcraft.guide.Milestones.PEDAL_IN_CHAIN); break; }
+        }
+    }
+
+    private static void sendMilestone(String id) {
+        var net = dev.riffcraft.platform.Platform.get().network();
+        if (!net.serverAccepts(dev.riffcraft.net.ModNetwork.Milestone.TYPE)) return;   // 先问再记：旧服上不占用名额
+        if (GUIDE.shouldReport(id)) net.sendToServer(new dev.riffcraft.net.ModNetwork.Milestone(id));
     }
 
     private static int signalHintTicks;
@@ -229,14 +263,13 @@ public final class ClientAudio {
 
     /** 按实际接线（SignalGraph）生成信号链；断线时按原因提示：电吉他静音、木吉他出干声。 */
     private static ChainConfig build(Minecraft mc, Player player, ItemStack guitar) {
-        float master = mc.options.getSoundSourceVolume(SoundSource.MASTER) * mc.options.getSoundSourceVolume(SoundSource.RECORDS);
         SignalGraph.Result r = SignalScan.scan(player, guitar);
         if (r instanceof SignalGraph.Broken b) {
             if (signalHintTicks++ % 40 == 0) {
                 player.displayClientMessage(SignalScan.describe(player.level(), b).copy().withStyle(ChatFormatting.YELLOW), true);
             }
             boolean acoustic = guitar.getItem() instanceof GuitarItem g && g.isAcoustic();
-            float g = acoustic ? master : 0f;   // 木吉他没接线也能听到原声；电吉他没接音箱就没声音
+            float g = acoustic ? 1f : 0f;   // 木吉他没接线也能听到原声；电吉他没接音箱就没声音
             return new ChainConfig(new PedalDefinition[0], new boolean[0], new float[0][], false, new float[6], 0, g, g);
         }
         signalHintTicks = 0;
@@ -264,22 +297,30 @@ public final class ClientAudio {
             }
         }
 
-        BlockPos ampPos = BlockPos.of(ok.amp().id());
-        if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity amp)) {
-            return new ChainConfig(types, on, params, false, new float[6], 0, master, master);
+        // 链终点：录音台（声音从录音台出来）或箱头；吉他直连录音台是干声
+        BlockPos ampPos = ok.amp().map(an -> BlockPos.of(an.id())).orElse(null);
+        AmpHeadBlockEntity amp = null;
+        if (ampPos != null) {
+            if (!(mc.level.getBlockEntity(ampPos) instanceof AmpHeadBlockEntity a)) {
+                // 箱头所在区块没加载：沿用原来的兜底
+                return new ChainConfig(types, on, params, false, new float[6], 0, 1f, 1f);
+            }
+            amp = a;
         }
-        int cabs = amp.effectiveCabinets();
-        // 声音从音箱位置发出：按距离衰减，按左右方向声像
-        Vec3 src = Vec3.atCenterOf(ampPos).subtract(0, cabs * 0.5, 0);
+        ChainEnd end = ChainEnd.of(ok, amp == null ? 0 : amp.effectiveCabinets());
+        // 声音从终点位置发出：按距离衰减，按左右方向声像（箱头单独出声时声源在箱体中部）
+        Vec3 src = Vec3.atCenterOf(end.soundAt());
+        if (end.desk().isEmpty()) src = src.subtract(0, end.cabinets() * 0.5, 0);
         Vec3 d = src.subtract(player.getEyePosition());
         double dist = d.length();
         float att = (float) (1.0 / (1.0 + Math.max(0, dist - 1.5) * 0.25));
         double yaw = Math.toRadians(player.getYRot());
         double rx = -Math.cos(yaw), rz = -Math.sin(yaw);
         float pan = dist < 1e-3 ? 0f : (float) ((d.x * rx + d.z * rz) / dist);
-        float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att * master;
-        float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att * master;
-        return new ChainConfig(types, on, params, true, amp.params(), cabs, gl, gr, amp.model());
+        float gl = (float) Math.sqrt((1 - pan) / 2 * 2) * att;
+        float gr = (float) Math.sqrt((1 + pan) / 2 * 2) * att;
+        if (!end.ampSim()) return new ChainConfig(types, on, params, false, new float[6], 0, 1f, 1f);   // 干声：没有箱头，增益为 1
+        return new ChainConfig(types, on, params, true, amp.params(), end.cabinets(), gl, gr, amp.model());
     }
 
     private static boolean inRange(Player p, BlockPos pos, double r) {

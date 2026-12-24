@@ -9,6 +9,8 @@ loom {
 }
 
 dependencies {
+    // 只为 common 里的 mixin 注解（@Mixin/@Accessor）和 Loom 生成 refmap；不得使用 Fabric Loader 自己的类（Architectury 模板的做法）
+    modCompileOnly "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     // Opus 编解码（纯 Java）；加载器模块把它 relocate 到 dev.riffcraft.shaded.concentus 后打进 jar
     implementation 'io.github.jaredmdobson:concentus:1.0.2'
     testImplementation "org.junit.jupiter:junit-jupiter:${junit_version}"

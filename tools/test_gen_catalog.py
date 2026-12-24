@@ -93,6 +93,11 @@ class StrapPinsTest(unittest.TestCase):
             self.assertIsNotNone(m, l)
             self.assertEqual(len(m.group(1).split(",")), 4, l)
 
+    def test_java_file_is_current(self):
+        """仓库里的 GeneratedCatalog.java 与目录、轮廓一致（改了轮廓却没重新生成时，背带会挂偏）。"""
+        with open(C.JAVA_OUT, encoding="utf-8") as f:
+            self.assertEqual(f.read(), C.java_source(C.load_catalog()), "请重新运行 python3 tools/gen_catalog.py")
+
     def test_pickup_voice(self):
         """每个型号都有琴桥拾音器类型（Java 的 PickupVoice id）。"""
         want = {"stratoblaster": "single", "telecastor": "single", "jazzmeister": "p90", "lespole_std": "humbucker",

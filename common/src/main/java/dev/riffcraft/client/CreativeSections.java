@@ -5,8 +5,11 @@ import dev.riffcraft.RiffCraft;
 import dev.riffcraft.block.AmpHeadBlock;
 import dev.riffcraft.block.CabinetBlock;
 import dev.riffcraft.block.PedalboardBlock;
+import dev.riffcraft.block.RecordPlayerBlock;
+import dev.riffcraft.block.RecordingDeskBlock;
 import dev.riffcraft.catalog.SectionLayout;
 import dev.riffcraft.item.GuitarItem;
+import dev.riffcraft.item.MasterDiscItem;
 import dev.riffcraft.item.PedalItem;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,13 +24,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 创造模式 RiffCraft 标签页分段：电吉他 / 木吉他 / 效果器 / 效果器板 / 音箱 / 连接线与配件，
+ * 创造模式 RiffCraft 标签页分段：电吉他 / 木吉他 / 效果器 / 效果器板 / 音箱 / 录音 / 连接线与配件，
  * 每段上方一整行标题。做法：在物品列表里插入整行空位，再在空行上画标题。
  */
 public final class CreativeSections {
     private CreativeSections() {}
 
-    private static final String[] KEYS = {"electric", "acoustic", "pedals", "boards", "amps", "accessories"};
+    private static final String[] KEYS = {"electric", "acoustic", "pedals", "boards", "amps", "studio", "accessories"};
     private static final int COLUMNS = 9, VISIBLE_ROWS = 5;
 
     private static List<Integer> lastSizes = List.of();
@@ -120,11 +123,14 @@ public final class CreativeSections {
     static int section(ItemStack s) {
         if (s.getItem() instanceof GuitarItem g) return g.isAcoustic() ? 1 : 0;
         if (s.getItem() instanceof PedalItem) return 2;
+        if (s.getItem() instanceof MasterDiscItem || s.is(ModRegistry.BLANK_DISC.get())) return 5;   // 唱片和录音台同在"录音"段
         if (s.getItem() instanceof BlockItem b) {
             if (b.getBlock() instanceof PedalboardBlock) return 3;
             if (b.getBlock() instanceof AmpHeadBlock || b.getBlock() instanceof CabinetBlock) return 4;
+            if (b.getBlock() instanceof RecordingDeskBlock || b.getBlock() instanceof RecordPlayerBlock
+                    || b.getBlock() instanceof dev.riffcraft.block.DiscBurnerBlock) return 5;   // 录音台、唱机、刻录机
         }
-        return 5;
+        return 6;
     }
 
     /** 每帧绘制前：如果物品列表还没分段（切换标签页后会被重置），就重排。 */

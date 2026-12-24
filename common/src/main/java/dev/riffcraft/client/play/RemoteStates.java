@@ -19,5 +19,7 @@ public final class RemoteStates {
 
     public static float level(int entityId) { return STORE.level(entityId, now); }
 
+    public static void remove(int entityId) { STORE.remove(entityId); }
+
     public static void clear() { STORE.clear(); }
 }

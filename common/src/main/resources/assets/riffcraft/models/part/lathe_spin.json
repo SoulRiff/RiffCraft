@@ -1,0 +1,1 @@
+{"textures":{"spin":"riffcraft:item/gear/gen/eec7a2886a3b","particle":"riffcraft:item/gear/gen/eec7a2886a3b"},"elements":[{"from":[-5.75,1.3,-5.75],"to":[5.75,1.3,5.75],"faces":{"up":{"texture":"#spin","uv":[0.0,0.0,11.5,11.5]}},"name":"spin"}]}

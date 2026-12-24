@@ -1,0 +1,1 @@
+{"textures":{"led":"riffcraft:item/gear/gen/8169d8a671a7","particle":"riffcraft:item/gear/gen/8169d8a671a7"},"elements":[{"from":[-0.25,-0.125,-0.02],"to":[0,0,0],"faces":{"north":{"texture":"#led","uv":[0,0,16,16]}},"name":"meter_segment","neoforge_data":{"block_light":15,"sky_light":15}}]}

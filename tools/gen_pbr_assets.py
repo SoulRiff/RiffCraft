@@ -34,6 +34,10 @@ def material_for(path):
     return "plastic"
 
 
+# 这些贴图的光影图由各自的生成器按零件写（gen_small_refined、gen_display），这里再写会把它们盖成一整块料；投影圈是加法混合的特效、缩略图只在界面里画，都不要光影图
+OWNED = ("item/icon/", "block/display", "item/disc/", "item/strap/", "item/accessory/pick", "item/accessory/guitar_strings", "misc/projection_ring")
+
+
 def write_pbr(path, material=None):
     img = Image.open(path).convert("RGBA")
     n_img, s_img = PBR.flat_maps(img, material or material_for(path))
@@ -48,7 +52,7 @@ def main():
         if rel.startswith("gui") or rel.startswith("item/guitar/gen") or rel.startswith("item/gear/gen"):
             continue
         for f in files:
-            if f.endswith(".png") and not f.endswith(("_n.png", "_s.png")):
+            if f.endswith(".png") and not f.endswith(("_n.png", "_s.png")) and not f"{rel}/{f}".startswith(OWNED):
                 write_pbr(os.path.join(d, f))
                 count += 1
     print(f"pbr: {count} asset textures")

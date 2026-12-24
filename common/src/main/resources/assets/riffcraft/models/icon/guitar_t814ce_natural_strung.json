@@ -1,0 +1,6 @@
+{
+ "parent": "minecraft:item/generated",
+ "textures": {
+  "layer0": "riffcraft:item/icon/guitar_t814ce_natural_strung"
+ }
+}

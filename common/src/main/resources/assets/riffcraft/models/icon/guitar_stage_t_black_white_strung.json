@@ -1,0 +1,6 @@
+{
+ "parent": "minecraft:item/generated",
+ "textures": {
+  "layer0": "riffcraft:item/icon/guitar_stage_t_black_white_strung"
+ }
+}

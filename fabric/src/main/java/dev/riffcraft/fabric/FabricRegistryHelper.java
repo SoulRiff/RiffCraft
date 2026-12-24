@@ -5,6 +5,7 @@ import dev.riffcraft.platform.MenuWithPosFactory;
 import dev.riffcraft.platform.Reg;
 import dev.riffcraft.platform.RegistryHelper;
 import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerType;
+import net.minecraft.advancements.CriterionTrigger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentType;
@@ -73,6 +74,10 @@ final class FabricRegistryHelper implements RegistryHelper {
 
     @Override public Reg<CreativeModeTab> tab(String id, Supplier<CreativeModeTab> factory) {
         return reg(BuiltInRegistries.CREATIVE_MODE_TAB, id, factory.get());
+    }
+
+    @Override public <T extends CriterionTrigger<?>> Reg<T> trigger(String id, Supplier<T> factory) {
+        return reg(BuiltInRegistries.TRIGGER_TYPES, id, factory.get());
     }
 
     @Override public <M extends AbstractContainerMenu> Reg<MenuType<M>> menuWithPos(String id, MenuWithPosFactory<M> factory) {

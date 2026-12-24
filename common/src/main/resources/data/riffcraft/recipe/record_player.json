@@ -1,0 +1,26 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "SIS",
+  "PJP"
+ ],
+ "key": {
+  "S": {
+   "item": "minecraft:smooth_stone_slab"
+  },
+  "I": {
+   "item": "minecraft:iron_ingot"
+  },
+  "P": {
+   "item": "minecraft:oak_planks"
+  },
+  "J": {
+   "item": "minecraft:jukebox"
+  }
+ },
+ "result": {
+  "id": "riffcraft:record_player",
+  "count": 1
+ }
+}

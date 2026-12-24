@@ -1,0 +1,107 @@
+{
+ "frame": "north-facing block coordinates in 1/16 block; the single cell spans x 0..16",
+ "reel_pivots": [
+  [
+   4.25,
+   3.5,
+   7.75
+  ],
+  [
+   1.75,
+   3.5,
+   7.75
+  ]
+ ],
+ "meters": [
+  {
+   "origin": [
+    14.5,
+    4.375,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  },
+  {
+   "origin": [
+    14.5,
+    4.125,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  },
+  {
+   "origin": [
+    14.5,
+    3.875,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  },
+  {
+   "origin": [
+    14.5,
+    3.625,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  },
+  {
+   "origin": [
+    14.5,
+    3.375,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  },
+  {
+   "origin": [
+    14.5,
+    3.125,
+    12.5
+   ],
+   "step": [
+    -0.375,
+    0,
+    0
+   ],
+   "count": 22,
+   "yellow_from": 14,
+   "red_from": 18
+  }
+ ]
+}

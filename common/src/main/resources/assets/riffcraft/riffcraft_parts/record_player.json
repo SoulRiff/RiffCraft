@@ -1,0 +1,16 @@
+{
+ "frame": "north-facing block coordinates in 1/16 block; the single cell spans y 0..16",
+ "platterCenter": [
+  9.75,
+  3.5,
+  7.75
+ ],
+ "armPivot": [
+  2.5,
+  3.5,
+  10.5
+ ],
+ "armRestDeg": 0.0,
+ "armPlayDeg": -32.0,
+ "yaw": "degrees about +y, right-handed (preview_sets.pose); the arm at 0 points to the front (-z)"
+}

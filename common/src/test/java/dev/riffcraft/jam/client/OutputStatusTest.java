@@ -19,6 +19,19 @@ class OutputStatusTest {
         assertEquals(OFF, s.state());
     }
 
+    @Test void waitingForTheDevice() {
+        OutputStatus s = new OutputStatus();
+        s.waiting("render shared: AUDCLNT_E_DEVICE_IN_USE");
+        assertEquals(WAITING, s.state());
+        assertEquals("render shared: AUDCLNT_E_DEVICE_IN_USE", s.get().reason());
+        assertEquals("gui.riffcraft.others_output.waiting", OutputStatus.key(WAITING));
+        s.opened();
+        assertEquals(OK, s.state());
+        s.gaveUp("no ext");
+        s.waiting("busy");
+        assertEquals(GAVE_UP, s.state(), "waiting does not override giving up");
+    }
+
     @Test void gaveUpIsStickyUntilReset() {
         OutputStatus s = new OutputStatus();
         s.gaveUp("no ext");

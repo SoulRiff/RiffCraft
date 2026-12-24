@@ -19,6 +19,11 @@ public final class KnobMath {
         return -135f + 270f * clamp(value);
     }
 
+    /** 旋钮帧条里该用第几格（0 = 最小，count − 1 = 最大）。 */
+    public static int frame(float value, int count) {
+        return Math.round(clamp(value) * (count - 1));
+    }
+
     /** 音箱习惯的 0–10 刻度读数。 */
     public static String dial(float value) {
         float v = clamp(value) * 10f;

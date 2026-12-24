@@ -30,6 +30,7 @@ public class AmpScreen extends Screen {
 
     private dev.riffcraft.ui.PanelLayout layout;
     private int px, py, scale;
+    private RecordingDeskLayout.Rect view, strip;
     private final java.util.List<PanelKnob> knobs = new java.util.ArrayList<>();
 
     private void send(int idx, float v) {
@@ -46,18 +47,21 @@ public class AmpScreen extends Screen {
         var lvl = Minecraft.getInstance().level;
         layout = PanelView.load(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(lvl.getBlockState(pos).getBlock()));
         if (layout == null) { initSliders(amp); return; }
-        // 实物面板：面板贴图整数倍放大居中，旋钮放在模型旋钮的位置
-        scale = dev.riffcraft.ui.KnobMath.scale(layout.cropW(), layout.cropH(), width, height, 96);
-        px = (width - layout.cropW() * scale) / 2;
-        py = Math.max(26, (height - layout.cropH() * scale - 70) / 2 + 10);
+        // 整台机身正面（或顶面）整数倍放大居中，旋钮在模型旋钮的位置；下面一条铭牌写旋钮名和读数
+        AmpLayout at = AmpLayout.of(width, height, layout.viewW(), layout.viewH());
+        scale = at.scale();
+        view = at.view();
+        strip = at.strip();
+        px = view.x() + layout.viewX() * scale;
+        py = view.y() + layout.viewY() * scale;
         for (var k : layout.knobs()) {
             final int idx = k.param();
             Component name = knobName(k.name() != null ? k.name() : AmpHeadBlockEntity.KNOBS[idx]);
-            knobs.add(addRenderableWidget(new PanelKnob(k, px, py, scale, name, amp.param(idx), AmpHeadBlockEntity.DEFAULTS[idx],
+            knobs.add(addRenderableWidget(new PanelKnob(layout, k, px, py, scale, name, amp.param(idx), AmpHeadBlockEntity.DEFAULTS[idx],
                     v -> send(idx, v))));
         }
-        addRenderableWidget(net.minecraft.client.gui.components.Button.builder(Component.translatable("gui.done"), b -> onClose())
-                .bounds(width / 2 - 50, py + layout.cropH() * scale + 36, 100, 20).build());
+        addRenderableWidget(new LabelKey(at.done(),
+                Component.translatable("gui.done"), 0x4A4D55, this::onClose));
     }
 
     /** 旋钮名：短名按 knob.riffcraft.<名>，带点的当作完整语言键（附属模组）。 */
@@ -91,16 +95,25 @@ public class AmpScreen extends Screen {
             g.drawCenteredString(font, status, width / 2, height / 2 - 42, cabs == 0 ? 0xFFAA55 : 0xAAAAAA);
             return;
         }
-        g.drawCenteredString(font, title, width / 2, py - 18, 0xE8C66A);
+        g.drawCenteredString(font, title, width / 2, view.y() - 13, PanelView.GOLD);
         PanelView.drawPanel(g, layout, px, py, scale);
-        for (var r : renderables) r.render(g, mouseX, mouseY, pt);
-        int ny = py + layout.cropH() * scale + 6;
-        for (PanelKnob k : knobs) {       // 旋钮名 + 读数，写在面板下方对应位置
-            int cx = px + (int) (k.knob().u() * scale);
-            g.drawCenteredString(font, k.label(), cx, ny, 0xE0E0E0);
-            g.drawCenteredString(font, dev.riffcraft.ui.KnobMath.dial(k.value()), cx, ny + 10, 0x909090);
+        PanelView.card(g, strip);
+        int pitch = knobs.size() < 2 ? strip.w() : Math.round(Math.abs(knobs.get(1).knob().u() - knobs.get(0).knob().u()) * scale);
+        boolean tight = knobs.stream().anyMatch(k -> font.width(k.label()) > pitch - 2);   // 窗口太小：名字会挤在一起，只写鼠标停着的那个
+        PanelKnob named = null;           // 挤的时候只写一个名字：鼠标停着的优先，其次是刚调过的（否则两个相邻的名字会连在一起）
+        for (PanelKnob k : knobs) if (k.isHovered() || named == null && k.isFocused()) named = k;
+        for (PanelKnob k : knobs) {       // 名字、读数、读数条，对着上面的旋钮
+            int cx = px + Math.round(k.knob().u() * scale), w = 22;
+            boolean hot = k.isHoveredOrFocused();
+            if (!tight || k == named) g.drawCenteredString(font, k.label(), cx, strip.y() + 5, hot ? 0xFFFFFF : PanelView.INK);
+            g.drawCenteredString(font, dev.riffcraft.ui.KnobMath.dial(k.value()), cx, strip.y() + 15, hot ? 0xFFE9A0 : PanelView.GOLD);
+            PanelView.bar(g, cx - w / 2, strip.y() + 25, w, k.value(), hot ? 0xF2D27A : 0xB8964A);
         }
-        g.drawCenteredString(font, status, width / 2, ny + 22, cabs == 0 ? 0xFFAA55 : 0x909090);
+        g.fill(strip.x() + 6, strip.y() + 32, strip.right() - 6, strip.y() + 33, 0xFF3A3D45);
+        int sw = font.width(status), sx = width / 2 - sw / 2 + 5;      // 箱体状态：绿灯 = 有箱体，琥珀灯 = 还没接
+        PanelView.lamp(g, new RecordingDeskLayout.Rect(sx - 9, strip.y() + 38, 4, 4), true, cabs == 0 ? 0xFFFFB040 : 0xFF46E06C);
+        g.drawString(font, status, sx, strip.y() + 36, cabs == 0 ? 0xFFB060 : PanelView.INK_DIM, false);
+        for (var r : renderables) r.render(g, mouseX, mouseY, pt);
     }
 
     @Override

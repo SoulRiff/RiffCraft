@@ -9,7 +9,8 @@ import gen_data as D  # noqa: E402
 import gen_catalog as C  # noqa: E402
 
 ASSETS = os.path.normpath(os.path.join(HERE, "..", "common", "src", "main", "resources", "assets", "riffcraft"))
-LEGACY = {"guitar_st", "guitar_md28", "guitar_gj200", "guitar_t814ce", "pick", "pedal"}   # 旧存档专用 / 无物品形态
+LEGACY = {"guitar_st", "guitar_md28", "guitar_gj200", "guitar_t814ce", "pick", "pedal",   # 旧存档专用 / 无物品形态
+          "master_disc"}                                                                    # 只能刻录或导入得到
 
 
 def grid(r):
@@ -51,6 +52,20 @@ class GenDataTest(unittest.TestCase):
         made = {r["result"]["id"].split(":")[1] for r in self.recipes.values()}
         self.assertEqual(sorted(ids - made), [])
 
+    def test_monitor_speaker_recipe(self):
+        with open(os.path.join(D.RECIPE_DIR, "monitor_speaker.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        self.assertEqual(r["result"]["id"], "riffcraft:monitor_speaker")
+        self.assertIn("monitor_speaker", self.recipes)
+
+    def test_blank_disc_recipe(self):
+        with open(os.path.join(D.RECIPE_DIR, "blank_disc.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        self.assertEqual(grid(r), ("shapeless", ("minecraft:black_dye", "minecraft:black_dye", "minecraft:honeycomb",
+                                                 "minecraft:iron_nugget")))
+        self.assertEqual(r["result"], {"id": "riffcraft:blank_disc", "count": 2})
+        self.assertNotIn("master_disc", self.recipes)
+
     def test_recipes_unique(self):
         seen = {}
         for name, r in self.recipes.items():
@@ -73,7 +88,8 @@ class GenDataTest(unittest.TestCase):
                                "feather", "quartz", "amethyst_shard", "prismarine_shard", "obsidian", "blaze_powder", "white_wool",
                                "glowstone_dust", "kelp", "emerald", "honeycomb", "glow_ink_sac", "nautilus_shell", "repeater",
                                "magma_cream", "snowball", "comparator", "mangrove_planks", "dark_oak_planks", "birch_planks",
-                               "bamboo_planks", "crimson_planks", "cherry_planks", "spruce_planks"}
+                               "bamboo_planks", "crimson_planks", "cherry_planks", "spruce_planks", "black_concrete",
+                               "smooth_stone_slab", "jukebox", "diamond"}
         known |= {d + "_dye" for d in D.DYES} | {d + "_wool" for d in D.DYES}
 
         def items(v):

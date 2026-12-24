@@ -1,0 +1,180 @@
+package dev.riffcraft.block;
+
+import com.google.gson.JsonObject;
+import com.mojang.serialization.JsonOps;
+import com.mojang.serialization.MapCodec;
+import dev.riffcraft.block.multi.Cells;
+import dev.riffcraft.block.multi.MultiblockRules;
+import dev.riffcraft.block.multi.MultiblockShape;
+import dev.riffcraft.jam.song.SongLimits;
+import dev.riffcraft.jam.song.SongService;
+import dev.riffcraft.jam.song.SongService.DeskKey;
+import dev.riffcraft.jam.song.SongStore;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateHolder;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 录音台的老存档（J2 的单格、J3 的 2×2）：J2 的方块状态只有 facing / powered 也能读；拆老 2×2 时只移除确实属于这一套的格子
+ * （旁边的另一台、朝向不同的邻居不动）；歌在迁移前后都挂在主格上。设备改版后的单格迁移见 {@link DeviceLayoutMigrationTest}。
+ */
+class RecordingDeskMigrationTest {
+    static final BlockPos MAIN = new BlockPos(5, 64, -3);
+    static final MultiblockShape S = MultiblockShape.LEGACY_DESK;       // 改版前的 2×2 老形状：ownCells 对老格子的判断
+
+    /** 假世界：present 是录音台的格子（朝向 + 格号），occupied 是别的方块（石头），unloaded 是没加载的区块。 */
+    static final class World implements Cells {
+        record Cell(Direction facing, int index) {}
+
+        final Map<BlockPos, Cell> present = new HashMap<>();
+        final Set<BlockPos> occupied = new HashSet<>();
+        final Set<BlockPos> unloaded = new HashSet<>();
+
+        @Override public boolean replaceable(BlockPos p) {
+            return !unloaded.contains(p) && !present.containsKey(p) && !occupied.contains(p);
+        }
+
+        @Override public boolean loaded(BlockPos p) { return !unloaded.contains(p); }
+
+        @Override public boolean isCell(BlockPos p, Direction f, int i) {
+            if (unloaded.contains(p)) return true;          // 同 LevelCells：没加载的格子算"在"
+            Cell c = present.get(p);
+            return c != null && c.facing() == f && c.index() == i;
+        }
+
+        World set(BlockPos main, Direction f) {
+            for (int i = 0; i < S.size(); i++) present.put(S.cellPos(main, f, i), new Cell(f, i));
+            return this;
+        }
+    }
+
+    @TempDir Path dir;
+    SongService songs;
+    DeskKey key = new DeskKey("minecraft:overworld", MAIN);
+    UUID song;
+
+    @BeforeEach
+    void setUp() {
+        songs = new SongService(new SongStore(dir), () -> new SongLimits(8, 60, 4194304, 7), new SongService.Broadcaster() {
+            @Override public Collection<UUID> nearby(DeskKey desk) { return List.of(); }
+            @Override public void send(UUID player, CustomPacketPayload msg) {}
+        });
+        song = RecordingDeskBlock.placed(songs, key, new UUID(0, 7));
+    }
+
+    static World lone(Direction f) {
+        World w = new World();
+        w.present.put(MAIN, new World.Cell(f, 0));
+        return w;
+    }
+
+    @Test
+    void breakingLoneLegacyDeskLeavesNeighbouringDesk() {
+        Direction f = Direction.NORTH;
+        World w = lone(f);
+        BlockPos other = S.cellPos(MAIN, f, 1);
+        w.present.put(other, new World.Cell(f, 0));      // 旁边另一台 J2 录音台的主格挡住了右格
+        // 拆这台"半张桌子"时要一起移除的格子：一个都没有（那台的主格不是本台的格 1）
+        assertEquals(List.of(), MultiblockRules.ownCells(w, S, MAIN, f, 0));
+        assertTrue(MultiblockRules.ownCells(w, S, other, f, 0).isEmpty());
+    }
+
+    @Test
+    void breakingLoneDeskLeavesNeighbouringSet() {
+        for (Direction f : Direction.Plane.HORIZONTAL) {
+            World w = lone(f);
+            BlockPos otherMain = S.cellPos(MAIN, f, 1);  // 右边一整套 J3 录音台：它的格 0、格 2 落在本台的格 1、格 3 上
+            w.set(otherMain, f);
+            assertEquals(List.of(), MultiblockRules.ownCells(w, S, MAIN, f, 0), f.toString());
+            // 那一整套自己拆的时候照样拆干净
+            assertEquals(List.of(S.cellPos(otherMain, f, 1), S.cellPos(otherMain, f, 2), S.cellPos(otherMain, f, 3)),
+                    MultiblockRules.ownCells(w, S, otherMain, f, 0), f.toString());
+            // 朝向不同的邻居也不算
+            World w2 = lone(f);
+            w2.present.put(S.cellPos(MAIN, f, 2), new World.Cell(f.getOpposite(), 2));
+            assertEquals(List.of(), MultiblockRules.ownCells(w2, S, MAIN, f, 0), f.toString());
+        }
+    }
+
+    @Test
+    void ownCellsSkipsUnloaded() {
+        Direction f = Direction.EAST;
+        World w = new World().set(MAIN, f);
+        w.unloaded.add(S.cellPos(MAIN, f, 3));           // 没加载的格子不去改（会同步载入区块）
+        assertEquals(List.of(S.cellPos(MAIN, f, 1), S.cellPos(MAIN, f, 2)), MultiblockRules.ownCells(w, S, MAIN, f, 0));
+        assertEquals(List.of(MAIN, S.cellPos(MAIN, f, 2)), MultiblockRules.ownCells(w, S, MAIN, f, 1));
+    }
+
+    @Test
+    void oldPaletteDefaultsToMain() throws ReflectiveOperationException {
+        RecordingDeskBlock block = unregisteredDesk();
+        // J2 存档里的方块状态只有 facing、powered
+        JsonObject props = new JsonObject();
+        props.addProperty("facing", "east");
+        props.addProperty("powered", "true");
+        BlockState s = propertiesCodec(block.defaultBlockState()).codec().parse(JsonOps.INSTANCE, props).getOrThrow();
+        assertEquals(Direction.EAST, s.getValue(RecordingDeskBlock.FACING));
+        assertTrue(s.getValue(RecordingDeskBlock.POWERED));
+        assertEquals(0, s.getValue(RecordingDeskBlock.CELL));
+        assertFalse(s.getValue(RecordingDeskBlock.PLAYING));
+        assertEquals(DeskRec.OFF, s.getValue(RecordingDeskBlock.REC));
+    }
+
+    @Test
+    void deskRecSerializedNames() {
+        assertEquals(List.of("off", "count_in", "recording", "uploading"),
+                List.of(DeskRec.values()).stream().map(DeskRec::getSerializedName).toList());
+    }
+
+    // ───────────── 测试里造一个没注册的方块（注册表已冻结，原版的方块构造函数要先建一个"侵入式"holder） ─────────────
+
+    @SuppressWarnings("unchecked")
+    static <S extends StateHolder<?, S>> MapCodec<S> propertiesCodec(S state) throws ReflectiveOperationException {
+        Field f = StateHolder.class.getDeclaredField("propertiesCodec");
+        f.setAccessible(true);
+        return (MapCodec<S>) f.get(state);
+    }
+
+    @SuppressWarnings("unchecked")
+    static RecordingDeskBlock unregisteredDesk() throws ReflectiveOperationException {
+        MappedRegistry<Block> reg = (MappedRegistry<Block>) BuiltInRegistries.BLOCK;
+        Field frozen = MappedRegistry.class.getDeclaredField("frozen");
+        Field holders = MappedRegistry.class.getDeclaredField("unregisteredIntrusiveHolders");
+        frozen.setAccessible(true);
+        holders.setAccessible(true);
+        boolean wasFrozen = frozen.getBoolean(reg);
+        Object oldHolders = holders.get(reg);
+        frozen.setBoolean(reg, false);
+        if (oldHolders == null) holders.set(reg, new java.util.IdentityHashMap<>());
+        try {
+            RecordingDeskBlock b = new RecordingDeskBlock(BlockBehaviour.Properties.of());
+            ((Map<Block, ?>) holders.get(reg)).remove(b);        // 不留下"没注册的 holder"，以免下次解冻时报错
+            return b;
+        } finally {
+            if (oldHolders == null) holders.set(reg, null);
+            frozen.setBoolean(reg, wasFrozen);
+        }
+    }
+}

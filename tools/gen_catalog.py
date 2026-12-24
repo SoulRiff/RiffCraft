@@ -129,6 +129,7 @@ def write_lang(catalog):
         d.update(lang_entries(catalog, lang))
         with open(path, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=1, ensure_ascii=False)
+            f.write("\n")                           # 以换行结尾
 
 
 def write_models(catalog):

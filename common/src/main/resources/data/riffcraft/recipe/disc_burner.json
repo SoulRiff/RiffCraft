@@ -1,0 +1,27 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "IDI",
+  "RJR",
+  "III"
+ ],
+ "key": {
+  "I": {
+   "item": "minecraft:iron_ingot"
+  },
+  "D": {
+   "item": "minecraft:diamond"
+  },
+  "R": {
+   "item": "minecraft:redstone"
+  },
+  "J": {
+   "item": "minecraft:jukebox"
+  }
+ },
+ "result": {
+  "id": "riffcraft:disc_burner",
+  "count": 1
+ }
+}

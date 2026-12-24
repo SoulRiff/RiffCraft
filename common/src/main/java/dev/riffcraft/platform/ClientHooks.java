@@ -119,6 +119,28 @@ public final class ClientHooks {
         s.entity(ModRegistry.CABLE.get(), CableRenderer::new);
         s.blockEntity(ModRegistry.PEDAL_BE.get(), PedalBlockRenderer::new);
         s.blockEntity(ModRegistry.GUITAR_DISPLAY_BE.get(), GuitarDisplayRenderer::new);
+        s.blockEntity(ModRegistry.RECORDING_DESK_BE.get(), dev.riffcraft.client.render.RecordingDeskRenderer::new);   // 磁带轴、电平表、闪灯
+        s.blockEntity(ModRegistry.RECORD_PLAYER_BE.get(), dev.riffcraft.client.render.RecordPlayerRenderer::new);   // 唱盘、唱片、唱臂
+        s.blockEntity(ModRegistry.DISC_BURNER_BE.get(), dev.riffcraft.client.render.DiscBurnerRenderer::new);   // 刻录机唱盘、刻纹头
+    }
+
+    // ---------------- 部件模型（BER 画的转盘、唱臂等，models/part/*.json）
+
+    /** 模型重载时列出所有部件模型 id（NeoForge：ModelEvent.RegisterAdditional）。列表为空也没关系。 */
+    public static void registerPartModels(java.util.function.Consumer<ResourceLocation> sink) {
+        dev.riffcraft.client.render.PartLayout.invalidate();   // 部件位置（riffcraft_parts/*.json）随资源一起重读
+        dev.riffcraft.client.render.PartModels.register(sink);
+    }
+
+    /** 同上，资源管理器由加载器给（Fabric：PreparableModelLoadingPlugin）。 */
+    public static java.util.List<ResourceLocation> partModelIds(net.minecraft.server.packs.resources.ResourceManager rm) {
+        dev.riffcraft.client.render.PartLayout.invalidate();
+        return dev.riffcraft.client.render.PartModels.ids(rm);
+    }
+
+    /** 加载器的部件模型查找（id → 烘焙好的模型，没有时返回 null）。 */
+    public static void setPartModelLookup(java.util.function.Function<ResourceLocation, net.minecraft.client.resources.model.BakedModel> fn) {
+        dev.riffcraft.client.render.PartModels.setLookup(fn);
     }
 
     public static void registerScreens(ScreenSink s) {
@@ -148,9 +170,9 @@ public final class ClientHooks {
         return c == null ? -1 : 0xFF000000 | c.getTextureDiffuseColor();
     }
 
-    /** 物品栏缩略图：没上弦的吉他左上角一个小标记（琴弦在 16 像素图标里太细看不见）。返回是否画了。 */
+    /** 没有专门图标的吉他（附属模组）没上弦时，左上角画一个小标记；自带的吉他看图标里的断弦。返回是否画了。 */
     public static boolean decorate(GuiGraphics gfx, Font font, ItemStack stack, int x, int y) {
-        if (GuitarItem.strung(stack)) return false;
+        if (GuitarItem.strung(stack) || dev.riffcraft.client.render.ItemIcons.has(stack)) return false;
         gfx.pose().pushPose();
         gfx.pose().translate(0, 0, 200);
         gfx.fill(x + 1, y + 1, x + 6, y + 6, 0xC0202020);
@@ -163,6 +185,10 @@ public final class ClientHooks {
         TunerHud.render(g, dt);
     }
 
+    public static void renderRecordHud(GuiGraphics g, DeltaTracker dt) {
+        dev.riffcraft.client.render.RecordHud.render(g, dt);
+    }
+
     // ---------------- 创造模式标签页分段
 
     public static void creativeBeforeRender(Screen screen) {
@@ -173,11 +199,29 @@ public final class ClientHooks {
         CreativeSections.afterRender(screen, g);
     }
 
+    // ---------------- 世界渲染
+
+    /** 世界渲染的 AFTER_ENTITIES 阶段（NeoForge RenderLevelStageEvent / Fabric WorldRenderEvents）：画投影乐手。 */
+    public static void renderAfterEntities(com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.Camera camera,
+                                           float partialTick) {
+        if (pose == null) pose = new com.mojang.blaze3d.vertex.PoseStack();   // 阶段给的是以镜头为原点的单位矩阵
+        dev.riffcraft.client.render.ProjectionRenderer.render(pose, camera, partialTick,
+                Minecraft.getInstance().renderBuffers().bufferSource());
+    }
+
+    /** 加载器特有的不混合物品渲染类型 → 半透明类型（投影的琴跟着淡）。 */
+    public static void projectionTranslucentAlias(net.minecraft.client.renderer.RenderType from,
+                                                  net.minecraft.client.renderer.RenderType to) {
+        dev.riffcraft.client.render.ProjectionRenderer.translucentAlias(from, to);
+    }
+
     // ---------------- 生命周期
 
     public static void onClientTick() {
         while (OPEN_AUDIO_SETTINGS.consumeClick()) {
-            Minecraft.getInstance().setScreen(new AudioSettingsScreen(null));
+            // 还没做过首次设置：按 K 先进向导（向导里随时可以跳过，进入完整设置）
+            Minecraft.getInstance().setScreen(ClientConfig.wizardDone()
+                    ? new AudioSettingsScreen(null) : new dev.riffcraft.client.screen.SetupWizardScreen(null));
         }
         ClientAudio.tick();
         while (FOOTSWITCH.consumeClick()) {
@@ -185,7 +229,19 @@ public final class ClientHooks {
         }
         RemoteStates.tick();
         sendPlayState();
+        dev.riffcraft.jam.client.DeskClient.onTick();
+        // 回放在 DeskClient 之后（过期状态已清）、LiveJam 之前（刚挂上总线的音轨马上就能开输出设备）
+        dev.riffcraft.jam.play.PlaybackClient.onTick();
+        // 录音在 LiveJam 之前：同一 tick 里刚加进总线的节拍器，LiveJam 马上就会为它开输出设备
+        dev.riffcraft.jam.record.RecordClient.onTick();
+        dev.riffcraft.jam.record.ArmClient.onTick();
         LiveJam.onTick();
+        dev.riffcraft.jam.clock.ClockClient.onTick();
+        // .riffsong 上传每 tick 1 块：放在这里而不是刻录机界面里，关掉界面也会继续
+        dev.riffcraft.jam.disc.DiscUploads.pump(c -> {
+            var net = dev.riffcraft.platform.Platform.get().network();
+            if (net.serverAccepts(c.type())) net.sendToServer(c);
+        });
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
     }
 
@@ -254,11 +310,28 @@ public final class ClientHooks {
         if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onLogin();
         ClientAudio.prewarm();
         LiveJam.onLogin();
+        dev.riffcraft.jam.clock.ClockClient.onLogin();
+        // 混音总线的共享时钟：输出线程每次 mix 读一次服务器时刻，节拍器和录音台音轨都按它定位
+        dev.riffcraft.jam.client.RemoteMix.global().setServerClock(
+                () -> dev.riffcraft.jam.clock.ClockClient.SYNC.serverNowNanos(System.nanoTime()));
+        dev.riffcraft.jam.client.DeskClient.onLogin();
+        dev.riffcraft.jam.play.PlaybackClient.onLogin();
+        dev.riffcraft.jam.record.RecordClient.onLogin();
+        dev.riffcraft.jam.record.ArmClient.onLogin();
+        dev.riffcraft.jam.disc.DiscDownloads.onLogin();
     }
 
     public static void onLogout() {
         ClientAudio.shutdown();
+        ClientAudio.onWorldLeave();
+        dev.riffcraft.client.render.ProjectionRenderer.clear();   // 先拿掉投影（释放皮肤贴图），再清演奏状态
         RemoteStates.clear();
         LiveJam.onLogout();
+        dev.riffcraft.jam.clock.ClockClient.onLogout();
+        dev.riffcraft.jam.client.DeskClient.onLogout();
+        dev.riffcraft.jam.play.PlaybackClient.onLogout();
+        dev.riffcraft.jam.record.RecordClient.onLogout();
+        dev.riffcraft.jam.record.ArmClient.onLogout();
+        dev.riffcraft.jam.disc.DiscDownloads.onLogout();
     }
 }

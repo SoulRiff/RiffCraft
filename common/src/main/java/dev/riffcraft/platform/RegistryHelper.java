@@ -1,5 +1,6 @@
 package dev.riffcraft.platform;
 
+import net.minecraft.advancements.CriterionTrigger;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -31,6 +32,9 @@ public interface RegistryHelper {
     <T extends Entity> Reg<EntityType<T>> entity(String id, Supplier<EntityType<T>> factory);
 
     Reg<CreativeModeTab> tab(String id, Supplier<CreativeModeTab> factory);
+
+    /** 进度触发器。 */
+    <T extends CriterionTrigger<?>> Reg<T> trigger(String id, Supplier<T> factory);
 
     <M extends AbstractContainerMenu> Reg<MenuType<M>> menuWithPos(String id, MenuWithPosFactory<M> factory);
 }

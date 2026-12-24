@@ -109,6 +109,11 @@ public final class RemoteMixOutput {
         FatalOutputException(String m) { super(m); }
     }
 
+    /** 设备暂时被占用（比如吉他引擎独占着它）：不算失败、不退避，{@link #REOPEN_NANOS} 后再试。 */
+    static final class RetrySoonException extends RuntimeException {
+        RetrySoonException(String m) { super(m); }
+    }
+
     /** "重试 WASAPI"：清掉远程输出的 WASAPI 回退 / 崩溃禁用；正在播放就立刻重开（用 WASAPI 再试）。 */
     public synchronized void retryWasapi() {
         if (!(devices instanceof RemoteOutputSelector sel)) return;
@@ -128,7 +133,7 @@ public final class RemoteMixOutput {
     /** 远程输出的 WASAPI 回退过 / 被崩溃保护禁用了（K 菜单显示"重试 WASAPI"）。 */
     public boolean wasapiNeedsRetry() { return devices instanceof RemoteOutputSelector sel && sel.needsRetry(); }
 
-    /** 当前状态（OK / RETRYING / GAVE_UP + 原因），任意线程可读。 */
+    /** 当前状态（OK / RETRYING / WAITING / GAVE_UP + 原因），任意线程可读。 */
     public OutputStatus status() { return status; }
 
     public boolean running() { return thread != null; }
@@ -203,6 +208,9 @@ public final class RemoteMixOutput {
                 playUntilStoppedOrDisconnected(me);
                 failures = 0;          // 正常结束、设备断开或换设备：很快重开
                 wait = REOPEN_NANOS;
+            } catch (RetrySoonException e) {
+                wait = REOPEN_NANOS;   // 原因由设备记（只记第一次）；failures 不变，退避不增长
+                synchronized (this) { if (thread == me) status.waiting(e.getMessage()); }   // K 菜单：等设备，不是"打不开"
             } catch (FatalOutputException e) {
                 synchronized (this) {
                     // 只有设备没换过、也没被 stop/重启替换时才放弃；否则这次失败作废，接着用新设备试
@@ -241,6 +249,7 @@ public final class RemoteMixOutput {
             LOG.info("Remote player audio output open: '{}'", opened.isEmpty() ? "default" : opened);
             if (TestConfig.ACTIVE) TestHooks.outputOpened(opened);
             synchronized (this) { if (thread == me) status.opened(); }
+            bus.resetClock();   // 新打开的设备：共享时间线重新锚定，不从停之前的位置慢慢追
             while (alive(me) && !deviceChanged.get()) {   // 换设备：正常返回，外层立刻用新设备重开
                 if (!dev.pump(bus)) {
                     LOG.debug("Remote player audio output closed by the device; reopening");   // 原因由设备自己记
@@ -367,10 +376,14 @@ public final class RemoteMixOutput {
                 }
             }
             int target = sizer.target();
-            long aheadMicros = 0;
-            if (TestConfig.ACTIVE) aheadMicros = testLatencyMicros(queued);
+            long aheadMicros = aheadMicros(queued);
             while (freeCount > 0 && queued < target) {
-                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, aheadMicros + (long) queued * FRAMES * 1_000_000L / SR);
+                // 这一块到出声：前面排着的块 + 设备延迟。已知的边界情况（不修）：欠载后声源停着、要攒够 target 才重新播，
+                // 这段补块的提前量是按"马上接着播"算的；若这几次 pump 跨了几毫秒才 alSourcePlay，实际出声会再晚这么多。
+                // 节拍器只在对齐 / 重新对齐（偏差 > 100 ms）时取这个值，正常播放中碰到的概率很小。
+                long lead = aheadMicros + (long) queued * FRAMES * 1_000_000L / SR;
+                bus.setBlockLeadMicros(lead);   // 节拍器对齐时记下它（录音补偿用）
+                if (TestConfig.ACTIVE) TestHooks.beginMixBlock(bus, lead);
                 bus.mix(mix, FRAMES);
                 for (int i = 0; i < FRAMES * 2; i++) pcm.put(i, (short) Math.round(mix[i] * 32767f));
                 int b = free[--freeCount];
@@ -393,10 +406,10 @@ public final class RemoteMixOutput {
         private final double[] latencyOut = new double[2];
 
         /**
-         * 测试钩子用：排在新块前面的播放时间之外的部分 = 设备延迟（AL_SOFT_source_latency 有则用）− 当前块已播放的样本。
-         * 再加上 queued × 10 ms 就是新块第一个样本到出声的估计。
+         * 排在新块前面的播放时间之外的部分 = 设备延迟（AL_SOFT_source_latency 有则用）− 当前块已播放的样本。
+         * 再加上 queued × 10 ms 就是新块第一个样本到出声的估计。零分配（LWJGL 用栈上缓冲传数组）。
          */
-        private long testLatencyMicros(int queued) {
+        private long aheadMicros(int queued) {
             long played = queued > 0 ? alGetSourcei(source, org.lwjgl.openal.AL11.AL_SAMPLE_OFFSET) * 1_000_000L / SR : 0;
             double deviceSec = 0;
             if (sourceLatencyExt) {

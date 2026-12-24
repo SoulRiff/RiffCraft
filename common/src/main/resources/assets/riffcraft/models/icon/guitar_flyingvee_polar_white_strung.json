@@ -1,0 +1,6 @@
+{
+ "parent": "minecraft:item/generated",
+ "textures": {
+  "layer0": "riffcraft:item/icon/guitar_flyingvee_polar_white_strung"
+ }
+}

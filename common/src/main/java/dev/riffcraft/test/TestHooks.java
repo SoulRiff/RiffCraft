@@ -66,6 +66,9 @@ public final class TestHooks {
         if (finished || mc.player == null || mc.getConnection() == null) return;
         ticks++;
         if (CFG.sender()) senderTick(mc);
+        if (ModelShots.ENABLED) ModelShots.tick(mc);
+        boolean deskDone = CFG.deskSmoke() && DeskSmoke.tick(mc);
+        boolean shotsDone = CFG.shotsSmoke() && ScreenShots.tick(mc);
         logBackends(mc);
         if (CFG.receiver() && ticks % 200 == 0) {
             LOG.info("[rc-test] diag rx={} srcPeak={} srcFloor={} out=[{}] voices={}", rxCount, winPeak, winFloor, outputQueueDesc, voiceDiagnostics());
@@ -77,13 +80,13 @@ public final class TestHooks {
         if (rx != lastRxCount) { lastRxCount = rx; lastRxNanos = now; }
         boolean timeUp = CFG.durationSec() > 0 && joinNanos != Long.MIN_VALUE && now - joinNanos >= CFG.durationSec() * 1_000_000_000L;
         boolean idle = CFG.idleQuitSec() > 0 && rx > 0 && now - lastRxNanos >= CFG.idleQuitSec() * 1_000_000_000L;
-        if (timeUp || idle) {
+        if (timeUp || idle || deskDone || shotsDone) {
             finished = true;
             if (CFG.sender() && ClientAudio.isPlaying()) ClientAudio.stop();
             // 让日志线程把剩下的事件写完再汇总
             try { Thread.sleep(300); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             LOG.info("[rc-test] summary role={} reason={} tx={} rx={} txDropped={} rxDropped={} voices={}",
-                    CFG.role(), timeUp ? "duration" : "idle", txCount, rxCount, TX.dropped(), RX.dropped(), voiceDiagnostics());
+                    CFG.role(), timeUp ? "duration" : idle ? "idle" : deskDone ? "desk" : "shots", txCount, rxCount, TX.dropped(), RX.dropped(), voiceDiagnostics());
             if (CFG.quit()) {
                 LOG.info("[rc-test] quitting");
                 mc.stop();

@@ -1,0 +1,117 @@
+{
+ "multipart": [
+  {
+   "when": {
+    "facing": "north"
+   },
+   "apply": {
+    "model": "riffcraft:block/monitor_speaker"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "paired": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_paired"
+   }
+  },
+  {
+   "when": {
+    "facing": "north",
+    "paired": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_unpaired"
+   }
+  },
+  {
+   "when": {
+    "facing": "east"
+   },
+   "apply": {
+    "model": "riffcraft:block/monitor_speaker",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "paired": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_paired",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "east",
+    "paired": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_unpaired",
+    "y": 90
+   }
+  },
+  {
+   "when": {
+    "facing": "south"
+   },
+   "apply": {
+    "model": "riffcraft:block/monitor_speaker",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "paired": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_paired",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "south",
+    "paired": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_unpaired",
+    "y": 180
+   }
+  },
+  {
+   "when": {
+    "facing": "west"
+   },
+   "apply": {
+    "model": "riffcraft:block/monitor_speaker",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "paired": "true"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_paired",
+    "y": 270
+   }
+  },
+  {
+   "when": {
+    "facing": "west",
+    "paired": "false"
+   },
+   "apply": {
+    "model": "riffcraft:part/speaker_led_unpaired",
+    "y": 270
+   }
+  }
+ ]
+}

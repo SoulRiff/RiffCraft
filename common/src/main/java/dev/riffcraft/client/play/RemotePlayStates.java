@@ -25,6 +25,11 @@ public final class RemotePlayStates {
         return s != null && tick - s.tick() < EXPIRE_TICKS ? s.level() / 15f : 0f;
     }
 
+    /** 注销一个实体（投影被拿掉时）。 */
+    public void remove(int entityId) {
+        states.remove(entityId);
+    }
+
     public void expire(long tick) {
         states.values().removeIf(s -> tick - s.tick() >= EXPIRE_TICKS);
     }

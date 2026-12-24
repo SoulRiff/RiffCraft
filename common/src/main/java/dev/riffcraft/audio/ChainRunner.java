@@ -76,9 +76,19 @@ public final class ChainRunner {
         for (Effect e : postAmp) e.process(buf, n);
     }
 
+    /** 按信号链快照交给所有输出监听：游戏音量和输出音量都算本地音量，{@link ChainTap} 拿不到。 */
+    public static void tap(ChainConfig c, float[] buf, int n, float outputVolume, float sampleRate) {
+        tap(buf, n, c.gainLeft(), c.gainRight(), c.listenVolume() * outputVolume, sampleRate);
+    }
+
+    /** 按信号链快照交给一个监听（同上）。 */
+    public static void deliver(AudioTap t, ChainConfig c, float[] buf, int n, float outputVolume, float sampleRate) {
+        deliver(t, buf, n, c.gainLeft(), c.gainRight(), c.listenVolume() * outputVolume, sampleRate);
+    }
+
     /**
      * 把处理好的一块交给所有输出监听（附属模组的 bug 不能让音频线程停下）。
-     * gainL/gainR 是信号链的增益（不含本地输出音量），outputVolume 是本地输出音量。
+     * gainL/gainR 是信号链的增益（不含本地音量），outputVolume 是本地音量（输出音量 × 游戏音量）。
      */
     public static void tap(float[] buf, int n, float gainL, float gainR, float outputVolume, float sampleRate) {
         for (AudioTap t : RiffCraftApi.outputTaps()) {

@@ -24,6 +24,22 @@ class LangTest(unittest.TestCase):
         for k in zh:
             self.assertEqual(len(re.findall(r"%(\d+\$)?s|%%", zh[k])), len(re.findall(r"%(\d+\$)?s|%%", en[k])), k)
 
+    def test_same_arguments_in_both_languages(self):
+        # 中英文引用的是同一组参数（按位置）：只比个数会漏掉"中文用 %2$s、英文用 %3$s"这种一边读错参数的情况
+        def used(v):
+            out, n = set(), 0
+            for m in re.finditer(r"%(?:(\d+)\$)?s", v):
+                if m.group(1):
+                    out.add(int(m.group(1)))
+                else:
+                    n += 1
+                    out.add(n)
+            return out
+        zh, en = load("zh_cn"), load("en_us")
+        for k in zh:
+            if k in en:
+                self.assertEqual(used(zh[k]), used(en[k]), (k, zh[k], en[k]))
+
     def test_english_is_english(self):
         for k, v in load("en_us").items():
             self.assertIsNone(re.search(r"[一-鿿]", v), (k, v))

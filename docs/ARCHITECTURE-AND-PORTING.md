@@ -1,7 +1,7 @@
 # RiffCraft 技术总结与移植指南 / Architecture & Porting Notes
 
 > 目的：把这次制作里的技术细节集中记下来，以后把模组移植到**其他 Minecraft 版本**或**其他加载器（Fabric / Forge / Quilt）**时，照这份文档就能知道哪些可以原样搬、哪些要重写。
-> 当前目标：**Minecraft 1.21.1 / Java 21**，mod 版本 0.1.0；同一份代码出两个加载器的 jar：**NeoForge 21.1.77** 和 **Fabric（Loader 0.16.14 + Fabric API 0.116.18）**。
+> 当前目标：**Minecraft 1.21.1 / Java 21**，mod 版本 0.2.0；同一份代码出两个加载器的 jar：**NeoForge 21.1.77** 和 **Fabric（Loader 0.16.14 + Fabric API 0.116.18）**。
 
 ---
 
@@ -76,7 +76,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 - **信号链**：连线是实体 `CableEntity`（两端：方块+插口，或玩家 UUID+吉他 id）；客户端每 tick `SignalScan` 收集附近连线建图，`SignalGraph.resolve` 走路径；断线时提示原因。
 - **琴弦**：物品组件 `strings`（剩余演奏秒数），服务器 `StringWear` 按 `PlayState`（真在出声）每秒 −1；没弦不能弹（`NEED_STRINGS`）。
 - **展示方块**：方块实体存一把吉他（`has_guitar` 总是写进同步标签，避免空标签不同步）；两格高方块拆上半格时把下半格当正常挖掉来掉落。
-- **界面**：实物面板 = 设备模型的同一张贴图放大 + 生成器导出的旋钮位置（`panels/*.txt`）。
+- **界面**：实物面板 = 用设备模型打光拍出来的正面图（`textures/gui/panels/*.png`）+ 生成器导出的旋钮位置（`panels/*.txt`，格式见 EXTENDING 第 7 节）。
 - **生存**：掉落表与配方由 `tools/gen_data.py` 生成；效果器板、地上的效果器、展示方块里的吉他由代码掉落（不能再加掉落表，否则掉两份）。
 
 ---
@@ -88,6 +88,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | 功能 | NeoForge 1.21.1 用法 | Fabric 对应 | 备注 |
 |---|---|---|---|
 | 注册 | `DeferredRegister`（方块、物品、方块实体、菜单、数据组件、实体、创造标签页） | `Registry.register` + 初始化入口 | 物品 id 不变即可兼容存档 |
+| 进度触发器注册 | `DeferredRegister<CriterionTrigger<?>>`（`Registries.TRIGGER_TYPE`，`RegistryHelper.trigger`） | `Registry.register(BuiltInRegistries.TRIGGER_TYPES, …)` | 自定义触发器 `riffcraft:milestone`，条件只有 `id` |
 | 数据组件 | `DataComponentType.builder().persistent(codec).networkSynchronized(streamCodec)` | 同（原版 API） | 1.20.5 以前没有组件，要改回 NBT |
 | 网络包 | `RegisterPayloadHandlersEvent`、`CustomPacketPayload` + `StreamCodec` | `PayloadTypeRegistry` + `ServerPlayNetworking/ClientPlayNetworking` | 包结构可原样复用 |
 | 菜单（效果器板） | `IMenuTypeExtension.create`（额外数据：方块位置 + 槽位数） | `ExtendedScreenHandlerType` | |
@@ -95,14 +96,16 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 | 手臂姿势 | `enumextensions.json` 扩展 `ArmPose` + `IClientItemExtensions.getArmPose/applyForgeHandTransform` | 无枚举扩展：mixin `PlayerRenderer#getArmPose` / `HumanoidModel#setupAnim`、`ItemInHandRenderer` | 改动最大的一块 |
 | 物品属性（模型切换） | `ItemProperties.register(item, id, fn)` | `ModelPredicateProviderRegistry` | 1.21.4+ 改成 `assets/<ns>/items/*.json` 的 `condition/select` |
 | 物品染色（背带） | `RegisterColorHandlersEvent.Item` | `ColorProviderRegistry.ITEM` | 1.21.4+ 改成物品定义里的 tint source |
-| 物品栏图标装饰（没上弦标记） | `RegisterItemDecorationsEvent` | mixin `GuiGraphics#renderItemDecorations` | |
+| 物品栏图标（换成 `models/icon/`，上弦 / 没上弦、灯亮 / 灯灭各一张） | mixin `GuiGraphics#renderItem` | mixin `GuiGraphics#renderItem` | `ItemIcons.swap` |
 | HUD（调音） | `RegisterGuiLayersEvent.registerAboveAll` | `HudRenderCallback`（新版 `HudLayerRegistrationCallback`） | |
 | 渲染层（背上的琴） | `EntityRenderersEvent.AddLayers` | `LivingEntityFeatureRendererRegistrationCallback` | |
 | 方块实体渲染器 | `EntityRenderersEvent.RegisterRenderers` | `BlockEntityRendererFactories.register` | |
+| 部件模型（`models/part/*.json`） | `ModelEvent.RegisterAdditional` → `e.register(ModelResourceLocation.standalone(id))`；查找 `ModelManager.getModel(standalone(id))`（`NeoForgeClientEvents.additionalModels`） | `PreparableModelLoadingPlugin.register` → `ctx.addModels(ids)`；查找 `FabricBakedModelManager.getModel(id)`（`RiffCraftFabricClient`） | 注册和查找都由 common 的 `ClientHooks.registerPartModels/setPartModelLookup` 收口；**26.3 移植必须替换这两个入口** |
 | 模型里的发光 | 元素上 `"neoforge_data": {"block_light": 15, "sky_light": 15}` | 无：改用单独的发光渲染（如 BER 里用全亮度画）或 Fabric Rendering API 材质 | 不开光影时 LED/宝石灯靠它发光 |
 | 渲染类型 | 模型 JSON `"render_type": "minecraft:cutout"` / `"translucent"` | Fabric：`BlockRenderLayerMap` | |
 | 玩家 tick（琴弦磨损） | `PlayerTickEvent.Post` | `ServerTickEvents` 遍历玩家 | |
 | 创造标签页分段 | `ScreenEvent.Render.Pre/Post`（改物品列表 + 画标题） | mixin `CreativeModeInventoryScreen` | |
+| 录音台接入与站位（自由站位录音） | 纯逻辑 `jam/song/DeskLinks`（接入、预留位、心跳）、`ProjectionMove`；包 `DeskLink`（C2S 声明接入）、`ArmState`（S2C 绿/黄状态）、`MoveProjection`（C2S 调站位）、`PlayerOffsets`（S2C 唱机覆盖）、`EjectDisc`（C2S 取出唱片），全是 optional 通道（`toServerOptional` / `toClientOptional`）；录音台是信号图的链终点 | 同（包走 `PayloadTypeRegistry` 的 optional 注册） | 5 个包二进制格式独立，旧包不动；唱机覆盖存方块实体 |
 | 资源路径 | `data/<ns>/recipe/`、`data/<ns>/loot_table/`（1.21 单数目录） | 同 | 1.20.x 是复数 `recipes/`、`loot_tables/` |
 | 配方 JSON | 1.21.1：`{"item": "minecraft:x"}`，结果 `{"id": …, "count": …}` | 同 | 1.21.2+ 原料可直接写字符串；生成器里改一处 |
 
@@ -117,7 +120,7 @@ fabric/      Fabric 入口 + 接缝实现 + mixin（手臂姿势、物品栏装�
 catalog/guitars.json ─┬─ gen_catalog.py → GeneratedCatalog.java、语言、物品模型入口
                       ├─ gen_guitars.py → models/pixel.py（半像素建模） → 77 把 × 4 变体 + 贴图 + _n/_s
                       └─ gen_data.py   → 配方、掉落表
-gen_gear.py   → 效果器、箱头/箱体/二合一、效果器板、线材、接收器 + 面板布局 panels/*.txt
+gen_gear.py   → 效果器、箱头/箱体/二合一、效果器板、线材、接收器、录音台/唱机/刻录机/监听音箱 + 面板布局 panels/*.txt 和界面图
 gen_display.py、gen_straps.py、gen_accessories.py、gen_pbr_assets.py → 展示方块、背带、拨片、琴弦、LabPBR
 trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL 预览
 ```
@@ -129,7 +132,7 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 
 ## 6. 踩过的坑（移植/扩展时别再踩）
 
-1. **方块模型超出 0..16 的几何在 Sodium/光影下不画** → 高的东西做成两格方块（三脚架、展示柜）。
+1. **方块模型超出 0..16 的几何在 Sodium/光影下不画** → 高的东西做成两格方块（三脚架、展示柜）；唱机、录音台主机、刻录机已去掉家具，只剩设备本体。
 2. 方块实体同步：空的 update tag 不会触发客户端更新 → 关键字段（`has_guitar`）总是写。
 3. Python `round` 是银行家舍入 → 半格吸附用 `floor(v*2+0.5)/2`，否则同样大小的旋钮会一大一小。
 4. 朝北模型的正面贴图 **u = 16 − x**（观众左 = 模型 x 大）；插口位置、面板旋钮都按这个换算（一个老 bug 就是插口画在了另一侧）。
@@ -156,7 +159,7 @@ trace/        → 从 SVG/照片测量轮廓的工具；box_preview.py 纯 PIL �
 
 数据通路：本地处理后的单声道（不含本地输出音量）→ Opus（Concentus，内置并重定位到 `dev.riffcraft.shaded.concentus`，48 kbps，20 ms 一帧，两帧一包）→ 服务器转发（范围 8–48 格、默认 48，限速，按 PlayRules 过滤，每个听者只转最近的 8 个活跃发送者）→ 听者抖动缓冲 → 独立 OpenAL 输出（距离衰减 + 声像）。
 包（两个加载器共用，走原版自定义载荷）：`riffcraft:live_audio_up`（客户端→服务器：seq u16、epoch u8、帧数 1–2、帧）、`riffcraft:live_audio_down`（服务器→客户端：同上加发送者实体 id）、`riffcraft:live_audio_config`（服务器→客户端，登录时发一次：enabled、range）。服务器设置 `config/riffcraft-server.json`（`liveAudio.enabled/range/maxBytesPerSecond`，启动时读取）。
-跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
+跨版本：这三个包都是**可选频道**（NeoForge `registrar.optional()`；Fabric 本来就可选），原有 7 个包保持必需，所以 0.1.0 与 0.1.1 可以互相加入（0.2.0 加了新方块和物品，注册表对不上，服务器和玩家要一起更新）。服务器只给 `Network.canSend(player, LiveAudioDown.TYPE)` 为真的玩家转发、只给有 config 频道的玩家发 config；客户端只有在 `Network.serverAccepts(LiveAudioUp.TYPE)` 且收到 enabled = true 时才开编码线程（另需开着"让附近玩家听到我"、不是没开局域网的单人世界）。
 
 ```
 CAPTURE
@@ -218,7 +221,7 @@ RiffCraft-WASAPI 线程（MTA，MMCSS Pro Audio）
 **WasapiProbe 自检工具**：不需要游戏和吉他，只碰 JNA（+ slf4j-api），输出为零（处理器把每块清零，绝不出声）。用普通 `java` 在 Windows 上跑：
 
 ```
-java -cp "riffcraft-neoforge-1.21.1-0.1.1.jar;jna-5.14.0.jar;slf4j-api-2.0.9.jar" dev.riffcraft.audio.io.wasapi.WasapiProbe --list-only
+java -cp "riffcraft-neoforge-1.21.1-0.2.0.jar;jna-5.14.0.jar;slf4j-api-2.0.9.jar" dev.riffcraft.audio.io.wasapi.WasapiProbe --list-only
 java -cp "..." dev.riffcraft.audio.io.wasapi.WasapiProbe --in-index 2 --out-index 3 --mc-device-index 1 --seconds 15
 ```
 

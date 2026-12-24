@@ -8,6 +8,7 @@ import dev.riffcraft.platform.Platform;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.UseOnContext;
@@ -25,7 +26,11 @@ public final class RiffCraftFabric implements ModInitializer {
         // NeoForge PlayerTickEvent.Post → 每个服务端玩家 tick 末尾（世界 tick 之后、同一服务器 tick 内）
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             for (var p : server.getPlayerList().getPlayers()) CommonHooks.onPlayerTick(p);
+            CommonHooks.onServerTick(server);
         });
+        // NeoForge ServerAboutToStartEvent（世界载入之前）/ ServerStoppedEvent
+        ServerLifecycleEvents.SERVER_STARTING.register(CommonHooks::onServerStarting);
+        ServerLifecycleEvents.SERVER_STOPPED.register(CommonHooks::onServerStopped);
         // NeoForge PlayerLoggedInEvent（配置阶段已协商完频道，canSend 可用）
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> CommonHooks.onPlayerLogin(handler.getPlayer()));
         // NeoForge PlayerLoggedOutEvent

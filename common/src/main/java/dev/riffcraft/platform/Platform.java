@@ -29,6 +29,9 @@ public interface Platform {
     /** 加载器是否支持按键冲突上下文（同键多绑定、按情境生效）。决定踩钉键的默认按键。 */
     boolean keyConflictContextSupported();
 
+    /** 游戏的启动参数（去掉敏感项）；加载器拿不到就是空列表（调用方再退回别的办法）。录音者皮肤缓存找 --assetsDir 用。 */
+    default java.util.List<String> launchArguments() { return java.util.List.of(); }
+
     static Platform get() {
         return Holder.INSTANCE;
     }

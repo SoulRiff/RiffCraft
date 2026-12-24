@@ -1,0 +1,26 @@
+{
+  "display": {
+    "icon": {
+      "id": "riffcraft:amp_combo_ac"
+    },
+    "title": {
+      "translate": "advancements.riffcraft.guide.band.title"
+    },
+    "description": {
+      "translate": "advancements.riffcraft.guide.band.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "parent": "riffcraft:guide/first_track",
+  "criteria": {
+    "done": {
+      "trigger": "riffcraft:milestone",
+      "conditions": {
+        "id": "band_member"
+      }
+    }
+  }
+}

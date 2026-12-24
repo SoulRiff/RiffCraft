@@ -1,0 +1,26 @@
+{
+  "display": {
+    "icon": {
+      "id": "riffcraft:pedal_gnawer_ds"
+    },
+    "title": {
+      "translate": "advancements.riffcraft.guide.pedal.title"
+    },
+    "description": {
+      "translate": "advancements.riffcraft.guide.pedal.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "parent": "riffcraft:guide/plugged_in",
+  "criteria": {
+    "done": {
+      "trigger": "riffcraft:milestone",
+      "conditions": {
+        "id": "pedal_in_chain"
+      }
+    }
+  }
+}

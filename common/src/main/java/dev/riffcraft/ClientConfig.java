@@ -48,7 +48,20 @@ public final class ClientConfig {
     /** 被你静音的玩家："uuid" 或 "uuid|最后已知名字"。 */
     public static final Value<java.util.List<String>> MUTED_PLAYERS = CONFIG.stringList("play", "mutedPlayers", dev.riffcraft.jam.client.HeardPlayers::validEntry);
 
+    /** 首次设置向导是否已完成（向导结束或跳过时写入）。 */
+    public static final Value<Boolean> SETUP_WIZARD_DONE = CONFIG.bool("guide", "setupWizardDone", false);
+
     private ClientConfig() {}
+
+    /** 向导已完成，或这是升级前就有的老配置（老玩家不被向导拦）。老配置会顺手把标志写成 true，之后存盘也不会反悔。 */
+    public static boolean wizardDone() {
+        if (SETUP_WIZARD_DONE.get()) return true;
+        if (CONFIG.loadedFromLegacyFile("guide", "setupWizardDone")) {
+            SETUP_WIZARD_DONE.set(true);
+            return true;
+        }
+        return false;
+    }
 
     public static void save() { CONFIG.save(); }
 

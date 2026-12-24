@@ -3,6 +3,7 @@
 RiffCraft 配件资源生成器（只写配件相关的贴图和模型，不会覆盖其他资源）。
 用法：python3 tools/gen_accessories.py
 """
+import math
 import os
 import sys
 
@@ -62,14 +63,6 @@ def _pick_model(tex):
         },
         "elements": els,
     }
-
-
-def gen_pick():
-    G.save(tex_pick(), "item/accessory/pick")
-    G.write_json("models/item/pick", _pick_model("item/accessory/pick"))
-    for gid, label, color in PICK_GAUGES:
-        G.save(tex_pick(color, label), f"item/accessory/pick_{gid}")
-        G.write_json(f"models/item/pick_{gid}", _pick_model(f"item/accessory/pick_{gid}"))
 
 
 # 线卷：(id, 线的颜色, 标签颜色, 线粗)
@@ -137,33 +130,189 @@ def gen_receiver():
     G.write_json("models/item/wireless_receiver", {"parent": f"{MOD}:block/wireless_receiver"})
 
 
-def tex_strings():
-    """吉他琴弦（一套 6 根）：一圈圈盘起来的银色钢弦，两端露出弦尾的小球；不印牌子。32×32，物品图标用。"""
-    s = 32
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cols = [(120, 118, 112), (150, 148, 140), (176, 174, 168), (200, 200, 196), (216, 216, 212), (232, 232, 228)]
-    for k, c in enumerate(cols):                      # 由外到内 6 圈，外圈低音弦（缠绕、偏暗）
-        r = 13 - k * 1.6
-        d.ellipse([16 - r, 16 - r * 0.82, 16 + r, 16 + r * 0.82], outline=c + (255,), width=1)
-    d.line([(26, 9), (30, 4)], fill=(200, 200, 196, 255), width=1)       # 弦尾
-    d.rectangle([29, 3, 30, 4], fill=(150, 120, 60, 255))               # 弦尾小球（黄铜）
-    d.line([(6, 24), (2, 29)], fill=(150, 148, 140, 255), width=1)
-    d.rectangle([1, 29, 2, 30], fill=(150, 120, 60, 255))
+def gen_strings():
+    import gen_small_refined
+    gen_small_refined.string_pack()
+    G.write_json("models/item/guitar_strings", {"parent": "minecraft:item/generated",
+                                                 "textures": {"layer0": f"{MOD}:item/accessory/guitar_strings"}})
+
+
+# ------------------------------------------------------------------ 唱片（J3）
+# 原版风格 16×16 物品图标：和原版唱片同一个外形（斜着看的扁椭圆，x 0–14、y 3–12）、同一组黑胶灰阶，
+# 只换中间的标签和外圈的边，放在原版唱片旁边不显得突兀。外形按行给出跨度（同 PICK_ROWS 的做法），其余全部按规则算。
+DISC_ROWS = {3: (5, 9), 4: (2, 12), 5: (1, 13), 6: (0, 14), 7: (0, 14), 8: (0, 14), 9: (0, 14),
+             10: (1, 13), 11: (2, 12), 12: (5, 9)}
+DISC_FACE = (7, 7, 7.5, 4.5)        # 唱片正面（不含下沿厚度）的椭圆：中心 x、y，半轴 x、y
+DISC_LABEL = (2.5, 1.5)             # 标签椭圆半轴（中心同正面），中心一格是轴孔
+DISC_GROOVE = (0.40, 0.70, 8, 3, 1.0)   # 纹路高光：正面归一化半径区间；一圈 8 段，每段三分之一亮；相位 1 避开正上下左右（否则成十字），疏密接近原版
+VINYL = {"outline": (33, 33, 33), "bottom": (17, 17, 17), "lip": (38, 38, 38),   # 原版唱片的灰阶
+         "body": (64, 64, 64), "groove": (81, 81, 81), "hole": (38, 38, 38)}
+# 标签：(亮面, 下沿暗面)；rim：按角色换色（None = 黑胶本色）。母带的金边是唱片下沿露出的那一道厚度
+# （下沿亮金、最底一格暗金），上半圈轮廓仍是原版的深灰，放在原版唱片旁边不显得像金唱片。
+DISCS = {
+    "blank_disc": {"label": ((222, 214, 190), (184, 174, 146)), "rim": None},            # 素色纸标签
+    "master_disc": {"label": ((206, 44, 44), (146, 26, 26)),                             # 红标签 + 一道金边
+                    "rim": {"lip": (226, 170, 48), "bottom": (176, 124, 28)}},
+}
+
+
+def _disc_inside(x, y):
+    span = DISC_ROWS.get(y)
+    return span is not None and span[0] <= x <= span[1]
+
+
+def _disc_role(x, y):
+    """一个像素在唱片上的角色：outline / bottom / lip / label / label_shade / hole / groove / body；None 为透明。"""
+    if not _disc_inside(x, y):
+        return None
+    x0, x1 = DISC_ROWS[6]
+    cx, cy, rx, ry = DISC_FACE
+    if x in (x0, x1):                                      # 最外两列是侧边，整列轮廓色
+        return "outline"
+    if not _disc_inside(x, y + 1):                         # 每列最下一格：唱片厚度的暗边
+        return "bottom"
+    if not _disc_inside(x, y + 2):                         # 厚度上面一格：下沿
+        return "lip"
+    if any(not _disc_inside(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, -1))):
+        return "outline"
+    lx, ly = DISC_LABEL
+    if (x, y) == (cx, cy):
+        return "hole"
+    if ((x - cx) / lx) ** 2 + ((y - cy) / ly) ** 2 <= 1:
+        return "label_shade" if y > cy else "label"
+    rho = math.hypot((x - cx) / rx, (y - cy) / ry)
+    r0, r1, segs, duty, phase = DISC_GROOVE
+    if r0 <= rho < r1:
+        a = (math.atan2((y - cy) / ry, (x - cx) / rx) + math.pi) / (2 * math.pi)
+        if int(a * segs * duty + phase) % duty == 0:
+            return "groove"
+    return "body"
+
+
+# 母带唱片的标签颜色（§19）：16 种原版染料色（DyeColor 顺序），和 Java LabelColors.DYES 用同一个算法算出同一张表，
+# 改一处要两处一起改（Java 的 LabelColorsTest.tableMatchesPythonGenerator 钉着结果）。
+# - 红色用用户认可的贴图上的标签红：游戏里染色是相乘，结果不会比染色值更亮，原版红够不到认可的 206。
+# - 其余按同样的幅度提亮（用户 2026-12-13 要求）：HSV 明度 × 206/176，三通道等比放大（色相、饱和度不变，不冲淡），封顶 255。
+# - 灰、黑在黑胶上看不清，另给明度下限：黑 96、灰 144（浅灰约 184），拉开档次。
+VANILLA_DYES = {
+    "white": 0xF9FFFE, "orange": 0xF9801D, "magenta": 0xC74EBD, "light_blue": 0x3AB3DA, "yellow": 0xFED83D,
+    "lime": 0x80C71F, "pink": 0xF38BAA, "gray": 0x474F52, "light_gray": 0x9D9D97, "cyan": 0x169C9C,
+    "purple": 0x8932B8, "blue": 0x3C44AA, "brown": 0x835432, "green": 0x5E7C16, "red": 0xB02E26, "black": 0x1D1D21,
+}
+LABEL_BRIGHTEN = 206 / 176
+LABEL_MIN_VALUE = {"black": 96, "gray": 144}
+
+
+def _brighten(rgb, min_value=0):
+    r, g, b = (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255
+    v = max(r, g, b)
+    target = min(255, max(math.floor(v * LABEL_BRIGHTEN + 0.5), min_value))
+    k = target / v
+    return tuple(min(255, math.floor(c * k + 0.5)) for c in (r, g, b))
+
+
+LABEL_COLORS = {n: ((206, 44, 44) if n == "red" else _brighten(c, LABEL_MIN_VALUE.get(n, 0)))
+                for n, c in VANILLA_DYES.items()}
+LABEL_DEFAULT = LABEL_COLORS["red"]
+
+
+def _gray_for(rgb):
+    """标签某一面的灰度：按默认红换算（亮面 = 默认红 → 255，暗面按红通道的比例），染回默认红就是原来的颜色。"""
+    return round(255 * rgb[0] / LABEL_DEFAULT[0])
+
+
+def tex_disc(spec, label_layer=False):
+    """label_layer=False：整张唱片（标签直接上色）。True：标签另出灰度层时的底层，标签位置填黑胶本色。"""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    lit, shade = spec["label"]
+    rim = spec["rim"] or {}
+    for y in range(16):
+        for x in range(16):
+            role = _disc_role(x, y)
+            if role is None:
+                continue
+            if role in ("label", "label_shade") and label_layer:
+                c = VINYL["body"]          # 被 layer1 盖住；留黑胶色，不留透明洞（手持时的厚度面不会缺格）
+            elif role == "label":
+                c = lit
+            elif role == "label_shade":
+                c = shade
+            elif role in rim:
+                c = rim[role]
+            else:
+                c = VINYL[role]
+            img.putpixel((x, y), tuple(c) + (255,))
     return img
 
 
-def gen_strings():
-    G.save(tex_strings(), "item/accessory/guitar_strings")
-    G.write_json("models/item/guitar_strings", {"parent": "minecraft:item/generated",
-                                                 "textures": {"layer0": f"{MOD}:item/accessory/guitar_strings"}})
+def tex_disc_label(spec):
+    """母带唱片的标签灰度层（layer1 → tintindex 1，游戏里乘上标签颜色），其余全透明。"""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    lit, shade = spec["label"]
+    for y in range(16):
+        for x in range(16):
+            role = _disc_role(x, y)
+            if role in ("label", "label_shade"):
+                g = _gray_for(lit if role == "label" else shade)
+                img.putpixel((x, y), (g, g, g, 255))
+    return img
+
+
+def tint(img, rgb):
+    """按游戏的物品染色算法相乘（每通道 c × t / 255）。"""
+    out = img.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, a = px[x, y]
+            if a:
+                px[x, y] = (r * rgb[0] // 255, g * rgb[1] // 255, b * rgb[2] // 255, a)
+    return out
+
+
+def compose_disc(base, label, rgb):
+    """底层 + 染好色的标签层，就是游戏里看到的样子（预览和测试用）。"""
+    out = base.copy()
+    out.alpha_composite(tint(label, rgb))
+    return out
+
+
+LABEL_COLORS_JSON = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common", "src", "test",
+                                                 "resources", "label_colors.json"))
+
+
+def write_label_colors_json():
+    """把 LABEL_COLORS 写给 Java 测试（LabelColorsTest.tableMatchesPythonGeneratorFile 用它核对两张表一致）。"""
+    import json
+    with open(LABEL_COLORS_JSON, "w", encoding="utf-8") as f:
+        json.dump({n: "#%02X%02X%02X" % c for n, c in LABEL_COLORS.items()}, f, indent=1)
+        f.write("\n")
+
+
+def disc_items():
+    """空白唱片：一层贴图。母带唱片：layer0 = 唱片（标签处是黑胶色），layer1 = 标签灰度层（按标签颜色染色，§19）。"""
+    blank = DISCS["blank_disc"]
+    G.save(tex_disc(blank), "item/disc/blank_disc", "plastic")
+    G.write_json("models/item/blank_disc", {"parent": "minecraft:item/generated",
+                                            "textures": {"layer0": f"{MOD}:item/disc/blank_disc"}})
+    write_label_colors_json()
+    master = DISCS["master_disc"]
+    G.save(tex_disc(master, label_layer=True), "item/disc/master_disc", "plastic")
+    G.save(tex_disc_label(master), "item/disc/master_disc_label", "plastic")
+    G.write_json("models/item/master_disc", {"parent": "minecraft:item/generated",
+                                             "textures": {"layer0": f"{MOD}:item/disc/master_disc",
+                                                          "layer1": f"{MOD}:item/disc/master_disc_label"}})
+    import gen_small_refined                # 光影贴图按材质分开：黑胶亮、纸标签哑、金边是金属
+    gen_small_refined.disc_maps()
 
 
 def main():
     # 线材与无线接收器的模型已由 gen_gear.py（第 4b-2 期新风格）接管，这里只生成效果器方块占位和拨片
     gen_pedal_block()
-    gen_pick()
+    import gen_small_refined
+    gen_small_refined.picks()
     gen_strings()
+    disc_items()
     print("accessory assets written to", os.path.normpath(G.ROOT))
 
 

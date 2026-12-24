@@ -1,0 +1,30 @@
+texture riffcraft:gui/panels/disc_burner
+texsize 276 175
+crop 14 17 248 150
+rect done 232 2 244 14
+rect status 4 17 244 29
+rect list 4 32 124 124
+rect disc 128 32 244 44
+rect swatch0 129 47 141 54
+rect swatch1 143 47 155 54
+rect swatch2 157 47 169 54
+rect swatch3 171 47 183 54
+rect swatch4 185 47 197 54
+rect swatch5 199 47 211 54
+rect swatch6 213 47 225 54
+rect swatch7 227 47 239 54
+rect swatch8 129 56 141 63
+rect swatch9 143 56 155 63
+rect swatch10 157 56 169 63
+rect swatch11 171 56 183 63
+rect swatch12 185 56 197 63
+rect swatch13 199 56 211 63
+rect swatch14 213 56 225 63
+rect swatch15 227 56 239 63
+rect info 128 66 244 88
+rect problems 128 90 244 124
+rect progress 4 130 96 142
+rect percent 99 130 123 142
+rect export 140 129 190 145
+rect import 194 129 244 145
+gui riffcraft:gui/panels/disc_burner 276 175 276 175 14 17 -1

@@ -29,17 +29,34 @@ class GenDisplayTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(A, "blockstates", s + ".json")), s)
             self.assertTrue(os.path.exists(os.path.join(A, "models", "item", s + ".json")), s)
 
-    def test_only_vanilla_textures(self):
+    def test_every_texture_is_ours_and_has_pbr_maps(self):
         for m in MODELS:
             for k, v in load(f"models/block/{m}.json")["textures"].items():
-                # 只用原版贴图；展示柜的无缝玻璃是唯一的自制贴图（原版玻璃自带边框）
-                self.assertTrue(v.startswith("minecraft:block/") or v == "riffcraft:block/display_glass", (m, k, v))
+                self.assertTrue(v.startswith("riffcraft:block/"), (m, k, v))
+                base = os.path.join(A, "textures", *v.split(":")[1].split("/"))
+                for suffix in (".png", "_n.png", "_s.png"):
+                    self.assertTrue(os.path.exists(base + suffix), base + suffix)
+
+    def test_rotations_are_legal(self):
+        for m in MODELS:
+            for e in load(f"models/block/{m}.json")["elements"]:
+                if "rotation" in e:
+                    self.assertIn(abs(e["rotation"]["angle"]), (22.5, 45), m)
+                    self.assertEqual(e["rotation"]["origin"][1], 8)
 
     def test_element_ranges(self):
         for m in MODELS:
             for e in load(f"models/block/{m}.json")["elements"]:
                 for v in e["from"] + e["to"]:
                     self.assertTrue(-16 <= v <= 32, (m, v))
+
+    def test_item_textures_never_leave_the_sheet(self):
+        """高过一格的物品模型：每个面的 uv 都要在 0–16 之内，否则采到隔壁贴图。"""
+        for name in ("guitar_stand", "guitar_display_case"):
+            for e in load(f"models/item/{name}.json")["elements"]:
+                for f, face in e["faces"].items():
+                    for v in face.get("uv", gen_display.auto_uv(e, f)):
+                        self.assertTrue(0 <= v <= 16, (name, f, v))
 
     def test_case_has_two_halves(self):
         for name in ("guitar_display_case", "guitar_stand"):

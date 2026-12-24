@@ -63,6 +63,9 @@ public class PedalScreen extends Screen {
 
     private dev.riffcraft.ui.PanelLayout layout;
     private int px, py, scale;
+    /** 右边的参数卡（只在有实物面板时）。 */
+    private RecordingDeskLayout.Rect card;
+    private static final int CARD_W = 122, CARD_GAP = 12, ROW_H = 18, HEAD_H = 34;
     private final java.util.List<PanelKnob> knobs = new java.util.ArrayList<>();
 
     private void toggle() {
@@ -85,14 +88,20 @@ public class PedalScreen extends Screen {
         toggle = null;
         layout = PanelView.load(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()));
         if (layout != null) {
-            // 实物面板：顶面贴图放大，旋钮在模型旋钮的位置，点脚踏开关 = 开/关
-            scale = dev.riffcraft.ui.KnobMath.scale(layout.cropW(), layout.cropH(), width, height, pos != null && boardSlot < 0 ? 64 : 40);
-            px = (width - layout.cropW() * scale) / 2;
-            py = Math.max(20, (height - layout.cropH() * scale - (pos != null && boardSlot < 0 ? 30 : 6)) / 2 + 6);
+            // 左边是整台效果器（旋钮在模型旋钮的位置，点脚踏开关 = 开/关），右边一张参数卡：名字、接通 / 旁通（灯看左边机身上的）、每个旋钮的读数
+            scale = dev.riffcraft.ui.KnobMath.scale(layout.viewW(), layout.viewH(), width - CARD_W - CARD_GAP, height, 12);
+            int vw = layout.viewW() * scale, vh = layout.viewH() * scale;
+            int left = (width - vw - CARD_GAP - CARD_W) / 2, top = Math.max(2, (height - vh) / 2);
+            px = left + layout.viewX() * scale;
+            py = top + layout.viewY() * scale;
+            boolean ground = pos != null && boardSlot < 0;
+            int rows = (int) layout.knobs().stream().filter(k -> k.param() < pedal.type().knobCount()).count();
+            int cardH = HEAD_H + (rows > 0 ? rows * ROW_H : 34) + (ground ? 24 : 4);
+            card = new RecordingDeskLayout.Rect(left + vw + CARD_GAP, Math.max(2, (height - cardH) / 2), CARD_W, cardH);
             for (var k : layout.knobs()) {
                 final int idx = k.param();
                 if (idx >= pedal.type().knobCount()) continue;
-                knobs.add(addRenderableWidget(new PanelKnob(k, px, py, scale, Component.translatable(pedal.type().knobKey(idx)),
+                knobs.add(addRenderableWidget(new PanelKnob(layout, k, px, py, scale, Component.translatable(pedal.type().knobKey(idx)),
                         s.knob(idx, pedal.type().defaultValue(idx)), pedal.type().defaultValue(idx), v -> {
                     ItemStack st = stack();
                     if (st.getItem() instanceof PedalItem) {
@@ -101,7 +110,10 @@ public class PedalScreen extends Screen {
                     send(idx, v);
                 })));
             }
-            if (pos != null && boardSlot < 0) addBindButton(py + layout.cropH() * scale + 8);
+            if (ground) {
+                addRenderableWidget(new LabelKey(new RecordingDeskLayout.Rect(card.x() + 6, card.bottom() - 21, CARD_W - 12, 15),
+                        bindLabel(), 0x4A4D55, this::bindFootswitch));
+            }
             return;
         }
         int n = pedal.type().knobCount();
@@ -132,16 +144,24 @@ public class PedalScreen extends Screen {
     /** 地上的效果器也可以绑定踩钉（槽位记为 0）。 */
     private void addBindButton(int y) {
         {
-            addRenderableWidget(Button.builder(Component.translatable(bound() ? "gui.riffcraft.footswitch_bound" : "gui.riffcraft.bind_footswitch"), b -> {
-                var mc = Minecraft.getInstance();
-                if (mc.player == null) return;
-                var t = new dev.riffcraft.client.play.FootswitchTarget(mc.player.level().dimension().location().toString(),
-                        pos.getX(), pos.getY(), pos.getZ(), 0);
-                dev.riffcraft.ClientConfig.FOOTSWITCH_TARGET.set(t.format());
-                dev.riffcraft.ClientConfig.save();
-                rebuildWidgets();
-            }).bounds(width / 2 - 50, y, 100, 20).build());
+            addRenderableWidget(Button.builder(bindLabel(), b -> bindFootswitch())
+                    .bounds(width / 2 - 50, y, 100, 20).build());
         }
+    }
+
+    private Component bindLabel() {
+        return Component.translatable("key.riffcraft.footswitch").append(" · ")
+                .append(Component.translatable(bound() ? "gui.riffcraft.footswitch_bound" : "gui.riffcraft.bind_footswitch"));
+    }
+
+    private void bindFootswitch() {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        var t = new dev.riffcraft.client.play.FootswitchTarget(mc.player.level().dimension().location().toString(),
+                pos.getX(), pos.getY(), pos.getZ(), 0);
+        dev.riffcraft.ClientConfig.FOOTSWITCH_TARGET.set(t.format());
+        dev.riffcraft.ClientConfig.save();
+        rebuildWidgets();
     }
 
     @Override
@@ -189,9 +209,8 @@ public class PedalScreen extends Screen {
         renderBackground(g, mouseX, mouseY, pt);
         ItemStack stack = stack();
         boolean on = PedalItem.settings(stack) != null && PedalItem.settings(stack).on();
-        g.drawCenteredString(font, stack.getHoverName(), width / 2, py - 12, 0xFFFFFF);
-        PanelView.drawPanel(g, layout, px, py, scale);
-        PanelView.drawLed(g, layout.led(), on, px, py, scale);
+        PanelView.drawPanel(g, layout, px, py, scale, on);
+        if (layout.gui() == null) PanelView.drawLed(g, layout.led(), on, px, py, scale);
         float[] f = layout.footswitch();
         if (f != null && mouseX >= px + f[0] * scale && mouseX < px + f[2] * scale && mouseY >= py + f[1] * scale && mouseY < py + f[3] * scale) {
             g.renderOutline(px + (int) (f[0] * scale), py + (int) (f[1] * scale), (int) ((f[2] - f[0]) * scale), (int) ((f[3] - f[1]) * scale), 0x80FFFFFF);
@@ -199,10 +218,34 @@ public class PedalScreen extends Screen {
         }
         if (layout.screen() != null) drawTunerWindow(g, layout.screen(), on);
         for (var r : renderables) r.render(g, mouseX, mouseY, pt);
-        for (PanelKnob k : knobs) {       // 旋钮名 + 读数写在旋钮正下方
-            int cx = px + (int) (k.knob().u() * scale), ky = py + (int) ((k.knob().v() + k.knob().r() + 2.5f) * scale);
-            g.drawCenteredString(font, k.label(), cx, ky, 0xF0F0F0);
-            g.drawCenteredString(font, dev.riffcraft.ui.KnobMath.dial(k.value()), cx, ky + 9, 0xB0B0B0);
+        drawCard(g, stack, on);
+    }
+
+    /** 参数卡：名字、接通 / 旁通（灯看左边机身上的）、每个旋钮一行（名字、0–10 读数、读数条）；鼠标停在哪个旋钮上，哪一行就点亮。 */
+    private void drawCard(GuiGraphics g, ItemStack stack, boolean on) {
+        PanelView.card(g, card);
+        int x0 = card.x() + 8, x1 = card.right() - 8;
+        String name = stack.getHoverName().getString();
+        if (font.width(name) > x1 - x0) name = font.plainSubstrByWidth(name, x1 - x0 - font.width("…")) + "…";
+        g.drawString(font, name, x0, card.y() + 7, PanelView.GOLD, false);
+        g.drawString(font, Component.translatable(on ? "gui.riffcraft.pedal_on" : "gui.riffcraft.pedal_bypass"), x0, card.y() + 19,
+                on ? PanelView.INK : PanelView.INK_DIM, false);
+        g.fill(x0, card.y() + 31, x1, card.y() + 32, 0xFF3A3D45);
+        int y = card.y() + HEAD_H + 2;
+        if (knobs.isEmpty()) {          // 没有旋钮的（调音表）：说明它开着时静音
+            for (var line : font.split(Component.translatable("gui.riffcraft.tuner_hint"), x1 - x0)) {
+                g.drawString(font, line, x0, y, PanelView.INK_DIM, false);
+                y += 10;
+            }
+            return;
+        }
+        for (PanelKnob k : knobs) {
+            boolean hot = k.isHoveredOrFocused();
+            String v = dev.riffcraft.ui.KnobMath.dial(k.value());
+            g.drawString(font, k.label(), x0, y, hot ? 0xFFFFFF : PanelView.INK, false);
+            g.drawString(font, v, x1 - font.width(v), y, hot ? 0xFFE9A0 : PanelView.GOLD, false);
+            PanelView.bar(g, x0, y + 10, x1 - x0, k.value(), hot ? 0xF2D27A : 0xB8964A);
+            y += ROW_H;
         }
     }
 

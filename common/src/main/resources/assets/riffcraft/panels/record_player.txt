@@ -1,0 +1,7 @@
+texture riffcraft:gui/panels/record_player
+texsize 220 158
+crop 10 17 200 128
+rect head 6 3 194 16
+rect list 6 19 194 105
+rect keys 6 110 194 122
+gui riffcraft:gui/panels/record_player 220 158 220 158 10 17 -1

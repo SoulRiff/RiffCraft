@@ -60,6 +60,10 @@ public final class ModRegistry {
             R.component("strings", b -> b
                     .persistent(com.mojang.serialization.Codec.intRange(0, StringRules.MAX_LIFE))
                     .networkSynchronized(net.minecraft.network.codec.ByteBufCodecs.VAR_INT));
+    /** 母带唱片的快照 id 与悬停摘要（J3）。 */
+    public static final Reg<DataComponentType<dev.riffcraft.jam.disc.MasterDisc>> MASTER_DISC_DATA =
+            R.component("master_disc", b -> b
+                    .persistent(dev.riffcraft.jam.disc.MasterDisc.CODEC).networkSynchronized(dev.riffcraft.jam.disc.MasterDisc.STREAM_CODEC));
     /** 吉他琴弦（一套 6 根，铁制）。 */
     public static final Reg<StringsItem> GUITAR_STRINGS =
             R.item("guitar_strings", () -> new StringsItem(new Item.Properties().stacksTo(16)));
@@ -145,6 +149,45 @@ public final class ModRegistry {
             R.blockEntity("guitar_display", () -> BlockEntityType.Builder.of(dev.riffcraft.block.GuitarDisplayBlockEntity::new,
                     GUITAR_STAND.get(), GUITAR_WALL_HANGER.get(), GUITAR_DISPLAY_CASE.get()).build(null));
     public static final Reg<BlockItem> WIRELESS_RECEIVER_ITEM = R.blockItem("wireless_receiver", WIRELESS_RECEIVER);
+    // 四轨录音台（J2）：不能被活塞推动——推走会让歌和位置对不上
+    public static final Reg<RecordingDeskBlock> RECORDING_DESK =
+            R.block("recording_desk", () -> new RecordingDeskBlock(BlockBehaviour.Properties.of().strength(1.5f).sound(SoundType.METAL)
+                    .noOcclusion().pushReaction(net.minecraft.world.level.material.PushReaction.BLOCK)));
+    public static final Reg<BlockItem> RECORDING_DESK_ITEM = R.blockItem("recording_desk", RECORDING_DESK);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<RecordingDeskBlockEntity>> RECORDING_DESK_BE =
+            R.blockEntity("recording_desk", () -> BlockEntityType.Builder.of(RecordingDeskBlockEntity::new, RECORDING_DESK.get()).build(null));
+
+    // 监听音箱（J3）：录音台主机的配套音箱，普通单格方块（配对逻辑由主机负责）
+    public static final Reg<dev.riffcraft.block.MonitorSpeakerBlock> MONITOR_SPEAKER =
+            R.block("monitor_speaker", () -> new dev.riffcraft.block.MonitorSpeakerBlock(BlockBehaviour.Properties.of()
+                    .strength(1.5f).sound(SoundType.METAL).noOcclusion()));
+    public static final Reg<BlockItem> MONITOR_SPEAKER_ITEM = R.blockItem("monitor_speaker", MONITOR_SPEAKER);
+
+    // 唱机（J3）：Hi-Fi 柜 + 黑胶唱机，1 × 2 多方块（活塞推不动由多方块基类保证）
+    public static final Reg<RecordPlayerBlock> RECORD_PLAYER =
+            R.block("record_player", () -> new RecordPlayerBlock(BlockBehaviour.Properties.of().strength(1.5f).sound(SoundType.WOOD)
+                    .noOcclusion()));
+    public static final Reg<BlockItem> RECORD_PLAYER_ITEM = R.blockItem("record_player", RECORD_PLAYER);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<RecordPlayerBlockEntity>> RECORD_PLAYER_BE =
+            R.blockEntity("record_player", () -> BlockEntityType.Builder.of(RecordPlayerBlockEntity::new, RECORD_PLAYER.get()).build(null));
+
+    // 唱片刻录机（J3）：机柜 + 刻纹车床，2 × 2 多方块；方块实体不存数据，只为挂 BER
+    public static final Reg<dev.riffcraft.block.DiscBurnerBlock> DISC_BURNER =
+            R.block("disc_burner", () -> new dev.riffcraft.block.DiscBurnerBlock(BlockBehaviour.Properties.of().strength(2.0f)
+                    .sound(SoundType.METAL).noOcclusion()));
+    public static final Reg<BlockItem> DISC_BURNER_ITEM = R.blockItem("disc_burner", DISC_BURNER);
+    @SuppressWarnings("DataFlowIssue")
+    public static final Reg<BlockEntityType<dev.riffcraft.block.DiscBurnerBlockEntity>> DISC_BURNER_BE =
+            R.blockEntity("disc_burner", () -> BlockEntityType.Builder.of(dev.riffcraft.block.DiscBurnerBlockEntity::new,
+                    DISC_BURNER.get()).build(null));
+
+    // 唱片（J3）：空白唱片可堆叠 16；母带唱片不可堆叠，每张对应一份快照
+    public static final Reg<Item> BLANK_DISC =
+            R.item("blank_disc", () -> new Item(new Item.Properties().stacksTo(16)));
+    public static final Reg<MasterDiscItem> MASTER_DISC =
+            R.item("master_disc", () -> new MasterDiscItem(new Item.Properties().stacksTo(1)));
 
     // ---------- 连接线 ----------
     public static final Reg<DataComponentType<dev.riffcraft.signal.CableEnd>> CABLE_START =
@@ -243,11 +286,18 @@ public final class ModRegistry {
                 out.accept(PEDALBOARD_MEDIUM_ITEM.get());
                 out.accept(PEDALBOARD_LARGE_ITEM.get());
                 for (PedalType t : PedalType.values()) out.accept(PEDALS.get(t).get());
+                out.accept(RECORDING_DESK_ITEM.get());
+                out.accept(MONITOR_SPEAKER_ITEM.get());
+                out.accept(RECORD_PLAYER_ITEM.get());
+                out.accept(DISC_BURNER_ITEM.get());
+                out.accept(BLANK_DISC.get());
+                out.accept(MASTER_DISC.get());
             }).build());
 
     /** 触发本类与吉他目录的静态注册（须在各加载器触发注册之前调用）。 */
     public static void register() {
         dev.riffcraft.item.CatalogItems.init();
+        dev.riffcraft.guide.GuideTriggers.init();
     }
 
     private ModRegistry() {}

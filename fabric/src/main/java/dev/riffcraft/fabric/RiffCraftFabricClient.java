@@ -37,6 +37,13 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         ClientHooks.registerItemProperties(ItemProperties::register);
         // RegisterMenuScreensEvent
         ClientHooks.registerScreens(MenuScreens::register);
+        // Fabric 不读模型 JSON 里的 render_type：不登记的话展示柜玻璃会按实心画，挡住里面的吉他
+        net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlock(
+                dev.riffcraft.ModRegistry.GUITAR_DISPLAY_CASE.get(), net.minecraft.client.renderer.RenderType.translucent());
+        // 唱机、刻录机的贴图有镂空（圆盘的角、灯照在台面上的光）：不登记的话透明像素会画成黑块
+        for (var block : new net.minecraft.world.level.block.Block[]{dev.riffcraft.ModRegistry.RECORD_PLAYER.get(), dev.riffcraft.ModRegistry.DISC_BURNER.get()}) {
+            net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlock(block, net.minecraft.client.renderer.RenderType.cutout());
+        }
         // EntityRenderersEvent.RegisterRenderers
         ClientHooks.registerRenderers(new ClientHooks.RendererSink() {
             @Override public <T extends net.minecraft.world.level.block.entity.BlockEntity> void blockEntity(
@@ -51,16 +58,23 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
                 EntityRendererRegistry.register(type, provider);
             }
         });
-        // NeoForge 的 getRenderBoundingBox 在 Fabric 上不存在：两格高的展示琴改为不按区块段剔除
+        // NeoForge 的 getRenderBoundingBox 在 Fabric 上不存在：只有包围盒超出所在格的（两格高的展示琴、刻录机）改为不按区块段剔除；
+        // 录音台和唱机现在是单格、部件都在本格里，走原版剔除就够
         GuitarDisplayRenderer.setRenderOffScreen(true);
+        dev.riffcraft.client.render.DiscBurnerRenderer.setRenderOffScreen(true);      // 刻录机的唱盘、刻纹头在右边那格
         // EntityRenderersEvent.AddLayers（玩家两种皮肤模型）
         LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer instanceof PlayerRenderer r) helper.register(new GuitarBodyLayer(r));
         });
+        // RenderLevelStageEvent.Stage.AFTER_ENTITIES → WorldRenderEvents.AFTER_ENTITIES（投影乐手）
+        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(ctx -> ClientHooks.renderAfterEntities(
+                ctx.matrixStack(), ctx.camera(), ctx.tickCounter().getGameTimeDeltaPartialTick(false)));
         // RegisterColorHandlersEvent.Item
         ColorProviderRegistry.ITEM.register(ClientHooks::itemColor, ClientHooks.guitars());
+        ColorProviderRegistry.ITEM.register(dev.riffcraft.item.MasterDiscItem::tint, dev.riffcraft.ModRegistry.MASTER_DISC.get());   // 唱片标签颜色
         // RegisterGuiLayersEvent.registerAboveAll → HudRenderCallback（在原版 HUD 之后画）
         HudRenderCallback.EVENT.register(ClientHooks::renderTunerHud);
+        HudRenderCallback.EVENT.register(ClientHooks::renderRecordHud);
         // RegisterKeyMappingsEvent（Fabric 没有按键冲突上下文：踩钉默认键是 G）
         for (var k : ClientHooks.keyMappings()) KeyBindingHelper.registerKeyBinding(k);
 
@@ -87,6 +101,12 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
             ScreenEvents.beforeRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeBeforeRender(s));
             ScreenEvents.afterRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeAfterRender(s, g));
         });
+        // ModelEvent.RegisterAdditional → ModelLoadingPlugin.addModels（部件模型 models/part/*.json，资源管理器由插件给）
+        net.fabricmc.fabric.api.client.model.loading.v1.PreparableModelLoadingPlugin.register(
+                (rm, ex) -> java.util.concurrent.CompletableFuture.supplyAsync(() -> ClientHooks.partModelIds(rm), ex),
+                (ids, ctx) -> ctx.addModels(ids));
+        ClientHooks.setPartModelLookup(id -> ((net.fabricmc.fabric.api.client.model.loading.v1.FabricBakedModelManager)
+                net.minecraft.client.Minecraft.getInstance().getModelManager()).getModel(id));
         // 模型 JSON 的 neoforge_data 元素发光（LED / 宝石灯）→ Fabric Rendering API emissive 材质
         EmissiveModels.register();
         // MovementInputUpdateEvent / RegisterItemDecorationsEvent / 手臂姿势 / 第一人称变换：见 mixin 包
