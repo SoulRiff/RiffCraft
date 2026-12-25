@@ -35,7 +35,7 @@ import java.util.function.Consumer;
  * 唱机的方块实体（只在主格 = Hi-Fi 柜）：存唱片槽里的那张唱片（整个物品，音频不在里面，只有快照 UUID）和"在放"。
  * 唱片随更新包同步到客户端，方块实体渲染器才能把它画在唱盘上（{@link #disc()} 客户端也有）。
  * <ul>
- *   <li>区块载入（{@link #setLevel}，读完 NBT 之后）：有唱片就安静地重新登记（{@link RecordPlayerBlock#loaded}），
+ *   <li>区块载入（{@link #setLevel}，读完 NBT 之后）：有唱片就排一个任务，等区块载入完再安静地重新登记（{@link RecordPlayerBlock#loaded}），
  *       按存下来的"在放"决定放不放，不发 SONG_PLAYBACK；</li>
  *   <li>区块卸载（{@link #setRemoved}）：只从服务里拿掉，唱片留在槽里；</li>
  *   <li>"在放"由服务器的换灯出口写（{@link #playingChanged}）：放入、取出、红石都经过它。</li>
@@ -112,7 +112,7 @@ public class RecordPlayerBlockEntity extends BlockEntity {
     }
 
     /**
-     * 区块载入时重新登记（{@link #setLevel} 调用；测试直接调用）。失败（快照不在 = ABSENT，服务没起来 / 读盘出错 = RETRY）
+     * 区块载入后重新登记（{@link #registerLoaded} 调用；测试直接调用）。失败（快照不在 = ABSENT，服务没起来 / 读盘出错 = RETRY）
      * 不会再自动重试：清掉存下来的"在放"，否则灯亮着却没声音、重载后还照样亮。唱片留在槽里，取出再放入即可重试。
      */
     Registration reload(@Nullable SongService songs, DeskKey key, @Nullable MasterDisc data, Direction facing, long now) {
@@ -205,21 +205,25 @@ public class RecordPlayerBlockEntity extends BlockEntity {
     public void setLevel(Level level) {
         super.setLevel(level);
         if (level instanceof ServerLevel sl && layout < DeviceLayout.CURRENT) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
-        // 区块载入时（读完 NBT 之后）在主线程调用（common 里没有 onLoad，用 J2 录音台同一个钩子）；新放置的唱机此时槽是空的
-        if (level instanceof ServerLevel && !disc.isEmpty() && !registered) {
-            MasterDisc data = disc.get(ModRegistry.MASTER_DISC_DATA.get());
-            Registration r = reload(SongService.get(), key(), data, getBlockState().getValue(RecordPlayerBlock.FACING), SongService.nowMs());
-            if (!registered) {
-                // 唱片留在槽里（是玩家的物品），空手右键仍能取出；快照找不到时不会出声，电源灯也要熄
-                RiffCraft.LOG.warn("Record player at {} cannot play its disc ({}); eject and re-insert it", worldPosition, r);
-                scheduleLampOff((ServerLevel) level);
-            }
+        // 区块载入时（读完 NBT 之后）在主线程调用（common 里没有 onLoad，用 J2 录音台同一个钩子）；新放置的唱机此时槽是空的。
+        // 登记会换灯、setChanged，要读本区块和邻区块；这时区块还没载入完，读了主线程会永远等下去，所以排到之后的任务里
+        if (level instanceof ServerLevel sl && !disc.isEmpty() && !registered) DeviceLayout.schedule(sl, this, () -> registerLoaded(sl));
+    }
+
+    /** 区块载入完之后（{@link #setLevel} 排的任务）登记槽里的唱片；等待期间已被取出，或取出又放入（已登记）就不动。 */
+    private void registerLoaded(ServerLevel sl) {
+        if (disc.isEmpty() || registered || !(getBlockState().getBlock() instanceof RecordPlayerBlock)) return;
+        MasterDisc data = disc.get(ModRegistry.MASTER_DISC_DATA.get());
+        Registration r = reload(SongService.get(), key(), data, getBlockState().getValue(RecordPlayerBlock.FACING), SongService.nowMs());
+        if (!registered) {
+            // 唱片留在槽里（是玩家的物品），空手右键仍能取出；快照找不到时不会出声，电源灯也要熄
+            RiffCraft.LOG.warn("Record player at {} cannot play its disc ({}); eject and re-insert it", worldPosition, r);
+            scheduleLampOff(sl);
         }
     }
 
     /**
-     * 登记失败后熄掉存下来的电源灯（方块状态 playing）。区块载入时还不能改方块（同 RecordingDeskBlockEntity 的旧录音台检查），
-     * 排到服务器任务队列里，下一次处理任务时再改；那时已经重新登记成功（例如取出又放入）就不动。
+     * 登记失败后熄掉存下来的电源灯（方块状态 playing）：排到服务器任务队列里，下一次处理任务时再改；那时已经重新登记成功（例如取出又放入）就不动。
      */
     private void scheduleLampOff(ServerLevel sl) {
         sl.getServer().tell(new TickTask(sl.getServer().getTickCount(), () -> {

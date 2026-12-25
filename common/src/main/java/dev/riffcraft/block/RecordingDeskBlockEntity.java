@@ -30,7 +30,7 @@ import java.util.function.IntPredicate;
 
 /**
  * 录音台的方块实体：只存歌的 UUID，歌本身由 {@link SongService} 管（存在世界目录下）。
- * 服务器上加入世界（区块载入）时向服务登记；区块卸载时只从服务里拿掉（不转孤立）；
+ * 服务器上加入世界（区块载入）后向服务登记；区块卸载时只从服务里拿掉（不转孤立）；
  * 真正拆掉由 {@link RecordingDeskBlock#onRemove} 转孤立。
  * 只在主格（cell 0）上。NBT 的 layout 标记格局版本（{@link DeviceLayout}）：缺省 / 小于 2 的是设备改版前的 2×2 老存档，
  * 载入后迁移一次：清掉老格子（不掉落）、补偿 2 个监听音箱，歌和 UUID 不动。
@@ -171,9 +171,12 @@ public class RecordingDeskBlockEntity extends BlockEntity implements DeviceLayou
     @Override
     public void setLevel(Level level) {
         super.setLevel(level);
-        // 区块载入时（读完 NBT 之后）在主线程调用；新放置的录音台此时还没有歌，由 setPlacedBy 建
-        SongService songs = SongService.get();
-        if (level instanceof ServerLevel && songId != null && !registered && songs != null) register(songs);
+        // 区块载入时（读完 NBT 之后）在主线程调用；新放置的录音台此时还没有歌，由 setPlacedBy 建。
+        // 登记失败会 setChanged，要读邻区块；这时区块还没载入完，读了主线程会永远等下去，所以排到之后的任务里
+        if (level instanceof ServerLevel sl && songId != null && !registered) DeviceLayout.schedule(sl, this, () -> {
+            SongService songs = SongService.get();
+            if (songId != null && !registered && songs != null) register(songs);
+        });
         if (level instanceof ServerLevel sl && pending()) DeviceLayout.schedule(sl, this, () -> runLayoutMigration(sl));
         // 区块载入后重新核对配对（音箱可能在没加载的时候被拆 / 放过）：不在载入过程里算，排到下一次处理任务
         if (level instanceof ServerLevel sl && getBlockState().getBlock() instanceof RecordingDeskBlock b && b.cell(getBlockState()) == 0) {
