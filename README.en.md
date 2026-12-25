@@ -71,7 +71,7 @@
 - **K** → "Other players": an on/off switch, volume (0–200%), per-player mute, and the output status.
 - **Privacy**:
   - **Asks first**: the first time you play, test the input or open the setup wizard, the game explains that it will read your audio interface or microphone. Nothing is opened until you click "Turn on audio input".
-  - **Always visible**: while a device is capturing, a small orange microphone shows in the bottom-left corner (except when you hide the HUD with F1).
+  - **Always visible**: while a device is capturing, a small orange microphone shows in the bottom-left corner, even when you hide the HUD with F1.
   - **Not shared by default**: other players can't hear you, and nothing is encoded or uploaded. To let nearby players listen, press **K** and turn on "Let nearby players hear me"; the first time your playing is sent on a server, chat tells you once more. A singleplayer world that isn't open to LAN never uploads.
   - Tracks you record at a recording desk are saved in the world or on the server you play on, whatever this switch says.
 - **Server owners**: switch it off or tune it in `config/riffcraft-server.json` under `liveAudio` (`enabled`, `range` 8–48 blocks, `maxBytesPerSecond`). Each player hears at most the 8 nearest players at once.
