@@ -1,6 +1,6 @@
 # RiffCraft
 
-**Plug your real guitar into Minecraft.** Play live through your audio interface: your signal runs through in-game pedals, amp heads and cabinets, comes out of the speakers in the world, and in multiplayer your friends nearby hear it live too.
+**Plug your real guitar into Minecraft.** Play live through your audio interface: your signal runs through in-game pedals, amp heads and cabinets, comes out of the speakers in the world, and in multiplayer you can let friends nearby hear it live too.
 
 [![Release](https://img.shields.io/github/v/release/SoulRiff/RiffCraft?label=download)](https://github.com/SoulRiff/RiffCraft/releases/latest)
 ![Minecraft 1.21.1](https://img.shields.io/badge/Minecraft-1.21.1-62B47A)
@@ -69,7 +69,11 @@
 
 - When another player strums, you hear their **processed** guitar live if you're nearby (48 blocks by default), with distance fade and left/right panning. **Listeners don't need an audio interface**; ordinary headphones or speakers are enough.
 - **K** → "Other players": an on/off switch, volume (0–200%), per-player mute, and the output status.
-- **Privacy**: nearby players hear you too while you play. The first time your playing is sent on a server, chat tells you once. Turn off "Let nearby players hear me" and nothing is encoded or uploaded. A singleplayer world that isn't open to LAN never uploads.
+- **Privacy**:
+  - **Asks first**: the first time you play, test the input or open the setup wizard, the game explains that it will read your audio interface or microphone. Nothing is opened until you click "Turn on audio input".
+  - **Always visible**: while a device is capturing, a small orange microphone shows in the bottom-left corner (except when you hide the HUD with F1).
+  - **Not shared by default**: other players can't hear you, and nothing is encoded or uploaded. To let nearby players listen, press **K** and turn on "Let nearby players hear me"; the first time your playing is sent on a server, chat tells you once more. A singleplayer world that isn't open to LAN never uploads.
+  - Tracks you record at a recording desk are saved in the world or on the server you play on, whatever this switch says.
 - **Server owners**: switch it off or tune it in `config/riffcraft-server.json` under `liveAudio` (`enabled`, `range` 8–48 blocks, `maxBytesPerSecond`). Each player hears at most the 8 nearest players at once.
 - **Versions**: 0.2.0 adds new blocks and items, so the server and every player need to update to 0.2.0.
 - **Bluetooth headsets**: don't use the headset's own microphone as the input. That switches it to hands-free "call mode", with poor sound and high latency. The K menu warns you when it spots this.
@@ -125,7 +129,7 @@ On Windows the native WASAPI backend is the default ("Backend: Auto"). With a US
 | High latency | On Windows, use a wired interface picked as Output for exclusive mode; avoid Bluetooth; the K menu shows a latency estimate |
 | Constant crackle | Raise the buffer in the K menu; on Windows it falls back to shared low-latency automatically, or press "Retry WASAPI" |
 | A projected player sounds early or late | Takes are compensated automatically for the guitar's input latency plus the latency of the output the metronome plays through; takes recorded on Bluetooth headphones land late (their 100–250 ms output latency isn't reported), so re-record with wired headphones, and re-record after changing device or buffer |
-| Can't hear other players | Make sure both sides run the same version; check K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
+| Can't hear other players | Make sure both sides run the same version; the player must turn on "Let nearby players hear me" in the K menu (off by default); the listener checks K → "Other players" (switch, volume, distance), and whether the server turned off `liveAudio` |
 
 ## Shaders and Fabric notes
 

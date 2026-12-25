@@ -7,12 +7,12 @@
 # 流程（仿照 tools/mp_latency_run.sh）：run-mac.sh 编译并导出运行类路径 → 在 run/ 启动服务器（EULA 已由用户为本地开发服务器同意，
 # online-mode=false；世界放在 <输出目录>/universe，不碰 run/world）→ 启动客户端 RcShots（-Driffcraft.test.role=sender
 # -Driffcraft.test.shots=true，窗口 1280 × 720（环境变量 SHOT_W、SHOT_H 可改，高分屏上 427 × 240 是最小界面；SHOT_LANG=en_us 拍英文），游戏目录 <输出目录>/client）→ 客户端按 ScreenShots.plan() 拍完自己退出
-# → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 62"。
+# → 服务器 stop → 把 ui-*.png 复制到 docs/preview/。期望客户端日志有 "[rc-test] shots ok 64"。
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: ui_shots_run.sh <outdir>}"
 PORT=25565
-EXPECT=62
+EXPECT=64
 JAVA="$HOME/.jdks/jdk-21.0.13.1+2/Contents/Home/bin/java"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"

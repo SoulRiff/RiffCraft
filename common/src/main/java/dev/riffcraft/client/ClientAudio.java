@@ -69,6 +69,7 @@ public final class ClientAudio {
     public static void toggle() {
         Player p = Minecraft.getInstance().player;
         if (p == null) return;
+        if (Minecraft.getInstance().screen instanceof dev.riffcraft.client.screen.MicConsentScreen) return;   // 正在问要不要启用音频输入
         if (!GUARD.accept(p.tickCount)) return;   // 按住右键的重复触发
         if (playing) {
             stop();
@@ -85,6 +86,13 @@ public final class ClientAudio {
             }), true);
             return;
         }
+        // 第一次：先说明会读取声卡 / 麦克风，点了"启用"才开始
+        dev.riffcraft.client.screen.MicConsentScreen.require(null, ClientAudio::beginPlaying);
+    }
+
+    private static void beginPlaying() {
+        Player p = Minecraft.getInstance().player;
+        if (p == null || playing || verdict(p) != PlayRules.Verdict.OK) return;   // 说明界面开着的时候手上的东西可能变了
         boolean warm = ENGINE.devicesKept();
         startEngine();
         playing = true;
@@ -121,13 +129,16 @@ public final class ClientAudio {
         return playing ? smoothedLevel : 0f;
     }
 
+    /** 打开声卡开始采集。没同意过读取声卡 / 麦克风时什么都不做（要问的地方先走 MicConsentScreen.require）。 */
     public static void startEngine() {
+        if (!ClientConfig.MIC_CONSENT.get()) return;
         ENGINE.start(ClientConfig.INPUT_DEVICE.get(), ClientConfig.OUTPUT_DEVICE.get(), ClientConfig.BACKEND.get(), ClientConfig.INPUT_CHANNEL.get(), ClientConfig.BUFFER_FRAMES.get(),
                 ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get(), ClientConfig.GATE_THRESHOLD_DB.get());
     }
 
-    /** 进世界 / 关掉 K 菜单时调用：在后台把设备打开并暂存，右键开始演奏时不用再开设备（不会卡画面）。 */
+    /** 进世界 / 关掉 K 菜单时调用：在后台把设备打开并暂存，右键开始演奏时不用再开设备（不会卡画面）。没同意过读取声卡就不预热。 */
     public static void prewarm() {
+        if (!ClientConfig.MIC_CONSENT.get()) return;
         if (playing || ENGINE.isRunning()) return;
         ENGINE.prewarm(ClientConfig.INPUT_DEVICE.get(), ClientConfig.OUTPUT_DEVICE.get(), ClientConfig.BACKEND.get(), ClientConfig.INPUT_CHANNEL.get(), ClientConfig.BUFFER_FRAMES.get(),
                 ClientConfig.INPUT_GAIN.get(), ClientConfig.OUTPUT_VOLUME.get(), ClientConfig.GATE_THRESHOLD_DB.get());

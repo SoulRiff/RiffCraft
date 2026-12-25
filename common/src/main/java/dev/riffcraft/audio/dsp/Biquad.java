@@ -42,13 +42,15 @@ public final class Biquad {
         b0 = nb0 / na0; b1 = nb1 / na0; b2 = nb2 / na0; a1 = na1 / na0; a2 = na2 / na0;
     }
 
-    public float process(float x) {
+    public float process(float x) { return (float) run(x); }
+
+    double run(double x) {
         double y = b0 * x + z1;
         z1 = b1 * x - a1 * y + z2;
         z2 = b2 * x - a2 * y;
-        if (Math.abs(z1) < 1e-25) z1 = 0;
-        if (Math.abs(z2) < 1e-25) z2 = 0;
-        return (float) y;
+        if (z1 < 1e-25 && z1 > -1e-25) z1 = 0;
+        if (z2 < 1e-25 && z2 > -1e-25) z2 = 0;
+        return y;
     }
 
     public void reset() { z1 = z2 = 0; }

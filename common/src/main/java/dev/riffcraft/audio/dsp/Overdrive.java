@@ -1,34 +1,49 @@
 package dev.riffcraft.audio.dsp;
 
-/** 绿色过载（TS 风格）：中频突出的软削波，干信号并联。旋钮：DRIVE / TONE / LEVEL。 */
+/**
+ * 绿色过载，按 TS808 的公开电路搭：运放反馈回路里的二极管削波（4.7k + 47n 只放大 720 Hz 以上，低音几乎不失真）
+ * → 723 Hz 低通 → 有源音色 → 音量。干净信号总有一份叠在里面，这是它"有拨弦感"的原因。
+ * 旋钮：DRIVE / TONE / LEVEL。
+ */
 public final class Overdrive implements Effect {
-    private final Biquad pre, post, tone, outHp;
-    private float drive = 0.5f, toneV = 0.5f, level = 0.5f;
+    private final Oversampler os;
+    private final Circuit clip, tone;
+    private final Oversampler.Stage stage;
+    private float drive = -1, toneV = -1, level = 0.5f;
 
     public Overdrive(float sr) {
-        pre = new Biquad(sr, Biquad.HP, 720, 0.707, 0);
-        post = new Biquad(sr, Biquad.LP, 6000, 0.707, 0);
-        tone = new Biquad(sr, Biquad.LP, 2000, 0.707, 0);
-        outHp = new Biquad(sr, Biquad.HP, 40, 0.707, 0);
+        os = new Oversampler(sr);
+        clip = new Circuit(sr * Oversampler.OS);
+        tone = new Circuit(sr * Oversampler.OS);
+        stage = v -> tone.process(Pots.rail(clip.process(v), 4.2));
+        setParams(new float[]{0.5f, 0.5f, 0.5f});
     }
 
     @Override
     public void setParams(float[] p) {
-        drive = p[0]; toneV = p[1]; level = p[2];
-        tone.set(Biquad.LP, 700 + toneV * toneV * 5300, 0.707, 0);
+        level = p[2];
+        if (p[0] != drive) {
+            drive = p[0];
+            clip.begin().c(1, 2, 1e-6).r(2, 0, 10e3)                         // 输入耦合
+                    .op(2, 3, 4).r(3, 5, 4.7e3).c(5, 0, 47e-9)
+                    .r(3, 4, 51e3 + 500e3 * Pots.audio(drive)).c(3, 4, 51e-12)
+                    .diodes(4, 3, Pots.IS, Pots.NVT, Pots.IS, Pots.NVT).build(4);
+        }
+        if (p[1] != toneV) {
+            toneV = p[1];
+            double t = .02 + .96 * toneV;
+            tone.begin().r(1, 2, 1e3).c(2, 0, .22e-6).r(2, 0, 10e3)
+                    .op(2, 3, 4).r(4, 3, 1e3)
+                    .r(2, 5, 20e3 * t).r(5, 3, 20e3 * (1 - t)).r(5, 6, 220).c(6, 0, .22e-6).build(4);
+        }
     }
 
     @Override
     public void process(float[] buf, int n) {
-        float gain = 2f + drive * drive * 90f;
-        float outGain = level * level * 2.2f;
-        for (int i = 0; i < n; i++) {
-            float x = buf[i];
-            float hp = pre.process(x);
-            float clipped = (float) Math.tanh(hp * gain) * 0.45f;
-            float y = post.process(x * 0.6f + clipped);
-            y = tone.process(y);
-            buf[i] = outHp.process(y) * outGain;
-        }
+        double g = Pots.audio(level) * 3.2 / Pots.VOLTS * 2;
+        for (int i = 0; i < n; i++) buf[i] = (float) (os.process(buf[i] * Pots.VOLTS, stage) * g);
     }
+
+    @Override
+    public void reset() { os.reset(); clip.reset(); tone.reset(); }
 }

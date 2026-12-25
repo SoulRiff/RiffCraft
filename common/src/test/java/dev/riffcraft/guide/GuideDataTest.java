@@ -75,7 +75,7 @@ class GuideDataTest {
     void keyHintsFollowTheBinding() throws IOException {
         for (String lang : new String[]{"zh_cn", "en_us"}) {
             JsonObject l = res("assets/riffcraft/lang/" + lang + ".json");
-            for (String key : new String[]{"message.riffcraft.share_live_notice", "gui.riffcraft.desk.input_hint",
+            for (String key : new String[]{"message.riffcraft.share_live_notice", "message.riffcraft.share_live_off_notice", "gui.riffcraft.desk.input_hint",
                     "advancements.riffcraft.guide.first_guitar.description", "riffcraft.guide.press_k",
                     "gui.riffcraft.wizard.done.row2", "message.riffcraft.audio_error"}) {
                 String s = l.get(key).getAsString();

@@ -1,7 +1,7 @@
 package dev.riffcraft.jam.client;
 
 import dev.riffcraft.audio.io.wasapi.WasapiRemoteStream;
-import dev.riffcraft.test.TestConfig;
+import dev.riffcraft.platform.DevHooks;
 
 import java.util.List;
 
@@ -13,7 +13,7 @@ final class RemoteOutHook {
     private RemoteOutHook() {}
 
     /** 设了的话是规格（"#2" / 子串），否则 null。 */
-    static String spec() { return TestConfig.ACTIVE ? TestConfig.CURRENT.remoteOut() : null; }
+    static String spec() { return DevHooks.ACTIVE ? DevHooks.INSTANCE.remoteOut() : null; }
 
     /**
      * OpenAL 回退：把规格换成 OpenAL 设备名。{@code #N} 先按 WASAPI 枚举顺序取端点名，再找名字里含它的 OpenAL 设备

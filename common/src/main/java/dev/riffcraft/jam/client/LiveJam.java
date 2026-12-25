@@ -3,6 +3,7 @@ package dev.riffcraft.jam.client;
 import dev.riffcraft.ClientConfig;
 import dev.riffcraft.api.RiffCraftApi;
 import dev.riffcraft.jam.net.LiveAudioSink;
+import dev.riffcraft.platform.DevHooks;
 import dev.riffcraft.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -55,7 +56,7 @@ public final class LiveJam {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;
         Entity e = mc.level.getEntity(entityId);
-        if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.loopback() && e == mc.player)
+        if (DevHooks.ACTIVE && DevHooks.INSTANCE.loopback() && e == mc.player)
             return mc.player.getUUID();   // 测试钩子 loopback：服务器把自己的声音发回来，接收端不过滤自己
         return e instanceof Player p && p != mc.player ? p.getUUID() : null;
     }
@@ -64,11 +65,11 @@ public final class LiveJam {
         session = true;
         OUTPUT.resetForSession();   // 上一会话的"放弃"最多持续一个会话
         try {
-            if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.sender()) {
+            if (DevHooks.ACTIVE && DevHooks.INSTANCE.sender()) {
                 CAPTURE.setForceSend(true);   // 测试：主音量 0 时木吉他的链路增益也是 0，仍然要送合成咔哒
             }
-            if (dev.riffcraft.test.TestConfig.ACTIVE && dev.riffcraft.test.TestConfig.CURRENT.receiver())
-                RemoteMix.global().setSourceTap(dev.riffcraft.test.TestHooks::onSource);
+            if (DevHooks.ACTIVE && DevHooks.INSTANCE.receiver())
+                RemoteMix.global().setSourceTap(DevHooks.INSTANCE::onSource);
             if (!tapAdded) {
                 RiffCraftApi.addOutputTap(CAPTURE);
                 tapAdded = true;
@@ -76,7 +77,7 @@ public final class LiveJam {
             // 编码线程与输出设备都不在这里开：onTick 按 uploadAllowed / 总线上有没有声源决定
             VOICES.start();
             LiveAudioSink sink = p -> VOICES.offer(p, System.nanoTime());
-            LiveAudioSink.install(dev.riffcraft.test.TestConfig.ACTIVE ? dev.riffcraft.test.TestHooks.wrapSink(sink) : sink);
+            LiveAudioSink.install(DevHooks.INSTANCE.wrapSink(sink));
             lastLevel = Minecraft.getInstance().level;
         } catch (Throwable t) {
             LOG.error("Live audio client setup failed", t);
@@ -223,9 +224,16 @@ public final class LiveJam {
     /** 主线程每 tick：按 uploadAllowed 开关编码线程；允许且已发出 PlayState(true) 时开始送（中途打开开关、开局域网也能接上）。 */
     private static void updateUpload(Minecraft mc) {
         var sp = mc.getSingleplayerServer();
-        boolean ok = uploadAllowed(session, ClientConfig.SHARE_LIVE.get(),
+        boolean share = ClientConfig.SHARE_LIVE.get();
+        boolean possible = uploadAllowed(session, true,
                 mc.getConnection() != null && Platform.get().network().serverAccepts(dev.riffcraft.jam.net.LiveAudioPayload.LiveAudioUp.TYPE),
                 ServerLiveAudio.enabled(), sp != null, sp != null && sp.isPublished());
+        boolean ok = share && possible;
+        if (LiveShareNotice.offNoticeDue(sentPlaying, share, possible, ClientConfig.SHARE_OFF_NOTICE_SHOWN.get()) && mc.player != null) {
+            ClientConfig.SHARE_OFF_NOTICE_SHOWN.set(true);
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.riffcraft.share_live_off_notice",
+                    dev.riffcraft.client.KeyHints.audioSettings()).withStyle(net.minecraft.ChatFormatting.GRAY), false);
+        }
         uploadOk = ok;
         if (!ok) {
             CAPTURE.streamStopped();
@@ -263,7 +271,9 @@ public final class LiveJam {
     /** 在发 PlayState 之后调：PlayState(true) 已经在路上 → 允许上传时开一个新流（epoch+1）再开始送音频。 */
     public static void afterPlayStateSent(boolean playing) {
         if (!playing) return;
+        boolean first = !sentPlaying;   // 演奏中状态变化也会再发 PlayState(true)，日志只记开弹那一次
         sentPlaying = true;
+        if (first && !uploadOk) LOG.info("Live sharing: off, nothing is sent (shareLiveOptIn={})", ClientConfig.SHARE_LIVE.get());
         if (uploadOk && CAPTURE.encoderRunning() && !CAPTURE.armed()) arm(Minecraft.getInstance());
     }
 

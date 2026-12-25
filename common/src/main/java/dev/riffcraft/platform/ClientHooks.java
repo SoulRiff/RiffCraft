@@ -189,6 +189,16 @@ public final class ClientHooks {
         dev.riffcraft.client.render.RecordHud.render(g, dt);
     }
 
+    /** 采集设备开着时的小麦克风。 */
+    public static void renderMicHud(GuiGraphics g, DeltaTracker dt) {
+        dev.riffcraft.client.render.MicHud.render(g);
+    }
+
+    /** RiffCraft 自己的界面（设置向导、K 菜单……）会把 HUD 盖住：在界面上面再画一次。 */
+    public static void afterScreenRender(Screen screen, GuiGraphics g) {
+        if (screen.getClass().getName().startsWith("dev.riffcraft.")) dev.riffcraft.client.render.MicHud.render(g);
+    }
+
     // ---------------- 创造模式标签页分段
 
     public static void creativeBeforeRender(Screen screen) {
@@ -220,8 +230,8 @@ public final class ClientHooks {
     public static void onClientTick() {
         while (OPEN_AUDIO_SETTINGS.consumeClick()) {
             // 还没做过首次设置：按 K 先进向导（向导里随时可以跳过，进入完整设置）
-            Minecraft.getInstance().setScreen(ClientConfig.wizardDone()
-                    ? new AudioSettingsScreen(null) : new dev.riffcraft.client.screen.SetupWizardScreen(null));
+            if (ClientConfig.wizardDone()) Minecraft.getInstance().setScreen(new AudioSettingsScreen(null));
+            else dev.riffcraft.client.screen.SetupWizardScreen.open(null);
         }
         ClientAudio.tick();
         while (FOOTSWITCH.consumeClick()) {
@@ -242,7 +252,7 @@ public final class ClientHooks {
             var net = dev.riffcraft.platform.Platform.get().network();
             if (net.serverAccepts(c.type())) net.sendToServer(c);
         });
-        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onClientTick();
+        if (DevHooks.ACTIVE) DevHooks.INSTANCE.onClientTick();
     }
 
     /** 按下踩钉：把绑定的效果器开关切换请求发给服务器。 */
@@ -307,7 +317,7 @@ public final class ClientHooks {
 
     /** 进世界时（加载画面期间）预热音频设备，避免第一次右键演奏时卡画面。 */
     public static void onLogin() {
-        if (dev.riffcraft.test.TestConfig.ACTIVE) dev.riffcraft.test.TestHooks.onLogin();
+        if (DevHooks.ACTIVE) DevHooks.INSTANCE.onLogin();
         ClientAudio.prewarm();
         LiveJam.onLogin();
         dev.riffcraft.jam.clock.ClockClient.onLogin();

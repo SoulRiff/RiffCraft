@@ -332,7 +332,7 @@ public final class RemoteVoices {
                 };
                 if (n > 0 && ring.free() >= n) ring.write(pcm, 0, Math.min(n, FRAME));
             }
-            if (dev.riffcraft.test.TestConfig.ACTIVE) jbDepthPub = jb.depthMs();
+            if (dev.riffcraft.platform.DevHooks.ACTIVE) jbDepthPub = jb.depthMs();
         }
 
         /** 测试钩子用：解码线程最近一次发布的抖动缓冲深度（ms）；只在 -Driffcraft.test.* 时更新，否则恒为 0。 */

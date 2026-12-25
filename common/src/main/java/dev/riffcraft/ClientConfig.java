@@ -14,6 +14,8 @@ public final class ClientConfig {
     /** "我的吉他拾音器"可选项（off = 不换拾音器音色）。 */
     public static final String[] PICKUP_OPTIONS = {"off", "single", "p90", "humbucker", "active", "filtertron", "piezo"};
 
+    /** 玩家同意读取声卡 / 麦克风（见 {@link dev.riffcraft.client.MicConsent}）。没同意过就不打开任何采集设备，升级上来的老玩家也要先问一次。 */
+    public static final Value<Boolean> MIC_CONSENT = CONFIG.bool("audio", "inputConsent", false);
     /** 输入设备（混音器）名；空 = 系统默认。 */
     public static final Value<String> INPUT_DEVICE = CONFIG.string("audio", "inputDevice", "", v -> true);
     /** 输出设备名；空 = 系统默认。 */
@@ -41,8 +43,13 @@ public final class ClientConfig {
     public static final Value<Boolean> HEAR_OTHERS = CONFIG.bool("play", "hearOthers", true);
     /** 其他玩家演奏的音量（0～2，1 = 原样）。 */
     public static final Value<Double> OTHER_PLAYERS_VOLUME = CONFIG.doubleRange("play", "otherPlayersVolume", 1.0, 0.0, 2.0);
-    /** 让附近玩家听到我（关掉就不编码、不上传自己的演奏）。 */
-    public static final Value<Boolean> SHARE_LIVE = CONFIG.bool("play", "shareLive", true);
+    /**
+     * 让附近玩家听到我（默认关：不编码、不上传自己的演奏）。
+     * 0.2.0 及以前的键是 shareLive，默认开，而且存盘时默认值也会写进文件，分不清是不是玩家自己选的，所以换了键名：旧值不沿用。
+     */
+    public static final Value<Boolean> SHARE_LIVE = CONFIG.bool("play", "shareLiveOptIn", false);
+    /** 已经提示过"附近的玩家听不到你，可以在 K 菜单打开"（只提示一次）。 */
+    public static final Value<Boolean> SHARE_OFF_NOTICE_SHOWN = CONFIG.bool("play", "shareOffNoticeShown", false);
     /** 已经提示过"附近玩家能听到你"的服务器（地址或 local:世界名）。 */
     public static final Value<java.util.List<String>> LIVE_NOTICE_SERVERS = CONFIG.stringList("play", "liveNoticeServers", dev.riffcraft.jam.client.LiveShareNotice::validEntry);
     /** 被你静音的玩家："uuid" 或 "uuid|最后已知名字"。 */

@@ -4,8 +4,7 @@ import dev.riffcraft.audio.io.wasapi.CrashSentinel;
 import dev.riffcraft.audio.io.wasapi.WasapiApi;
 import dev.riffcraft.audio.io.wasapi.WasapiIds;
 import dev.riffcraft.audio.io.wasapi.WasapiRemoteStream;
-import dev.riffcraft.test.TestConfig;
-import dev.riffcraft.test.TestHooks;
+import dev.riffcraft.platform.DevHooks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -201,12 +200,12 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                 active = WASAPI_LABEL;
                 everOpened = true;
                 inUseRetries = 0;
-                if (TestConfig.ACTIVE) {
+                if (DevHooks.ACTIVE) {
                     WasapiRemoteStream.Stats ss = st.stats();
-                    TestHooks.outputBackend(WASAPI_LABEL, ss == null ? "shared"
+                    DevHooks.INSTANCE.outputBackend(WASAPI_LABEL, ss == null ? "shared"
                                     : backendMode(ss.mode().label(), ss.periodFrames(), ss.bufferFrames(), st.bluetooth()),
                             "padding ahead + max(stream latency, device period)");
-                    if (ss != null) TestHooks.outputQueue(ss.describe());
+                    if (ss != null) DevHooks.INSTANCE.outputQueue(ss.describe());
                 }
                 return opened;
             } catch (Throwable t) {
@@ -247,9 +246,9 @@ public final class RemoteOutputSelector implements Supplier<RemoteMixOutput.Devi
                     bus.setBlockLeadMicros(st.leadMicros());
                     bus.mix(out, n);
                 };
-                if (TestConfig.ACTIVE) stream.hook(new WasapiRemoteStream.Hook() {
-                    @Override public void beforeMix(long aheadMicros) { TestHooks.beginMixBlock(bus, aheadMicros); }
-                    @Override public void stats(String d) { TestHooks.outputQueue(d); }
+                if (DevHooks.ACTIVE) stream.hook(new WasapiRemoteStream.Hook() {
+                    @Override public void beforeMix(long aheadMicros) { DevHooks.INSTANCE.beginMixBlock(bus, aheadMicros); }
+                    @Override public void stats(String d) { DevHooks.INSTANCE.outputQueue(d); }
                 });
             }
             int r = stream.pump(mixer);

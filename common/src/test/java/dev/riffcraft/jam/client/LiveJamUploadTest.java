@@ -48,6 +48,28 @@ class LiveJamUploadTest {
         assertFalse(ServerLiveAudio.enabled());
     }
 
+    @Test void sharingIsOffUntilThePlayerTurnsItOnEvenWithAnOldConfig(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        // 0.2.0 存过盘的配置：shareLive=true 是默认值写进去的，不能当成玩家同意
+        java.nio.file.Files.writeString(dir.resolve("riffcraft-client.json"), "{\"play\":{\"shareLive\":true,\"hearOthers\":false}}");
+        dev.riffcraft.ClientConfig.reloadFrom(dir);
+        assertFalse(dev.riffcraft.ClientConfig.SHARE_LIVE.get());
+        assertFalse(dev.riffcraft.ClientConfig.MIC_CONSENT.get(), "upgraded players are asked too");
+        assertFalse(dev.riffcraft.ClientConfig.HEAR_OTHERS.get(), "other settings are kept");
+        dev.riffcraft.ClientConfig.SHARE_LIVE.set(true);
+        dev.riffcraft.ClientConfig.MIC_CONSENT.set(true);
+        dev.riffcraft.ClientConfig.reloadFrom(dir);
+        assertTrue(dev.riffcraft.ClientConfig.SHARE_LIVE.get(), "the player's own choice is remembered");
+        assertTrue(dev.riffcraft.ClientConfig.MIC_CONSENT.get());
+    }
+
+    @Test void offNoticeOnlyWhenItWouldHelpAndOnlyOnce() {
+        assertTrue(LiveShareNotice.offNoticeDue(true, false, true, false));
+        assertFalse(LiveShareNotice.offNoticeDue(false, false, true, false), "not playing");
+        assertFalse(LiveShareNotice.offNoticeDue(true, true, true, false), "already sharing");
+        assertFalse(LiveShareNotice.offNoticeDue(true, false, false, false), "singleplayer or server without live audio");
+        assertFalse(LiveShareNotice.offNoticeDue(true, false, true, true), "shown before");
+    }
+
     // ---------------- 一次性提示：每个服务器只提示一次
 
     @Test void noticeShowsOncePerServer() {

@@ -75,6 +75,7 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
         // RegisterGuiLayersEvent.registerAboveAll → HudRenderCallback（在原版 HUD 之后画）
         HudRenderCallback.EVENT.register(ClientHooks::renderTunerHud);
         HudRenderCallback.EVENT.register(ClientHooks::renderRecordHud);
+        HudRenderCallback.EVENT.register(ClientHooks::renderMicHud);
         // RegisterKeyMappingsEvent（Fabric 没有按键冲突上下文：踩钉默认键是 G）
         for (var k : ClientHooks.keyMappings()) KeyBindingHelper.registerKeyBinding(k);
 
@@ -97,6 +98,7 @@ public final class RiffCraftFabricClient implements ClientModInitializer {
             @Override public int topPos(CreativeModeInventoryScreen s) { return ((AbstractContainerScreenAccessor) s).riffcraft$getTopPos(); }
         });
         ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+            ScreenEvents.afterRender(screen).register((s, g, mx, my, dt) -> ClientHooks.afterScreenRender(s, g));
             if (!(screen instanceof CreativeModeInventoryScreen)) return;
             ScreenEvents.beforeRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeBeforeRender(s));
             ScreenEvents.afterRender(screen).register((s, g, mx, my, dt) -> ClientHooks.creativeAfterRender(s, g));
