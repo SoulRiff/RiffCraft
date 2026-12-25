@@ -412,6 +412,7 @@ public final class WasapiProbe {
         Snapshot snap = null;
         WasapiDuplex dx = null;
         WasapiBackend.Health endHealth = null;
+        boolean slow = false;
         try {
             b.open(new WasapiBackend.Options(in, out, args.block(), 0, true, mcDevice, false));
             opened = true;
@@ -426,6 +427,14 @@ public final class WasapiProbe {
                 if (b.health() != WasapiBackend.Health.OK) break;
                 // 看门狗：只报告（不改模式、不写游戏的锁定；探针的哨兵在自己的目录里）
                 if (b.pollWatchdog(now)) {
+                    WasapiBackend.SlowRender sr = b.slowRender();
+                    if (sr != null) {
+                        slow = true;
+                        o.println(String.format(Locale.ROOT, "[watchdog] slow render at %.1f s: '%s' takes only %.0f%% of the sound at a %.2f ms "
+                                        + "exclusive period -> the game would reopen it with a longer period",
+                                (now - t0) / 1e9, sr.device(), sr.ratio() * 100, sr.periodMs()));
+                        continue;
+                    }
                     WasapiBackend.WatchdogTrip tr = b.watchdogTrip();
                     o.println(String.format(Locale.ROOT, "[watchdog] tripped at %.1f s: %s '%s' glitches(real)=%d underruns=%d in %.1f s "
                                     + "(%d render periods; limit %d events or >%.0f%% with at least %d) -> the game would lock out exclusive "
@@ -461,7 +470,7 @@ public final class WasapiProbe {
         String balance = api.balance();
         boolean released = balance.isEmpty() && !b.joinTimedOut();
         boolean silent = api.nonSilentWrites.get() == 0;
-        boolean pass = result.equals("OK") && released && silent;
+        boolean pass = result.equals("OK") && released && silent && !slow;
 
         String ren = snap == null ? "" : snap.line();
         String hot = api.hotLine();

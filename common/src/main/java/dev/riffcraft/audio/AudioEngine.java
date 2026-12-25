@@ -118,13 +118,24 @@ public final class AudioEngine implements Runnable {
     private volatile java.util.function.Supplier<String> minecraftOutputDevice = () -> "";
     private CaptureStallPolicy wasapiStalls = new CaptureStallPolicy();
     /** 这次 runWasapi 是不是重开（卡住 / 断开之后）：重开失败就报告，不退回 OpenAL。 */
-    enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG, DEFAULT_DEVICE }
+    enum Reopen { NONE, STALL, DISCONNECT, WATCHDOG, DEFAULT_DEVICE, SLOW_RENDER }
     /** 看门狗刚锁定了哪个设备（界面提示一次后清掉）。 */
     private final java.util.concurrent.atomic.AtomicReference<UnstableNotice> wasapiUnstableNotice = new java.util.concurrent.atomic.AtomicReference<>();
 
     /** 看门狗提示（聊天栏一次）：设备名 + 按实际结果选的语言键（共享低延迟 / 共享 / OpenAL）。 */
     public record UnstableNotice(String device, String messageKey) {}
     private Reopen wasapiReopen = Reopen.NONE;
+    /** 输出设备名 → 独占渲染周期下限（ms），只在本次游戏里：更短的周期声卡取得太慢（一直断续）。 */
+    private final java.util.Map<String, Integer> renderFloorsMs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 声卡在 periodMs 的独占周期下取得太慢：下一个要试的周期（ms），0 = 不再试独占。triedMs = 这个设备已经用过的下限（没有为 0）：
+     * 驱动可能把 5 ms 对齐成更短的周期，只看实际周期会一直重开成同一个，所以每次都必须比用过的下限更长。
+     */
+    static int nextRenderFloorMs(double periodMs, int triedMs) {
+        double p = Math.max(periodMs, triedMs);
+        return p < 4.9 ? 5 : p < 9.9 ? 10 : 0;
+    }
     /** 看门狗触发后、重开结果出来之前：被怪的是哪一侧、哪个设备（引擎线程用）。 */
     private boolean wdCapture;
     private String wdDevice;
@@ -275,6 +286,7 @@ public final class AudioEngine implements Runnable {
     public void retryWasapi() {
         wasapiDisabledByCrash = false;   // 玩家主动重试：本次游戏里不再按"上次崩溃"禁用
         wasapiLockouts().clear();        // 也清掉看门狗的"独占不稳定"锁定（存盘的那份也删掉）
+        renderFloorsMs.clear();
         wasapiUnstableNotice.set(null);
         wasapiEnumTimedOut = false;
         clearWasapiFailure();
@@ -807,6 +819,7 @@ public final class AudioEngine implements Runnable {
                 wb = testWasapiFactory != null ? testWasapiFactory.get() : WasapiBackend.createNative();
                 sentinel.beforeInit();
                 wb.exclusiveLockouts(wasapiLockouts().keys());
+                wb.exclusiveRenderFloors(renderFloorsMs);
                 wb.open(new WasapiBackend.Options(deviceName, outputDeviceName, blockFrames, channel,
                         wasapiExclusive.getAsBoolean(), minecraftDevice(), wasapiReopen != Reopen.NONE));
             }
@@ -904,6 +917,24 @@ public final class AudioEngine implements Runnable {
                     return WaResult.REOPEN;
                 }
                 if (wasapiWatchdog && wb.pollWatchdog(wasapiClock.getAsLong())) {
+                    WasapiBackend.SlowRender sr = wb.slowRender();
+                    if (sr != null) {
+                        // 声卡在这个独占周期下取得太慢、一直丢声音：先换更长的独占周期，10 ms 还不行才锁定独占、改共享
+                        int next = nextRenderFloorMs(sr.periodMs(), renderFloorsMs.getOrDefault(sr.device(), 0));
+                        LOG.warn("WASAPI exclusive render on '{}' plays only {}% of the sound at a {} ms period; {}", sr.device(),
+                                Math.round(sr.ratio() * 100), String.format(java.util.Locale.ROOT, "%.2f", sr.periodMs()),
+                                next > 0 ? "reopening with " + next + " ms" : "locked out exclusive for this device, reopening in shared mode");
+                        if (next > 0) {
+                            renderFloorsMs.put(sr.device(), next);
+                            wasapiReopen = Reopen.SLOW_RENDER;
+                        } else {
+                            wasapiLockouts().lockForSession(false, sr.device());   // 可能是玩了很久才开始的：不存盘（同裁定 I2）
+                            wdCapture = false;
+                            wdDevice = sr.device();
+                            wasapiReopen = Reopen.WATCHDOG;
+                        }
+                        return WaResult.REOPEN;
+                    }
                     // 独占能开、却一直爆音（驱动合并事件 / 每包 DATA_DISCONTINUITY）：锁定这个设备的这一侧，走原来的重开路径
                     WasapiBackend.WatchdogTrip tr = wb.watchdogTrip();
                     // 只在流开始的头 15 s 内会触发（ExclusiveWatchdog.ACTIVE_NS，裁定 I2），所以这里总是"早期"触发、可以存盘。

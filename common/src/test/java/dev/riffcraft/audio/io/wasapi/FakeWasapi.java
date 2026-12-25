@@ -180,6 +180,8 @@ public final class FakeWasapi implements WasapiApi {
 
     /** ≥ 0：共享渲染的 GetCurrentPadding 用这个值（模拟引擎取走了多少）；-1 = 缓冲的一半。 */
     public volatile int renderPadding = -1;
+    /** true = 采集每次送满一个缓冲，渲染不会断流（像真声卡：采集正常、只是渲染取得太慢）；false = 每包 48 帧，会欠载。 */
+    public volatile boolean captureKeepsUp;
     /** 渲染写进去的非静音帧数（ReleaseBuffer 计）。 */
     public final java.util.concurrent.atomic.AtomicLong renderedFrames = new java.util.concurrent.atomic.AtomicLong();
 
@@ -446,9 +448,9 @@ public final class FakeWasapi implements WasapiApi {
         FakeCapture(FakeClient c) { client = c; }
         /** 每次问：第一次有一个包，第二次没有。 */
         @Override public int getNextPacketSize() { pending = (n++ & 1) == 0; return captureHr; }
-        @Override public int nextPacketFrames() { return pending ? 48 : 0; }
+        @Override public int nextPacketFrames() { return pending ? frames() : 0; }
         @Override public int getBuffer() { return captureHr; }
-        @Override public int frames() { return 48; }
+        @Override public int frames() { return captureKeepsUp ? client.bufferFrames : 48; }
         @Override public int flags() {
             Integer x = exclusiveCaptureFlags;
             return x != null && "exclusive".equals(client.initMode) ? x : AUDCLNT_BUFFERFLAGS_SILENT;

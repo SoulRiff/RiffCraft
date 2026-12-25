@@ -456,6 +456,40 @@ class AudioEngineWasapiTest {
         waitFor(() -> f.totalLive() == 0);
     }
 
+    /** 声卡在独占周期下取得太慢（看门狗时钟快 16 倍 = 播出的只有应有的一小部分）：3 → 5 → 10 ms，还不行才锁定独占、改共享。 */
+    @Test
+    void slowExclusiveRenderTriesLongerPeriodsBeforeShared() throws Exception {
+        assertEquals(5, AudioEngine.nextRenderFloorMs(3.02, 0));
+        assertEquals(10, AudioEngine.nextRenderFloorMs(221 / 44.1, 5));
+        assertEquals(0, AudioEngine.nextRenderFloorMs(10, 10));
+        assertEquals(10, AudioEngine.nextRenderFloorMs(4.6, 5), "the driver shortened the 5 ms period: do not retry 5 ms forever");
+        assertEquals(0, AudioEngine.nextRenderFloorMs(8, 10));
+        FakeWasapi f = new FakeWasapi();
+        f.captureKeepsUp = true;   // 只是渲染慢，没有欠载：不该由 ExclusiveWatchdog 抢先触发
+        AudioEngine e = engine(f);
+        e.wasapiWatchdog = true;
+        e.wasapiClock = fastClock(16);
+        List<Long> periods = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        start(e, IN, OUT, 128);
+        long end = System.currentTimeMillis() + 8000;
+        while (!e.wasapiLockouts.isLocked(false, OUT) && System.currentTimeMillis() < end) {
+            var a = e.wasapiState().active();
+            if (a != null && a.render() == WasapiMode.EXCLUSIVE) {
+                long p = Math.round(a.periodMs());
+                if (periods.isEmpty() || periods.get(periods.size() - 1) != p) periods.add(p);
+            }
+            Thread.sleep(5);
+        }
+        assertEquals(List.of(3L, 5L, 10L), List.copyOf(periods));
+        assertTrue(e.wasapiLockouts.isLocked(false, OUT));
+        assertFalse(new ExclusiveLockouts(lockouts()).isLocked(false, OUT), "this session only, not saved");
+        waitFor(() -> e.wasapiState().active() != null && e.wasapiState().active().render() == WasapiMode.SHARED_LOW && e.isRunning());
+        assertEquals(0, FallbackFake.opens.get(), "stays on WASAPI");
+        e.stop();
+        e.shutdown();
+        waitFor(() -> f.totalLive() == 0);
+    }
+
     /** 看门狗时钟加速 k 倍（真时间 1 秒 = 看门狗 k 秒）。 */
     private static java.util.function.LongSupplier fastClock(int k) {
         long base = System.nanoTime();

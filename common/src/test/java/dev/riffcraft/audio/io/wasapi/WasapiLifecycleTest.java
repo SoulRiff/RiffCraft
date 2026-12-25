@@ -756,6 +756,7 @@ class WasapiLifecycleTest {
         FakeWasapi f = new FakeWasapi();
         f.exclusiveCaptureFlags = AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;   // 像 iVCam：独占时每包都丢数据
         WasapiBackend b = backend(f);
+        b.renderRateCheckForTest = false;   // 时刻是合成的，帧数是真时间的
         b.open(IN, OUT, 128, 0, true);
         b.start((buf, n, g) -> {});
         long t0 = 1_000_000_000_000L;

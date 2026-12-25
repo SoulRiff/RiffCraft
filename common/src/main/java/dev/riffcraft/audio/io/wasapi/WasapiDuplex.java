@@ -122,6 +122,8 @@ final class WasapiDuplex {
     static final float[] HIST_EDGES = {0f, 1e-4f, 1e-2f, 0.5f};
     private volatile int glitches, underruns, drops, renderWakesWithoutCapture, overflows;
     private volatile float outPeak;
+    /** 成功交给声卡的帧数（累计）：监视线程用它看声卡是不是按采样率在取（{@link RenderRateCheck}）。 */
+    private volatile long renFrames;
 
     WasapiDuplex(WasapiApi.Capture cap, WasapiApi.Render ren, WasapiApi.Client renClient,
                  WasapiFormat.Format capFmt, WasapiFormat.Format renFmt, int channel, boolean exclusive,
@@ -236,7 +238,9 @@ final class WasapiDuplex {
         WasapiFormat.fromFloat(mono, gl, gr, renBB, 0, renFmt, n);
         ren.write(renBytes, n * renFmt.frameBytes());
         hr = ren.releaseBuffer(n, 0);
-        return hr < 0 ? hr : S_OK;
+        if (hr < 0) return hr;
+        renFrames += n;
+        return S_OK;
     }
 
     private int drainCapture() {
@@ -359,6 +363,7 @@ final class WasapiDuplex {
     int glitches() { return glitches + overflows; }
     int underruns() { return underruns; }
     int drops() { return drops; }
+    long renderedFrames() { return renFrames; }
     int renderStarved() { return renStarved; }
     int driftDrops() { return render.driftDrops(); }
     int driftDups() { return render.driftDups(); }

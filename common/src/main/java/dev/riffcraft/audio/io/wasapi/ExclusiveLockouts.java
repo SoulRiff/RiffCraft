@@ -80,6 +80,14 @@ public final class ExclusiveLockouts {
         return true;
     }
 
+    /** 只在本次游戏里锁定，不存盘；已经锁着返回 false。 */
+    public synchronized boolean lockForSession(boolean capture, String device) {
+        String k = key(capture, device);
+        if (keys.contains(k) || !sessionKeys.add(k)) return false;
+        revision++;
+        return true;
+    }
+
     /** 设备名能不能存盘（空 / null 只能本次游戏有效）。 */
     public static boolean persistable(String device) { return device != null && !device.isEmpty(); }
 

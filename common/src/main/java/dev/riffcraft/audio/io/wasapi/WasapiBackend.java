@@ -83,6 +83,12 @@ public final class WasapiBackend implements AutoCloseable {
     // 看门狗（只在监视线程上）
     private ExclusiveWatchdog wd;
     private WasapiDuplex wdFor;
+    private RenderRateCheck rateCheck;
+    /** 仅测试：假绑定层没有真时钟，用合成时刻喂看门狗时关掉。 */
+    boolean renderRateCheckForTest = true;
+    private volatile SlowRender slowRender;
+    /** 输出设备名 → 独占渲染周期下限（ms）：上次用更短的周期时声卡取得太慢（{@link RenderRateCheck}）。 */
+    private volatile Map<String, Integer> renderFloorsMs = Map.of();
     private long wdStart;
     private volatile WatchdogTrip trip;
 
@@ -667,6 +673,7 @@ public final class WasapiBackend implements AutoCloseable {
             floor = Math.max(floor, PeriodPlan.hnsToFrames(st.capDevPeriod.minHns(), fmt.rate()));
         if (capture && st.renMode == null && st.renPlan != null && st.renPlan.mode() == WasapiMode.EXCLUSIVE)
             floor = Math.max(floor, st.renPlan.periodFrames());
+        if (!capture) floor = Math.max(floor, PeriodPlan.hnsToFrames(renderFloorsMs.getOrDefault(st.outName == null ? "" : st.outName, 0) * 10_000L, fmt.rate()));
         PeriodPlan plan = PeriodPlan.exclusive(dp.minHns(), fmt.rate(), floor);
         byte[] wf = WaveFormatExtensible.encode(fmt);
         WasapiApi.Client c = first;
@@ -927,6 +934,17 @@ public final class WasapiBackend implements AutoCloseable {
     /** 打开前设置："独占不稳定"锁定的键（{@link ExclusiveLockouts#key}）快照；这些设备的那一侧跳过独占。 */
     public void exclusiveLockouts(java.util.Set<String> keys) { lockoutKeys = keys == null ? java.util.Set.of() : java.util.Set.copyOf(keys); }
 
+    /**
+     * 独占渲染跑起来以后声卡取得太慢：只播出了 ratio（0~1）的声音。引擎据此换更长的独占周期，还不行才改共享。
+     */
+    public record SlowRender(String device, double periodMs, double ratio) {}
+
+    /** 打开前设置：各输出设备的独占渲染周期下限（ms）。 */
+    public void exclusiveRenderFloors(Map<String, Integer> ms) { renderFloorsMs = ms == null ? Map.of() : Map.copyOf(ms); }
+
+    /** {@link #pollWatchdog} 返回 true 之后：是因为声卡取得太慢则非 null，否则看 {@link #watchdogTrip()}。 */
+    public SlowRender slowRender() { return slowRender; }
+
     /** 仅测试：改独占采集的静音保持（秒）。 */
     void exclusiveCaptureHoldSeconds(double s) { exclusiveHoldS = Math.max(0, s); }
 
@@ -944,6 +962,12 @@ public final class WasapiBackend implements AutoCloseable {
             wdFor = d;
             wd = new ExclusiveWatchdog(nowNs);
             wdStart = nowNs;
+            rateCheck = renderRateCheckForTest && i.renMode() == WasapiMode.EXCLUSIVE ? new RenderRateCheck(nowNs, i.renFmt().rate()) : null;
+            slowRender = null;
+        }
+        if (rateCheck != null && rateCheck.sample(nowNs, d.renderedFrames())) {
+            slowRender = new SlowRender(i.outName() == null ? "" : i.outName(), i.renPlan().periodFrames() * 1000.0 / i.renFmt().rate(), rateCheck.ratio());
+            return true;
         }
         long periods = (long) ((nowNs - wdStart) / 1e9 * i.renFmt().rate() / Math.max(1, i.renPlan().periodFrames()));
         if (!wd.sample(nowNs, d.glitches(), d.underruns(), periods)) return false;
@@ -956,7 +980,7 @@ public final class WasapiBackend implements AutoCloseable {
     /** 最近一次触发（没有为 null）。 */
     public WatchdogTrip watchdogTrip() { return trip; }
 
-    public boolean watchdogTripped() { return trip != null; }
+    public boolean watchdogTripped() { return trip != null || slowRender != null; }
 
     /** 采集 / 渲染流延迟（毫秒，GetStreamLatency）。 */
     public double captureStreamLatencyMs() { Info i = info; return i == null ? 0 : i.capLatHns() / 10_000.0; }
